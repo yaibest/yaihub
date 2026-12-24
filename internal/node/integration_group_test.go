@@ -40,6 +40,13 @@ mkdir -p /dev/infiniband; mknod /dev/infiniband/uverbs0 c 1 3; mknod /dev/infini
 	n.env = append(n.env, "HOST_SYS=/var/lib/yaihub/sys")
 }
 
+// noRDMA 放一份没有 RDMA 网卡的假 /sys：有些云主机（例如 GitHub 的运行机）真的带着一块。
+func (n *dindNode) noRDMA() {
+	n.t.Helper()
+	n.fakeSys()
+	n.sh("cd /var/lib/yaihub/sys/class && rm -r infiniband infiniband_verbs misc net/eth0/device/infiniband && rm -r /dev/infiniband")
+}
+
 // group 是分布在几个节点上的一个副本。
 type group struct {
 	nodes []*dindNode
@@ -221,7 +228,7 @@ func TestIntegrationMultiNode(t *testing.T) {
 // 跨节点副本遇到节点代理重启和控制面断开：运行中的不动，退出的只报告、不单独重启。
 func TestIntegrationGroupOffline(t *testing.T) {
 	t.Parallel()
-	g := newGroup(t, 2, func(*dindNode) {})
+	g := newGroup(t, 2, (*dindNode).noRDMA)
 	a, b := g.nodes[0], g.nodes[1]
 	g.apply(func(*pb.DesiredMember) {})
 	g.launch()
