@@ -393,6 +393,11 @@ func startNode(t *testing.T, images ...string) *dindNode {
 		_, _ = dockerTry(nil, "rm", "-f", "-v", n.name)
 	})
 	n.waitDocker()
+	for _, i := range images { // 自己构建的两个镜像要先 make images；公开镜像没有就拉
+		if _, err := dockerTry(nil, "image", "inspect", i); err != nil {
+			dockerRun(t, "pull", "-q", i)
+		}
+	}
 	for _, i := range append([]string{agentImage, engineImage}, images...) {
 		n.load(i)
 	}
