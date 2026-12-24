@@ -17,7 +17,12 @@ func TestPreviewAndEnvChecks(t *testing.T) {
 	c := newCluster(t, nil)
 	c.fakeEngine()
 	n := c.node(simnode.Config{Name: "gpu-01", Devices: 1})
-	eventually(t, 5*time.Second, "上线", func() bool { return n.Manifest() != nil })
+	// 连上以后还要等加速卡清单上报，预览才知道显存有多大；机器慢时两者会差一会儿。
+	eventually(t, 20*time.Second, "上报加速卡", func() bool {
+		var v api.Node
+		c.admin.ok("GET", "/nodes/gpu-01", nil, &v)
+		return n.Manifest() != nil && v.State == api.NodeOnline && len(v.Devices) == 1
+	})
 	spec := localSpec()
 	spec.Resources = api.Resources{MemoryBudget: "20Gi"}
 	var p api.DeploymentPreview
