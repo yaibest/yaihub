@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: Apache-2.0
+// 控制面与节点代理、网关之间的接口。
+// 兼容规则：只增加字段，不修改、不复用已有编号。
+// 名字以 _json 结尾的字段，内容是管理接口规范（api/openapi/openapi.yaml）里同名类型的 JSON，避免同一结构定义两遍。
+syntax = "proto3";
+package yaihub.v1;
+option go_package = "github.com/yaibest/yaihub/internal/pb;pb";
+
+// ---------- 节点代理 ----------
+
+service NodeService {
+  // 用一次性令牌换取节点证书。此时还没有客户端证书。
+  rpc Join(JoinRequest) returns (JoinResponse);
+  // 证书到期前续期，要求现有证书有效。
+  rpc Renew(RenewRequest) returns (JoinResponse);
+  // 双向流。节点代理主动建立，要求双向 TLS。
+  rpc Connect(stream NodeMessage) returns (stream ControlMessage);
+}
+
+message JoinRequest {
+  string token = 1;
+  string node_name = 2;
+  bytes csr_pem = 3;
+  string agent_version = 4;
+  string replica_ports = 5;       // 本节点的端口区间，写进节点配置；空表示用上级的
+  string dist_ports = 6;
+}
+message RenewRequest { bytes csr_pem = 1; }
+message JoinResponse {
+  bytes cert_pem = 1;
+  bytes ca_pem = 2;
+}
+
+message NodeMessage {
+  oneof kind {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    InventoryReport inventory = 3;
+    StatusReport status = 4;
+    CacheReport caches = 5;
+    NodeEvent event = 6;
+    MetricsReport metrics = 7;
+    LogChunk log = 8;
+    CommandResult result = 9;
+  }
+}
+
+message Hello {
+  string agent_version = 1;
+  int32 protocol = 2;
+  string data_address = 3;
+  uint64 epoch = 4;            // 上一次收到的集群纪元号
+  int64 manifest_version = 5;  // 上一次收到的清单版本号
+  bool reports_other_memory = 6; // 会上报平台外占用；控制面等到第一次上报再往这台节点放副本
+}
+message Heartbeat { int64 unix_ms = 1; }
+
+message InventoryReport {
+  bytes inventory_json = 1;       // Inventory
+  bytes devices_json = 2;         // []Device，含健康状态
+  string data_address = 3;
+  bytes images_json = 4;          // []ImageEntry
+}
+
+// 本节点全部成员的完整状态。没有列出的成员表示容器已不存在。
+message StatusReport {
+  repeated MemberStatus members = 1;
+  int64 applied_version = 2;      // 已应用的清单版本号
+}
+message MemberStatus {
+  string replica_id = 1;
+  int32 rank = 2;
+  int32 generation = 3;
+  string state = 4;               // starting、running、stalled、stopping、failed、prepared
+  string phase = 5;               // Phase
+  double progress = 6;
+  string message = 7;
+  int32 attempt = 8;
+  int32 port = 9;
+  int32 dist_port = 10;
+  string address = 11;            // 数据面地址
+  string engine_key = 12;         // 本副本的引擎密钥，只在加密通道上传给控制面和网关
+  string container_id = 13;
+  string command = 14;            // 等价命令，已脱敏
+  bytes diagnosis_json = 15;      // Diagnosis
+  double cold_start_seconds = 16;
+  int64 ready_unix_ms = 17;
+  bool no_retry = 18;             // 失败时：重试也不会成功，例如配置错误
+}
+
+message CacheReport { bytes caches_json = 1; repeated ModelManifest manifests = 2; }
+message ModelManifest {
+  string model_id = 1;
+  string source = 2;
+  string name = 3;
+  string revision = 4;
+  string mirror = 5;
+  bytes files_json = 6;           // []ModelFile
+}
+
+message NodeEvent {
+  int64 unix_ms = 1;
+  string level = 2;
+  string object = 3;
+  string reason = 4;
+  string message = 5;
+}
+
+// 断线期间的样本从本地环形缓冲补报，时间戳为原始时间。
+message MetricsReport { repeated MetricsSample samples = 1; }
+message MetricsSample {
+  int64 unix_ms = 1;
+  repeated DeviceSample devices = 2;
+  repeated MemberSample members = 3;
+  NodeSample node = 4;
+}
+message DeviceSample {
+  string uuid = 1;
+  int64 memory_used = 2;
+  double utilization = 3;
+  double temperature = 4;
+  double power_watts = 5;
+  double clock_mhz = 6;
+  repeated string throttle_reasons = 7;
+  int64 other_memory = 8;         // 平台外占用：不属于本节点成员的进程用掉的显存
+}
+message MemberSample {
+  string replica_id = 1;
+  int32 rank = 2;
+  map<string, double> values = 3; // 统一指标名：waiting、running、kv_usage 等
+  double cpu_percent = 4;
+  int64 memory_bytes = 5;
+}
+message NodeSample {
+  double cpu_percent = 1;
+  int64 memory_used = 2;
+  int64 disk_used = 3;
+  int64 disk_total = 4;
+  double rx_bytes_per_second = 5;
+  double tx_bytes_per_second = 6;
+}
+
+message LogChunk {
+  string stream_id = 1;
+  repeated bytes lines_json = 2;  // LogLine
+  bool eof = 3;
+  string error = 4;
+}
+message CommandResult {
+  string id = 1;
+  bool ok = 2;
+  string message = 3;
+  bytes data_json = 4;
+  bool partial = 5;               // 进度，后面还有结果
+}
+
+message ControlMessage {
+  oneof kind {
+    Manifest manifest = 1;
+    LogRequest log = 2;
+    Command command = 3;
+  }
+  // 防脑裂：同一纪元内令牌只增不减，收到更小的说明对方是旧的主控制面，拒绝并断开。0 表示不检查。
+  uint64 fencing_token = 10;
+  uint64 epoch = 11;
+}
+
+// 本节点应该运行的完整清单。
+message Manifest {
+  uint64 epoch = 1;               // 集群纪元号，从备份恢复后改变
+  int64 version = 2;              // 同一纪元内递增
+  reserved 3;                     // 防脑裂令牌移到了 ControlMessage，对所有指令生效
+  repeated DesiredMember members = 4;
+  repeated ModelTask models = 5;
+  repeated string pinned_models = 6;
+  repeated string standby_models = 7;
+  repeated string keep_images = 8;
+  bytes settings_json = 9;        // 本节点生效的 EnvSettings
+  bool maintenance = 10;          // 暂停调和
+  repeated string allowed_sources = 11; // 允许访问副本端口的地址
+  map<string, SecretValue> secrets = 12; // 只含本节点需要的凭据
+  repeated string faulty_devices = 13;
+  string data_address = 15;       // 管理员指定的数据面地址；空表示由节点代理自己选
+  repeated string servers = 17;   // 全部控制面实例的地址，当前连接断开后依次尝试
+  string metrics_token = 14;      // 抓取节点代理 /metrics 用的令牌，全集群相同
+  bool fast_metrics = 20;         // 压测期间每秒采集一次指标
+}
+message SecretValue {
+  string type = 1;
+  string value = 2;
+  string registry = 3;
+  string username = 4;
+}
+message DesiredMember {
+  string deployment = 1;
+  int32 revision = 2;
+  string replica_id = 3;
+  int32 replica_index = 4;
+  int32 rank = 5;
+  int32 size = 6;                 // 副本的成员数
+  int32 generation = 7;           // 增大表示要求重新启动
+  repeated string devices = 8;    // 设备 UUID
+  bytes spec_json = 9;            // DeploymentSpec，修订的快照
+  bytes engine_json = 10;         // EngineVersionSpec，修订的快照
+  string image = 11;              // 尽量按摘要固定
+  bytes settings_json = 12;       // 对这个部署生效的 EnvSettings
+  bool start = 13;                // 多成员副本先准备后启动；单成员总是 true
+  string master_address = 14;
+  int32 dist_port = 15;           // 多成员时由控制面统一指定；0 表示由节点代理分配
+  repeated string peers = 16;     // 其他成员的数据面地址，分布式端口只对它们放行
+}
+message ModelTask {
+  string model_id = 1;
+  bytes model_json = 2;           // ModelRef，revision 已固定
+  bool go = 3;                    // 控制面错峰：false 表示排队等待
+  bytes settings_json = 4;        // 下载时生效的 EnvSettings：部署可以指定自己的镜像站和令牌
+}
+message LogRequest {
+  string stream_id = 1;
+  string replica_id = 2;
+  int32 rank = 3;
+  int32 tail = 4;
+  bool follow = 5;
+  bool cancel = 6;
+}
+message Command {
+  string id = 1;
+  string type = 2;                // connectivity、acceptance、cache_verify、cache_delete、model_import、upgrade、resolve_image
+  bytes args_json = 3;
+  int32 timeout_seconds = 4;
+}
+
+// ---------- 网关 ----------
+
+service GatewayService {
+  // 网关主动建立，请求头带网关令牌。
+  rpc Sync(stream GatewayMessage) returns (stream GatewayUpdate);
+  // 取一个音色的参考音频，用于注册到副本。请求头同样带网关令牌。
+  rpc GetVoice(VoiceRequest) returns (VoiceContent);
+}
+message VoiceRequest { string id = 1; }
+message VoiceContent {
+  bytes audio = 1;
+  string content_type = 2;
+  string consent = 3;
+  string text = 4;                // 参考音频的文字内容
+}
+message GatewayMessage {
+  oneof kind {
+    GatewayHello hello = 1;
+    UsageBatch usage = 2;
+    GatewayStats stats = 3;
+    ProbeResult probe = 4;
+  }
+}
+message GatewayHello { string id = 1; string version = 2; int32 protocol = 3; repeated string addresses = 4; string pool = 5; } // pool 为空是共用网关
+message UsageBatch { string batch_id = 1; repeated RequestRecord records = 2; }
+// 只记录长度和时间，不记录内容。
+message RequestRecord {
+  int64 unix_ms = 1;
+  string key_id = 2;
+  string service = 3;
+  string deployment = 4;
+  string replica_id = 5;
+  int64 input_tokens = 6;
+  int64 output_tokens = 7;
+  int32 status = 8;
+  double ttft_ms = 9;
+  double latency_ms = 10;
+  bool stream = 11;
+  string endpoint = 12;
+  string voice = 13;              // 用到的平台音色标识，用于记录谁使用过
+}
+message GatewayStats {
+  int64 snapshot_version = 1;
+  map<string, int32> inflight = 2; // 副本 → 在途请求数
+  repeated string ejected = 3;
+  map<string, int32> sessions = 4;         // 副本 → 实时会话数
+  map<string, int32> service_sessions = 5; // 服务 → 实时会话数
+  repeated LimitCount limits = 6;          // 本网关的计数，只含变化的对象
+  int64 limits_seq = 7;                    // 大于 0 时控制面要用 LimitShare 应答
+  bool limits_full = 8;                    // limits 是全部计数，替换之前上报的
+}
+// 一个限流对象的计数。请求数和 token 数只在 minute 这一分钟内有效。
+message LimitCount {
+  string subject = 1;             // key/<标识>、project/<名字>、replica/<标识>
+  int64 minute = 2;               // Unix 分钟
+  int64 requests = 3;
+  int64 tokens = 4;
+  int64 sessions = 5;
+  int64 inflight = 6;
+}
+// 其他网关的计数之和，只含变化的对象。
+message LimitShare {
+  repeated LimitCount others = 1;
+  int64 seq = 2;                  // 已处理到本网关的哪一次上报
+}
+message ProbeResult { string id = 1; bool ok = 2; string message = 3; double latency_ms = 4; }
+message GatewayUpdate {
+  oneof kind {
+    GatewaySnapshot snapshot = 1;
+    ProbeRequest probe = 2;
+    UsageAck ack = 3;
+    LimitShare limits = 4;
+  }
+  uint64 fencing_token = 10;      // 含义同 ControlMessage
+  uint64 epoch = 11;
+}
+message UsageAck { string batch_id = 1; }
+message ProbeRequest { string id = 1; string address = 2; }
+message GatewaySnapshot {
+  int64 version = 1;
+  repeated GwService services = 2;
+  repeated GwDeployment deployments = 3;
+  repeated GwKey keys = 4;
+  int32 gateway_count = 5;
+  string internal_key_hash = 6;   // 控制台体验页使用的内部密钥
+  repeated GwProject projects = 7;
+  bytes token_key = 8;            // 签发和校验短期令牌的密钥，所有网关相同
+  repeated GwVoice voices = 9;
+  repeated string servers = 10;   // 全部控制面实例的地址，当前连接断开后依次尝试
+}
+// 项目的上限，0 表示不限。
+message GwProject {
+  string name = 1;
+  int64 rpm = 2;
+  int64 tpm = 3;
+  int32 max_sessions = 4;
+  int32 max_inflight = 5;
+}
+message GwVoice {
+  string id = 1;                  // 重新上传后改变
+  string name = 2;
+  repeated string services = 3;   // 可以在哪些服务里使用，空表示全部
+}
+message GwService {
+  string name = 1;
+  repeated GwTarget targets = 2;
+  int64 stream_idle_ms = 3;
+  int64 request_timeout_ms = 4;
+  int64 created_unix = 5;
+  string routing = 6;             // 空或 least_inflight、least_load
+}
+message GwTarget {
+  string deployment = 1;
+  int32 weight = 2;
+  string adapter = 3;             // 部署里的 LoRA 适配器名
+}
+message GwDeployment {
+  string name = 1;
+  repeated GwReplica replicas = 3;
+}
+message GwReplica {
+  string id = 1;
+  int32 index = 2;
+  repeated string endpoints = 3;  // 对外服务的成员地址 host:port
+  string engine_key = 4;
+  string state = 5;               // ready、draining、benchmark（只接受压测请求）
+  repeated string paths = 6;      // 接口白名单，来自该副本修订的引擎版本
+  int32 generation = 7;
+  int32 max_sessions = 8;         // 实时会话上限，0 表示不限
+  int64 drain_deadline_unix_ms = 9; // 排空的最后期限，到之前网关要给会话发关闭通知
+  map<string, string> adapter_models = 10; // 适配器名 → 请求里 model 应填的值
+  GwMetrics metrics = 11;
+  GwVoiceApi voice_api = 12;
+}
+// 引擎的指标名，来自引擎版本配置，供网关按负载选副本。
+message GwMetrics {
+  string path = 1;
+  string waiting = 2;
+  string running = 3;
+}
+// 引擎的音色接口，来自引擎版本配置。
+message GwVoiceApi {
+  string path = 1;
+  string list = 2;                // 列表响应里数组的字段名
+  string name_field = 3;          // 以下是上传表单的字段名
+  string audio_field = 4;
+  string consent_field = 5;
+  string text_field = 6;
+}
+message GwKey {
+  string id = 1;
+  string hash = 2;
+  repeated string services = 3;
+  int64 expires_unix = 4;
+  int32 max_inflight = 5;
+  string project = 6;
+  int64 rpm = 7;                  // 每分钟请求数，0 表示不限
+  int64 tpm = 8;                  // 每分钟 token 数
+  int32 max_sessions = 9;         // 同时进行的实时会话数
+  bool benchmark = 20;            // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
+  string benchmark_replica = 21;  // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
+}

@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>yaihub 控制台原型</title>
+<!--
+  原型（PROTOTYPE，可丢弃）：yaihub 控制台的页面设计。
+  首页有三种结构不同的方案，用 ?variant=A|B|C、底部切换条或键盘左右方向键切换；其余页面三种方案共用。
+  全部是假数据，不连接后端，刷新后恢复初始状态。
+-->
+<style>
+:root{color-scheme:light;--bg:#f6f7f6;--panel:#fff;--fg:#191919;--mut:#666;--line:#e7e7e7;--line2:#c2c2c2;--hover:#f1f3f2;--acc:#0b6e69;--on-acc:#fff;--acc-soft:#e3f1ef;--warn-soft:#fbf0dc;--crit-soft:#fdeceb;--code:#f3f4f3;
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;
+--good:#0aac23;--warn:#fbb315;--serious:#f18a59;--crit:#dc3c3d;--track:#cce3fd;--fill:#257de0}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0b0b;--panel:#191919;--fg:#efefef;--mut:#9c9c9c;--line:#303030;--line2:#474747;--hover:#232323;--acc:#5cc4bb;--on-acc:#0b0b0b;--acc-soft:#12302d;--warn-soft:#352a16;--crit-soft:#3a1d1d;--code:#111;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--track:#1d3550;--fill:#338ced}}
+*{box-sizing:border-box}html,body{margin:0}
+body{font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--fg)}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+code,pre,.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.app{display:grid;grid-template-columns:212px minmax(0,1fr);min-height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:16px 10px;position:sticky;top:0;height:100vh}
+.logo{font-weight:700;font-size:18px;padding:2px 12px 18px;letter-spacing:.3px}.logo span{color:var(--acc)}
+nav a{display:block;padding:7px 12px;border-radius:7px;color:var(--fg);margin-bottom:2px}
+nav a:hover{background:var(--hover);text-decoration:none}nav a.on{background:var(--acc-soft);color:var(--acc);font-weight:600}
+nav .dis{color:var(--mut);padding:7px 12px;font-size:13px}nav .sep{height:1px;background:var(--line);margin:10px 8px}
+main{padding:0 32px 110px;min-width:0}
+.banner{margin:0 -32px 22px;padding:7px 32px;background:var(--warn-soft);font-size:13px;color:var(--mut)}
+.ph{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}.ph>div:first-child{flex:1;min-width:min(100%,420px)}
+h1{font-size:22px;margin:0;line-height:1.35}h2{font-size:16px;margin:0 0 12px}h3{font-size:15px;margin:0 0 10px}
+.sub{color:var(--mut);margin:2px 0 0}.mut{color:var(--mut)}.small{font-size:12.5px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-bottom:16px}.grid2.g-side{grid-template-columns:260px minmax(0,1fr)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
+.tile .lab{color:var(--mut);font-size:13px}.tile .val{font-size:26px;font-weight:600;line-height:1.3;margin:2px 0}.tile .note{font-size:12.5px;color:var(--mut)}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);background:var(--panel);color:var(--fg);border-radius:7px;padding:6px 12px;font:inherit;font-size:13.5px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--hover);text-decoration:none}.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--on-acc);font-weight:600}.btn.pri:hover{filter:brightness(1.08)}
+.btn.ghost{border-color:transparent;color:var(--acc)}.btn.sm{padding:3px 9px;font-size:12.5px}.btn.danger{color:var(--crit)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sp{flex:1}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{color:var(--mut);font-weight:500;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.ic{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font-size:10.5px;font-weight:800;line-height:1;flex:none}
+.ic.good{background:var(--good);color:#fff}.ic.warn{background:var(--warn);color:#0b0b0b}.ic.serious{background:var(--serious);color:#0b0b0b}.ic.crit{background:var(--crit);color:#fff}.ic.neutral{background:var(--line2);color:var(--fg)}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--hover);color:var(--mut);white-space:nowrap}
+.meter{height:6px;border-radius:3px;background:var(--track);overflow:hidden;min-width:60px}.meter i{display:block;height:100%;background:var(--fill);border-radius:3px}
+.ml{display:grid;grid-template-columns:70px minmax(0,1fr) 52px;gap:10px;align-items:center;padding:6px 0}
+.ev{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:12px;align-items:start;padding:11px 0;border-bottom:1px solid var(--line);color:var(--fg)}
+.ev:last-child{border-bottom:0}.ev:hover{text-decoration:none;background:var(--hover)}.ev .ic{margin-top:3px}.evh{display:flex;gap:8px;align-items:baseline}.ev .link{color:var(--acc);font-size:13px;white-space:nowrap;padding-top:1px}
+.lvl{font-size:12px;color:var(--mut)}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:12.5px;line-height:1.6;margin:0;white-space:pre}
+.callout{border-radius:10px;padding:14px 18px;margin-bottom:16px;border:1px solid var(--line)}
+.callout.crit{background:var(--crit-soft);border-color:transparent}.callout.warn{background:var(--warn-soft);border-color:transparent}.callout.info{background:var(--acc-soft);border-color:transparent}
+.callout h3{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.callout pre{margin:10px 0;background:var(--panel)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;flex-wrap:wrap}
+.tabs a{padding:8px 14px;color:var(--mut);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a.on{color:var(--fg);border-color:var(--acc);font-weight:600}.tabs a:hover{text-decoration:none;color:var(--fg)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:4px 20px;margin-top:10px}
+.kv div{font-size:13px}.kv span{color:var(--mut);margin-right:6px}
+input,select,textarea{font:inherit;font-size:13.5px;color:var(--fg);background:var(--panel);border:1px solid var(--line2);border-radius:7px;padding:7px 10px;width:100%}
+textarea{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;min-height:76px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:-1px;border-color:transparent}
+label.f{display:block;margin:10px 0 4px;font-size:13px;color:var(--mut)}
+.hint{font-size:12.5px;color:var(--mut);margin:6px 0 0}
+.segctl{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;margin-bottom:10px}
+.segctl button{border:0;background:var(--panel);color:var(--fg);padding:6px 14px;font:inherit;font-size:13px;cursor:pointer;border-right:1px solid var(--line2)}
+.segctl button:last-child{border-right:0}.segctl button.on{background:var(--acc-soft);color:var(--acc);font-weight:600}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.opt{border:1px solid var(--line2);border-radius:8px;padding:9px 12px;cursor:pointer;background:var(--panel);text-align:left;font:inherit;color:var(--fg)}
+.opt.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}.opt b{display:block;font-size:14px}.opt span{font-size:12px;color:var(--mut)}
+.fgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,420px);gap:16px;align-items:start}
+.fgrid section{margin-bottom:14px}.sticky{position:sticky;top:16px}
+.det{border-radius:8px;padding:10px 12px;background:var(--hover);font-size:13px;margin-top:10px}
+.note-line{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-size:13px}.note-line .ic{margin-top:3px}
+.pl{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:13px}.pl:last-child{border:0}
+/* 方案 B：加速卡地图 */
+.legend{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.lg{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:14px;padding:3px 11px 3px 9px;font:inherit;font-size:12.5px;cursor:pointer}
+.lg i,.dl i,.sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
+.lg.on{border-color:var(--fg)}.lg.dim{opacity:.45}
+.nodeblk{margin-bottom:14px}.nodeblk .nh{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.devs{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px}
+.dev{border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:96px}
+.dev.free{background:var(--bg)}.dev.lost{border-style:dashed;opacity:.65}
+.devh{display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px}
+.dbar{display:flex;gap:2px;height:10px;border-radius:4px;background:var(--hover);overflow:hidden;margin-bottom:7px}
+.seg{height:100%;border-radius:3px;cursor:pointer}
+.dl div{display:flex;gap:6px;align-items:center;font-size:12px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hatch{background:repeating-linear-gradient(45deg,var(--line2) 0 2px,transparent 2px 7px)!important}
+/* 方案 C：服务优先 */
+.strip{display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:10px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel);margin-bottom:18px;font-size:13.5px}
+.strip .st{gap:7px}
+.svc{display:grid;grid-template-columns:minmax(220px,1.6fr) 150px 120px 70px auto;gap:16px;align-items:center;padding:14px 18px;border:1px solid var(--line);border-radius:10px;background:var(--panel);margin-bottom:8px}
+.svc-name{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.svc-name code{font-size:15px;font-weight:600}
+.svc-t{font-size:12.5px;margin-top:3px}.svc .lab{font-size:12px;color:var(--mut)}.svc b{font-size:15px;font-variant-numeric:tabular-nums}
+.base{display:flex;gap:10px;align-items:center;font-size:13px;margin-bottom:14px;flex-wrap:wrap}
+.base code{background:var(--code);border:1px solid var(--line);padding:3px 8px;border-radius:6px}
+/* 图表 */
+svg.spark{display:block;overflow:visible}
+.chart-legend{display:flex;gap:16px;font-size:12.5px;color:var(--mut);margin-bottom:6px}.chart-legend span{display:inline-flex;gap:6px;align-items:center}
+.chart-legend i{width:14px;height:2px;border-radius:1px;display:inline-block}
+svg.lc text{fill:var(--mut);font-size:11px;font-family:system-ui,sans-serif}svg.lc .lbl{fill:var(--fg);font-size:12px}
+/* 日志 */
+.log{background:#111;color:#d6d6d6;border-color:#111;max-height:420px;overflow:auto}.log .e{color:#ff8a8a}.log .w{color:#f3c66b}.log .d{color:#8d8d8d}
+.bars{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px;min-width:120px}
+/* 浮层 */
+#tip{position:fixed;pointer-events:none;z-index:50;background:var(--panel);color:var(--fg);border:1px solid var(--line2);box-shadow:0 4px 18px rgba(0,0,0,.14);border-radius:7px;padding:6px 10px;font-size:12.5px;display:none;max-width:280px}
+#toast{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:60;background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:13.5px;display:none}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:40;display:none;align-items:flex-start;justify-content:center;padding:8vh 16px}
+#modal .box{background:var(--panel);border-radius:12px;max-width:680px;width:100%;padding:20px 22px;box-shadow:0 12px 40px rgba(0,0,0,.25);max-height:84vh;overflow:auto}
+#switcher{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:30;display:none;align-items:center;gap:4px;background:#111;color:#fff;border-radius:22px;padding:5px;box-shadow:0 6px 24px rgba(0,0,0,.3);font-size:13px}
+#switcher button{background:transparent;border:0;color:#fff;font-size:16px;width:32px;height:30px;border-radius:15px;cursor:pointer}#switcher button:hover{background:#333}
+#switcher .vl{padding:0 10px;min-width:210px;text-align:center}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line2);border-top-color:var(--acc);border-radius:50%;animation:sp 0.9s linear infinite;vertical-align:-1px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.chat{min-height:260px;max-height:420px;overflow:auto;display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
+.msg{padding:9px 13px;border-radius:10px;max-width:80%;white-space:pre-wrap}.msg.u{align-self:flex-end;background:var(--acc-soft)}.msg.a{align-self:flex-start;background:var(--hover)}
+.drop{border:1.5px dashed var(--line2);border-radius:10px;padding:26px;text-align:center;color:var(--mut)}
+@media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto;display:flex;flex-wrap:wrap;gap:4px;align-items:center}.logo{padding:4px 12px}nav{display:flex;flex-wrap:wrap}nav .sep,nav .dis{display:none}main{padding:0 16px 110px}.banner{margin:0 -16px 18px;padding:7px 16px}.grid2,.grid2.g-side,.fgrid{grid-template-columns:minmax(0,1fr)}.svc{grid-template-columns:1fr 1fr}.sticky{position:static}}
+</style></head><body>
+<div class="app">
+<aside><div class="logo">yai<span>hub</span></div>
+<nav id="nav">
+<a href="#/overview" data-p="overview">总览</a>
+<a href="#/services" data-p="services">服务</a>
+<a href="#/deployments" data-p="deployments">部署</a>
+<a href="#/nodes" data-p="nodes">节点</a>
+<a href="#/engines" data-p="engines">引擎</a>
+<div class="sep"></div>
+<a href="#/playground" data-p="playground">体验</a>
+<a href="#/keys" data-p="keys">API 密钥</a>
+<div class="dis">用量（未设计）</div>
+<div class="dis">设置（未设计）</div>
+</nav></aside>
+<main id="main"></main>
+</div>
+<div id="switcher"><button id="sw-prev" aria-label="上一个方案">←</button><span class="vl" id="sw-label"></span><button id="sw-next" aria-label="下一个方案">→</button></div>
+<div id="tip"></div><div id="toast"></div><div id="modal"><div class="box" id="mbox"></div></div>
+<script>
+// ───────── 工具 ─────────
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647, (seed - 1) / 2147483646);
+const wave = (n, base, amp, last) => { const a = Array.from({length:n}, (_, i) => Math.max(0, Math.round(base + amp * (Math.sin(i / 3.2) * .6 + (rnd() - .5))))); if (last != null) a[n-1] = last; return a; };
+const TIMES = Array.from({length:30}, (_, i) => '14:' + String(i).padStart(2, '0'));
+const sum = a => a.reduce((x, y) => x + y, 0);
+const last = a => a[a.length - 1];
+function toast(t){ const el = $('#toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => el.style.display = 'none', 2200); }
+function modal(html){ $('#mbox').innerHTML = html; $('#modal').style.display = 'flex'; }
+function closeModal(){ $('#modal').style.display = 'none'; clearTimeout(modal.h); }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
+function copy(t){ (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('已复制'), () => toast('已复制（原型）')); }
+
+// ───────── 状态 ─────────
+const ST = {
+  ready:['good','✓','运行中'], online:['good','✓','在线'], starting:['neutral','…','启动中'], updating:['neutral','↻','更新中'],
+  degraded:['warn','!','部分可用'], failed:['crit','✕','失败'], lost:['serious','?','失联'], cordon:['neutral','Ⅱ','维护中'],
+  waiting:['neutral','…','等待资源'], draining:['neutral','↓','排空中'], stopped:['neutral','–','已停止']
+};
+const chip = k => { const [c, i, t] = ST[k]; return `<span class="st"><span class="ic ${c}">${i}</span>${t}</span>`; };
+const ic = (c, i) => `<span class="ic ${c}">${i}</span>`;
+
+// ───────── 假数据 ─────────
+const NODES = [
+  {name:'gpu-01', ip:'10.0.1.11', st:'online', model:'NVIDIA H100 80GB HBM3', short:'H100 80GB', cap:80, n:8, drv:'580.65.06', cuda:'13.0', labels:['zone=a','ib=true'], hb:'2 秒前', cache:[['Qwen/Qwen4-35B-A3B','67 GB']]},
+  {name:'gpu-02', ip:'10.0.1.12', st:'online', model:'NVIDIA H100 80GB HBM3', short:'H100 80GB', cap:80, n:8, drv:'580.65.06', cuda:'13.0', labels:['zone=a','ib=true'], hb:'1 秒前', cache:[['Qwen/Qwen4-35B-A3B','67 GB'],['zai-org/GLM-5.3-Flash','212 GB']]},
+  {name:'gpu-03', ip:'10.0.1.13', st:'online', model:'NVIDIA A100-SXM4-80GB', short:'A100 80GB', cap:80, n:8, drv:'570.172.08', cuda:'12.8', labels:['zone=a'], hb:'3 秒前', cache:[['Qwen/Qwen3.8-27B','54 GB'],['Qwen/Qwen3-32B','66 GB'],['zai-org/GLM-5.3-Flash','212 GB']]},
+  {name:'gpu-04', ip:'10.0.2.21', st:'online', model:'NVIDIA L40S', short:'L40S 48GB', cap:48, n:4, drv:'580.65.06', cuda:'13.0', labels:['zone=b'], hb:'2 秒前', cache:[['Qwen/Qwen3-Embedding-8B','16 GB'],['Qwen/Qwen3-ASR-1.7B','4 GB'],['Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice','4 GB']]},
+  {name:'gpu-05', ip:'10.0.2.22', st:'lost', model:'NVIDIA GeForce RTX 4090', short:'RTX 4090 24GB', cap:24, n:8, drv:'575.64.03', cuda:'12.9', labels:['zone=b'], hb:'1 分 40 秒前', cache:[['Qwen/Qwen3-Embedding-8B','16 GB']]},
+  {name:'gpu-06', ip:'10.0.2.23', st:'cordon', model:'NVIDIA L40S', short:'L40S 48GB', cap:48, n:4, drv:'570.172.08', cuda:'12.8', labels:['zone=b'], hb:'3 秒前', cache:[], note:'计划升级驱动'}
+];
+const ENG = {
+  vllm:  {label:'vLLM', vers:['v0.35.0','v0.34.0','cu135-nightly'], img:v => 'vllm/vllm-openai:' + v, kinds:['对话','向量','重排','语音识别'], mem:'--gpu-memory-utilization'},
+  sglang:{label:'SGLang', vers:['v1.0.1','v1.0.0','v0.5.23'], img:v => 'lmsysorg/sglang:' + v, kinds:['对话','向量'], mem:'--mem-fraction-static'},
+  omni:  {label:'vLLM-Omni', vers:['v0.34.0','v0.32.0'], img:v => 'vllm-omni:' + v + '（官方镜像待确认）', kinds:['语音合成','对话'], mem:'--gpu-memory-utilization'},
+  custom:{label:'自定义', vers:['my-whisper-1.2'], img:() => 'registry.local/whisper-server:1.2', kinds:['语音识别'], mem:null}
+};
+const DEPS = [
+  {id:'qwen4-35b-a3b', slot:1, model:'Qwen/Qwen4-35B-A3B', kind:'对话', eng:'sglang', ver:'v1.0.1', want:2, res:{devices:2}, args:['--context-length=65536'], rev:2, svc:'qwen4', lat:['P95 首 token','380 ms'], rps:wave(30, 92, 14, 96)},
+  {id:'glm-5.3-flash', slot:2, model:'zai-org/GLM-5.3-Flash', kind:'对话', eng:'vllm', ver:'v0.35.0', want:2, res:{devices:4}, args:['--max-model-len=131072','--enable-prefix-caching'], rev:1, svc:'glm-5.3-flash', lat:['P95 首 token','610 ms'], rps:wave(30, 30, 6, 31)},
+  {id:'qwen3.8-27b', slot:3, model:'Qwen/Qwen3.8-27B', kind:'对话', eng:'vllm', ver:'v0.35.0', want:2, res:{devices:1}, args:['--max-model-len=32768'], rev:4, svc:'qwen3.8', lat:['P95 首 token','450 ms'], rps:wave(30, 21, 5, 22), rolling:{from:3, to:4, pct:62}},
+  {id:'qwen3-embedding-8b', slot:4, model:'Qwen/Qwen3-Embedding-8B', kind:'向量', eng:'vllm', ver:'v0.35.0', want:2, res:{budget:16}, args:[], rev:1, svc:'embedding', lat:['P95 延迟','35 ms'], rps:wave(30, 55, 12, 58)},
+  {id:'qwen3-asr-1.7b', slot:5, model:'Qwen/Qwen3-ASR-1.7B', kind:'语音识别', eng:'vllm', ver:'v0.35.0', want:2, res:{budget:8}, args:[], rev:1, svc:'asr', lat:['实时率','0.12'], rps:wave(30, 9, 3, 9), sessions:14},
+  {id:'qwen3-tts-1.7b', slot:6, model:'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice', kind:'语音合成', eng:'omni', ver:'v0.34.0', want:2, res:{budget:12}, args:[], rev:1, svc:'tts', lat:['P95 首段音频','180 ms'], rps:wave(30, 6, 2, 6), sessions:9}
+];
+const REPS = [
+  {dep:'qwen4-35b-a3b', n:1, node:'gpu-01', dev:[0,1], mem:72, st:'ready', rev:2, up:'3 天'},
+  {dep:'qwen4-35b-a3b', n:2, node:'gpu-02', dev:[0,1], mem:72, st:'ready', rev:2, up:'3 天'},
+  {dep:'glm-5.3-flash', n:1, node:'gpu-02', dev:[2,3,4,5], mem:74, st:'ready', rev:1, up:'26 分钟'},
+  {dep:'glm-5.3-flash', n:2, node:'gpu-03', dev:[], mem:0, st:'failed', rev:1, up:'—', note:'显存不足，已重试 3 次，设备已释放'},
+  {dep:'qwen3.8-27b', n:1, node:'gpu-03', dev:[0], mem:70, st:'ready', rev:3, up:'5 天'},
+  {dep:'qwen3.8-27b', n:2, node:'gpu-03', dev:[1], mem:70, st:'ready', rev:3, up:'5 天'},
+  {dep:'qwen3.8-27b', n:3, node:'gpu-03', dev:[2], mem:70, st:'starting', rev:4, up:'—', note:'下载模型 62%'},
+  {dep:'qwen3-embedding-8b', n:1, node:'gpu-04', dev:[0], mem:16, st:'ready', rev:1, up:'12 天'},
+  {dep:'qwen3-embedding-8b', n:2, node:'gpu-05', dev:[0], mem:16, st:'lost', rev:1, up:'—', note:'节点失联，20 秒后迁移'},
+  {dep:'qwen3-asr-1.7b', n:1, node:'gpu-04', dev:[1], mem:8, st:'ready', rev:1, up:'2 天'},
+  {dep:'qwen3-asr-1.7b', n:2, node:'gpu-04', dev:[2], mem:8, st:'ready', rev:1, up:'2 天'},
+  {dep:'qwen3-tts-1.7b', n:1, node:'gpu-04', dev:[1], mem:12, st:'ready', rev:1, up:'2 天'},
+  {dep:'qwen3-tts-1.7b', n:2, node:'gpu-04', dev:[2], mem:12, st:'ready', rev:1, up:'2 天'}
+];
+const SVCS = [
+  {name:'qwen4', targets:[['qwen4-35b-a3b',100]]},
+  {name:'chat-default', targets:[['qwen4-35b-a3b',90],['qwen3.8-27b',10]]},
+  {name:'glm-5.3-flash', targets:[['glm-5.3-flash',100]]},
+  {name:'qwen3.8', targets:[['qwen3.8-27b',100]]},
+  {name:'embedding', targets:[['qwen3-embedding-8b',100]]},
+  {name:'asr', targets:[['qwen3-asr-1.7b',100]]},
+  {name:'tts', targets:[['qwen3-tts-1.7b',100]]}
+];
+const EVENTS = [
+  {lvl:'crit', lbl:'失败', t:'14:27', obj:'glm-5.3-flash', href:'#/deployments/glm-5.3-flash', msg:'副本 2 启动失败：显存不足。已重试 3 次，设备已释放。', act:'查看诊断'},
+  {lvl:'serious', lbl:'失联', t:'14:28', obj:'gpu-05', href:'#/nodes/gpu-05', msg:'节点失联 1 分 40 秒，网关已停止向它转发。qwen3-embedding-8b 的副本 2 将在 20 秒后迁移。', act:'查看节点'},
+  {lvl:'neutral', lbl:'进行中', t:'14:29', obj:'qwen3.8-27b', href:'#/deployments/qwen3.8-27b', msg:'滚动更新：修订 3 → 4，新副本正在下载模型（62%）。', act:'查看进度'}
+];
+const RPS = wave(30, 205, 22, 222), TTFT = wave(30, 400, 40, 420), SESS = wave(30, 20, 4, 23);
+const API_KEYS = [
+  {name:'客服 Agent', pre:'yk_3f9a…', svcs:'chat-default、asr、tts', made:'12-01', used:'刚刚', today:'84,210'},
+  {name:'知识库检索', pre:'yk_81cd…', svcs:'embedding、qwen4', made:'11-18', used:'1 分钟前', today:'312,904'},
+  {name:'内部测试', pre:'yk_c02e…', svcs:'全部', made:'12-20', used:'3 小时前', today:'1,022'}
+];
+
+const dep = id => DEPS.find(d => d.id === id);
+const repsOf = id => REPS.filter(r => r.dep === id);
+const readyOf = id => repsOf(id).filter(r => r.st === 'ready').length;
+const node = n => NODES.find(x => x.name === n);
+function depState(d){
+  const rs = repsOf(d.id), ready = rs.filter(r => r.st === 'ready').length;
+  if (d.rolling) return 'updating';
+  if (ready === 0) return rs.some(r => r.st === 'failed') ? 'failed' : 'starting';
+  if (ready < d.want) return 'degraded';
+  return 'ready';
+}
+const svcKind = s => dep(s.targets[0][0]).kind;
+function svcState(s){ const sts = s.targets.map(t => depState(dep(t[0]))); for (const k of ['failed','degraded','updating','starting']) if (sts.includes(k)) return k; return 'ready'; }
+function devItems(nd, i){ return REPS.filter(r => r.node === nd.name && r.dev.includes(i) && r.st !== 'failed').map(r => ({...r, memPer:r.mem})); }
+function nodeUsed(nd){ let u = 0; for (let i = 0; i < nd.n; i++) if (devItems(nd, i).length) u++; return u; }
+const totalCards = () => sum(NODES.map(n => n.n));
+const usedCards = () => sum(NODES.map(nodeUsed));
+const resText = r => r.devices ? r.devices + ' 张卡' : '共享 · ' + r.budget + ' GiB';
+const UTIL = {}; NODES.forEach(nd => { for (let i = 0; i < nd.n; i++) UTIL[nd.name + i] = devItems(nd, i).length ? [Math.round(55 + rnd() * 40), Math.round(52 + rnd() * 18)] : [0, Math.round(31 + rnd() * 6)]; });
+
+// ───────── 图表 ─────────
+let SPK = {};
+function spark(d, unit, w = 132, h = 34){
+  const id = 'sp' + Object.keys(SPK).length, mx = Math.max(...d), mn = Math.min(...d), pad = (mx - mn) * .15 || 1;
+  const x = i => 2 + i * (w - 4) / (d.length - 1), y = v => h - 3 - (v - mn + pad) / (mx - mn + 2 * pad) * (h - 6);
+  SPK[id] = {d, unit, x, y};
+  const p = d.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
+  return `<svg class="spark" data-sp="${id}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="近 30 分钟趋势"><path d="${p}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(d.length-1)}" cy="${y(last(d))}" r="2.5" fill="var(--s1)"/><circle class="hov" r="4" fill="var(--s1)" stroke="var(--panel)" stroke-width="2" style="display:none"/><rect width="${w}" height="${h}" fill="transparent"/></svg>`;
+}
+let LC = null;
+function lineChart(series, unit){
+  const W = 760, H = 250, L = 46, R = 104, T = 10, B = 26, n = series[0].d.length;
+  const mx = Math.ceil(Math.max(...series.flatMap(s => s.d)) * 1.15 / 100) * 100;
+  const x = i => L + i * (W - L - R) / (n - 1), y = v => T + (1 - v / mx) * (H - T - B);
+  LC = {series, unit, x, n, W};
+  let g = '';
+  for (let k = 0; k <= 4; k++){ const v = mx * k / 4; g += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v}</text>`; }
+  g += `<line x1="${L}" x2="${W-R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line2)"/>`;
+  for (let i = 0; i < n; i += 5) g += `<text x="${x(i)}" y="${H-6}" text-anchor="middle">${TIMES[i]}</text>`;
+  const ends = series.map(s => ({s, yy:y(last(s.d))})).sort((a, b) => a.yy - b.yy);
+  for (let k = 1; k < ends.length; k++) if (ends[k].yy - ends[k-1].yy < 16) ends[k].yy = ends[k-1].yy + 16;
+  series.forEach(s => { g += `<path d="${s.d.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('')}" fill="none" stroke="${s.c}" stroke-width="2" stroke-linejoin="round"/>`; });
+  ends.forEach(e => { g += `<circle cx="${x(n-1)}" cy="${y(last(e.s.d))}" r="3" fill="${e.s.c}"/><text class="lbl" x="${x(n-1)+10}" y="${e.yy+4}">${e.s.name} ${last(e.s.d)} ${unit}</text>`; });
+  g += `<line class="xh" y1="${T}" y2="${H-B}" stroke="var(--line2)" style="display:none"/>`;
+  series.forEach((s, k) => g += `<circle class="hd hd${k}" r="4" fill="${s.c}" stroke="var(--panel)" stroke-width="2" style="display:none"/>`);
+  LC.y = y;
+  return `<svg class="lc" viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block" role="img" aria-label="首 token 延迟，近 30 分钟">${g}<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg>`;
+}
+const tip = $('#tip');
+function showTip(e, html){ tip.innerHTML = html; tip.style.display = 'block'; const r = tip.getBoundingClientRect(); let lx = e.clientX + 14, ly = e.clientY + 14; if (lx + r.width > innerWidth - 8) lx = e.clientX - r.width - 14; if (ly + r.height > innerHeight - 8) ly = e.clientY - r.height - 14; tip.style.left = lx + 'px'; tip.style.top = ly + 'px'; }
+function hideTip(){ tip.style.display = 'none'; document.querySelectorAll('svg.spark .hov').forEach(c => c.style.display = 'none'); document.querySelectorAll('svg.lc .xh, svg.lc .hd').forEach(c => c.style.display = 'none'); }
+document.addEventListener('mousemove', e => {
+  const t = e.target;
+  const sv = t.closest && t.closest('svg.spark');
+  if (sv){ const s = SPK[sv.dataset.sp]; if (!s) return; const r = sv.getBoundingClientRect(); const i = Math.max(0, Math.min(s.d.length - 1, Math.round((e.clientX - r.left) / r.width * (s.d.length - 1)))); const c = sv.querySelector('.hov'); c.style.display = ''; c.setAttribute('cx', s.x(i)); c.setAttribute('cy', s.y(s.d[i])); showTip(e, `${TIMES[i]} · <b>${s.d[i]}</b> ${s.unit}`); return; }
+  const lc = t.closest && t.closest('svg.lc');
+  if (lc && LC){ const r = lc.getBoundingClientRect(); const px = (e.clientX - r.left) / r.width * LC.W; let i = Math.round((px - LC.x(0)) / (LC.x(1) - LC.x(0))); if (i < 0 || i >= LC.n){ hideTip(); return; } const xh = lc.querySelector('.xh'); xh.style.display = ''; xh.setAttribute('x1', LC.x(i)); xh.setAttribute('x2', LC.x(i)); LC.series.forEach((s, k) => { const c = lc.querySelector('.hd' + k); c.style.display = ''; c.setAttribute('cx', LC.x(i)); c.setAttribute('cy', LC.y(s.d[i])); }); showTip(e, `<div class="mut">${TIMES[i]}</div>` + LC.series.map(s => `<div class="row" style="gap:6px"><i class="sw" style="background:${s.c};width:10px;height:3px"></i>${s.name} <b>${s.d[i]} ${LC.unit}</b></div>`).join('')); return; }
+  const d = t.closest && t.closest('[data-tip]');
+  if (d){ showTip(e, d.dataset.tip); return; }
+  hideTip();
+});
+const meter = (f, w) => `<div class="meter" style="${w ? 'width:' + w + 'px' : ''}"><i style="width:${Math.round(f * 100)}%"></i></div>`;
+const tile = (lab, val, note, extra = '') => `<div class="card tile"><div class="lab">${lab}</div><div class="row" style="justify-content:space-between;align-items:flex-end"><div class="val">${val}</div>${extra}</div><div class="note">${note}</div></div>`;
+
+// ───────── 路由 ─────────
+let variant = (new URLSearchParams(location.search).get('variant') || 'A').toUpperCase();
+if (!'ABC'.includes(variant) || variant.length !== 1) variant = 'A';
+const VARIANTS = {A:'表格控制台', B:'加速卡地图', C:'服务优先'};
+let selDep = null, page = 'overview';
+function parse(){ const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'overview'; const i = h.indexOf('/'); return i < 0 ? [h, ''] : [h.slice(0, i), h.slice(i + 1)]; }
+function render(){
+  SPK = {}; LC = null; hideTip();
+  const [p, arg] = parse(); page = p;
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === (p === 'deploy-new' ? 'deployments' : p)));
+  const V = {overview:viewOverview, services:viewServices, deployments:arg ? () => viewDeployment(arg.split('/')[0]) : viewDeployments, 'deploy-new':viewNewDeployment, nodes:arg ? () => viewNode(arg) : viewNodes, engines:viewEngines, playground:() => viewPlayground(arg), keys:viewKeys};
+  const html = (V[p] || viewOverview)();
+  $('#main').innerHTML = `<div class="banner">页面原型 · 全部为假数据，按钮只做演示，不会真的执行。${p === 'overview' ? '首页有三种方案，用底部切换条或键盘 ← → 切换。' : ''}</div>` + html;
+  $('#switcher').style.display = p === 'overview' ? 'flex' : 'none';
+  $('#sw-label').textContent = `首页方案 ${variant}（${VARIANTS[variant]}）`;
+  (AFTER[p] || (() => {}))(arg);
+  if (location.hash !== render.lastHash){ render.lastHash = location.hash; window.scrollTo(0, 0); }
+}
+function setVariant(v){ variant = v; try { history.replaceState(null, '', '?variant=' + v + location.hash); } catch (e) {} render(); }
+const order = 'ABC';
+$('#sw-prev').onclick = () => setVariant(order[(order.indexOf(variant) + 2) % 3]);
+$('#sw-next').onclick = () => setVariant(order[(order.indexOf(variant) + 1) % 3]);
+document.addEventListener('keydown', e => {
+  if (page !== 'overview' || $('#modal').style.display === 'flex') return;
+  const a = document.activeElement; if (a && (a.matches('input,textarea,select,[contenteditable]'))) return;
+  if (e.key === 'ArrowLeft') $('#sw-prev').click(); if (e.key === 'ArrowRight') $('#sw-next').click();
+});
+window.addEventListener('hashchange', render);
+const AFTER = {};
+
+// ───────── 总览 ─────────
+function viewOverview(){ return variant === 'B' ? overviewB() : variant === 'C' ? overviewC() : overviewA(); }
+function eventList(){ return EVENTS.map(e => `<a class="ev" href="${e.href}">${ic(e.lvl, ST[{crit:'failed', serious:'lost', neutral:'updating'}[e.lvl]][1])}<div><div class="evh"><b>${e.obj}</b><span class="lvl">${e.lbl}</span><span class="mut small">${e.t}</span></div><div>${e.msg}</div></div><span class="link">${e.act} →</span></a>`).join(''); }
+function depTable(list){
+  return `<div class="tw"><table><thead><tr><th>部署</th><th>类型</th><th>引擎</th><th>每副本</th><th class="num">副本</th><th>状态</th><th class="num">延迟</th><th class="num">请求/秒</th></tr></thead><tbody>${list.map(d => `<tr class="click" onclick="location.hash='#/deployments/${d.id}'"><td><a href="#/deployments/${d.id}">${d.id}</a></td><td><span class="badge">${d.kind}</span></td><td>${ENG[d.eng].label} ${d.ver}</td><td>${resText(d.res)}</td><td class="num">${readyOf(d.id)} / ${d.want}</td><td>${chip(depState(d))}</td><td class="num"><span class="mut small">${d.lat[0]}</span> ${d.lat[1]}</td><td class="num">${last(d.rps)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function overviewA(){
+  const on = NODES.filter(n => n.st !== 'lost').length, used = usedCards(), tot = totalCards();
+  return `<div class="ph"><div><h1>总览</h1><p class="sub">6 台节点 · ${DEPS.length} 个部署 · ${SVCS.length} 个服务</p></div><div class="row"><a class="btn" href="#/nodes">添加节点</a><a class="btn pri" href="#/deploy-new">新建部署</a></div></div>
+  <div class="kpis">
+    ${tile('节点在线', on + ' / ' + NODES.length, '1 台失联 · 1 台维护中')}
+    ${tile('加速卡占用', used + ' / ' + tot, '其中 3 张由多个小模型共享', `<div style="width:80px;padding-bottom:10px">${meter(used / tot)}</div>`)}
+    ${tile('推理请求', last(RPS) + ' 次/秒', '比 1 小时前多 8%', spark(RPS, '次/秒'))}
+    ${tile('P95 首 token', last(TTFT) + ' ms', '对话类服务汇总', spark(TTFT, 'ms'))}
+    ${tile('实时语音会话', last(SESS), '识别 14 · 合成 9', spark(SESS, '个'))}
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>需要处理（${EVENTS.length}）</h2>${eventList()}</div>
+    <div class="card"><h2>加速卡占用（按节点）</h2>${NODES.map(nd => { const u = nodeUsed(nd); return `<div class="ml"><a href="#/nodes/${nd.name}">${nd.name}</a>${nd.st === 'lost' ? '<span class="st small">' + ic('serious', '?') + '失联，状态未知</span>' : meter(u / nd.n)}<span class="small mut" style="text-align:right">${nd.st === 'lost' ? '—' : u + ' / ' + nd.n}</span></div>`; }).join('')}<p class="hint">共享的卡按“已占用”计。</p></div>
+  </div>
+  <div class="card"><div class="row" style="margin-bottom:6px"><h2 style="margin:0">部署</h2><span class="sp"></span><a href="#/deployments" class="small">全部部署 →</a></div>${depTable(DEPS)}</div>`;
+}
+function overviewB(){
+  const used = usedCards(), tot = totalCards();
+  const sd = selDep && dep(selDep);
+  const info = sd ? `<div class="callout info"><div class="row"><span class="sw" style="background:var(--s${sd.slot})"></span><b>${sd.id}</b>${chip(depState(sd))}<span class="mut">${sd.model} · ${ENG[sd.eng].label} ${sd.ver} · 每副本 ${resText(sd.res)} · ${readyOf(sd.id)}/${sd.want} 副本运行中</span><span class="sp"></span><a class="btn sm" href="#/deployments/${sd.id}">打开部署</a><button class="btn sm ghost" data-sel="">清除选择</button></div></div>` : '';
+  return `<div class="ph"><div><h1>加速卡地图</h1><p class="sub">${used} / ${tot} 张卡已占用 · 每一格是一张卡，色块是在它上面运行的副本及其显存</p></div><div class="row"><a class="btn" href="#/nodes">添加节点</a><a class="btn pri" href="#/deploy-new">新建部署</a></div></div>
+  ${EVENTS.length ? `<div class="callout warn" style="padding:10px 16px"><div class="row">${ic('warn', '!')}<b>${EVENTS.length} 项需要处理</b>${EVENTS.map(e => `<a href="${e.href}">${e.obj}：${e.lbl}</a>`).join('<span class="mut">·</span>')}</div></div>` : ''}
+  <div class="legend">${DEPS.map(d => `<button class="lg ${selDep === d.id ? 'on' : ''} ${selDep && selDep !== d.id ? 'dim' : ''}" data-sel="${d.id}"><i style="background:var(--s${d.slot})"></i>${d.id}</button>`).join('')}<span class="lg" style="cursor:default"><i class="hatch"></i>节点失联，状态未知</span></div>
+  ${info}
+  ${NODES.map(nd => `<div class="card nodeblk"><div class="nh"><a href="#/nodes/${nd.name}"><b>${nd.name}</b></a>${chip(nd.st)}<span class="mut small">${nd.short} × ${nd.n} · ${nd.ip}</span>${nd.note ? `<span class="badge">${nd.note}</span>` : ''}${nd.st === 'lost' ? `<span class="small">最后心跳 ${nd.hb}</span>` : ''}<span class="sp"></span><span class="small mut">${nd.st === 'lost' ? '' : nodeUsed(nd) + ' / ' + nd.n + ' 张已占用'}</span></div>
+    <div class="devs">${Array.from({length:nd.n}, (_, i) => devTile(nd, i)).join('')}</div></div>`).join('')}`;
+}
+function devTile(nd, i){
+  const items = devItems(nd, i), lost = nd.st === 'lost', usedMem = sum(items.map(x => x.mem));
+  const segs = items.map(it => { const d = dep(it.dep), dim = selDep && selDep !== it.dep; const w = it.mem / nd.cap * 100; return `<span class="seg ${lost ? 'hatch' : ''}" data-sel="${it.dep}" data-tip="${esc(`<b>${it.dep}</b><br>副本 ${it.n} · ${d.res.devices ? '整卡' : '显存预算 ' + it.mem + ' GiB'}${it.st !== 'ready' ? ' · ' + ST[it.st][2] : ''}${it.note ? '<br>' + it.note : ''}`)}" style="width:${w}%;background:var(--s${d.slot});opacity:${dim ? .22 : 1}"></span>`; }).join('');
+  const util = UTIL[nd.name + i];
+  return `<div class="dev ${lost ? 'lost' : ''} ${items.length ? '' : 'free'}"><div class="devh"><span>卡 ${i}</span><span class="mut">${lost ? '未知' : items.length ? usedMem + ' / ' + nd.cap + ' GiB' : '空闲'}</span></div><div class="dbar">${segs}</div><div class="dl">${items.map(it => `<div style="opacity:${selDep && selDep !== it.dep ? .4 : 1}"><i style="background:var(--s${dep(it.dep).slot})"></i>${it.dep}</div>`).join('') || `<div class="mut">${nd.st === 'cordon' ? '维护中' : '—'}</div>`}${items.length && !lost ? `<div class="mut">利用率 ${util[0]}% · ${util[1]}°C</div>` : ''}</div></div>`;
+}
+function overviewC(){
+  const on = NODES.filter(n => n.st !== 'lost').length;
+  return `<div class="strip"><span class="st">${ic('good', '✓')}节点 ${on}/${NODES.length} 在线</span><span class="mut">加速卡 ${usedCards()}/${totalCards()} 已占用</span><span class="mut">${last(RPS)} 次/秒 · 实时会话 ${last(SESS)}</span><span class="sp"></span><a href="#" data-events="1" class="st">${ic('warn', '!')}${EVENTS.length} 项需要处理 →</a></div>
+  <div class="ph"><div><h1>服务</h1><p class="sub">调用方在请求的 <code>model</code> 字段里填写服务名。一个服务可以按权重分流到多个部署。</p></div><div class="row"><a class="btn" href="#/deploy-new">新建部署</a><button class="btn pri" onclick="toast('原型：新建服务表单未设计')">新建服务</button></div></div>
+  <div class="base"><span class="mut">推理地址</span><code>http://10.0.0.10:8000/v1</code><button class="btn sm" onclick="copy('http://10.0.0.10:8000/v1')">复制</button><span class="mut">· 与 OpenAI SDK 兼容，换 base_url 和 API 密钥即可</span></div>
+  ${SVCS.map(svcRow).join('')}
+  <div class="card" style="margin-top:18px"><h2>最近变更</h2>
+  ${[['14:29','qwen3.8-27b 开始滚动更新：镜像 vllm/vllm-openai v0.34.0 → v0.35.0','admin'],['14:20','chat-default 分流调整：qwen3.8-27b 0% → 10%','zhang'],['14:02','新建部署 glm-5.3-flash（2 副本 × 4 张卡）','admin'],['昨天 18:11','gpu-06 进入维护，不再接收新副本','li']].map(r => `<div class="pl"><span><span class="mut">${r[0]}</span>　${r[1]}</span><span class="mut">${r[2]}</span></div>`).join('')}</div>`;
+}
+function svcRow(s){
+  const d0 = dep(s.targets[0][0]), rps = s.targets.reduce((a, [id, w]) => a.map((v, i) => v + Math.round(dep(id).rps[i] * w / 100)), Array(30).fill(0));
+  const want = sum(s.targets.map(t => dep(t[0]).want)), ready = sum(s.targets.map(t => readyOf(t[0])));
+  return `<div class="svc"><div><div class="svc-name"><code>${s.name}</code><span class="badge">${svcKind(s)}</span>${chip(svcState(s))}</div><div class="svc-t mut">→ ${s.targets.map(([id, w]) => `<a href="#/deployments/${id}">${id}</a>${s.targets.length > 1 ? ' ' + w + '%' : ''}`).join('　')}</div></div>
+  <div><div class="lab">请求/秒</div><div class="row" style="gap:8px;flex-wrap:nowrap">${spark(rps, '次/秒', 90, 26)}<b>${last(rps)}</b></div></div>
+  <div><div class="lab">${d0.lat[0]}</div><b>${d0.lat[1]}</b></div>
+  <div><div class="lab">副本</div><b>${ready}/${want}</b></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn sm" data-code="${s.name}">调用代码</button><a class="btn sm ghost" href="#/playground/${s.name}">体验</a></div></div>`;
+}
+function codeFor(name){
+  const k = svcKind(SVCS.find(s => s.name === name));
+  const H = `curl http://10.0.0.10:8000/v1`;
+  if (k === '语音识别') return `${H}/audio/transcriptions \\\n  -H "Authorization: Bearer $YAIHUB_KEY" \\\n  -F model=${name} -F file=@meeting.wav`;
+  if (k === '语音合成') return `${H}/audio/speech \\\n  -H "Authorization: Bearer $YAIHUB_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${name}","input":"您好，请问有什么可以帮您？","voice":"vivian"}' \\\n  -o hello.wav`;
+  if (k === '向量') return `${H}/embeddings \\\n  -H "Authorization: Bearer $YAIHUB_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${name}","input":["退货流程是什么"]}'`;
+  return `${H}/chat/completions \\\n  -H "Authorization: Bearer $YAIHUB_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${name}","messages":[{"role":"user","content":"你好"}],"stream":true}'`;
+}
+function pyFor(name){
+  const k = svcKind(SVCS.find(s => s.name === name));
+  const head = `from openai import OpenAI\nclient = OpenAI(base_url="http://10.0.0.10:8000/v1", api_key="YAIHUB_KEY")\n`;
+  if (k === '语音识别') return head + `text = client.audio.transcriptions.create(model="${name}", file=open("meeting.wav", "rb"))`;
+  if (k === '语音合成') return head + `client.audio.speech.create(model="${name}", voice="vivian", input="您好").write_to_file("hello.wav")`;
+  if (k === '向量') return head + `vec = client.embeddings.create(model="${name}", input=["退货流程是什么"])`;
+  return head + `resp = client.chat.completions.create(model="${name}", messages=[{"role": "user", "content": "你好"}])`;
+}
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-sel]');
+  if (s && page === 'overview'){ selDep = s.dataset.sel ? (selDep === s.dataset.sel ? null : s.dataset.sel) : null; render(); return; }
+  const c = e.target.closest('[data-code]');
+  if (c){ const n = c.dataset.code; modal(`<div class="row"><h2 style="margin:0">调用 <code>${n}</code></h2><span class="sp"></span><button class="btn sm ghost" data-close>关闭</button></div><p class="mut small">把 YAIHUB_KEY 换成你的 API 密钥。</p><h3>curl</h3><pre>${esc(codeFor(n))}</pre><div class="row" style="margin:8px 0 14px"><button class="btn sm" onclick="copy(${esc(JSON.stringify(codeFor(n)))})">复制 curl</button></div><h3>Python（OpenAI SDK）</h3><pre>${esc(pyFor(n))}</pre><div class="row" style="margin-top:8px"><button class="btn sm" onclick="copy(${esc(JSON.stringify(pyFor(n)))})">复制 Python</button></div>`); return; }
+  const ev = e.target.closest('[data-events]');
+  if (ev){ e.preventDefault(); modal(`<div class="row"><h2 style="margin:0">需要处理</h2><span class="sp"></span><button class="btn sm ghost" data-close>关闭</button></div>${eventList()}`); }
+});
+
+// ───────── 服务 ─────────
+function viewServices(){
+  return `<div class="ph"><div><h1>服务</h1><p class="sub">调用方在 <code>model</code> 字段里填写服务名。服务可以按权重把请求分给多个部署，用于灰度。</p></div><button class="btn pri" onclick="toast('原型：新建服务表单未设计')">新建服务</button></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>服务名</th><th>类型</th><th>分流到</th><th>负载均衡</th><th>状态</th><th class="num">请求/秒</th><th></th></tr></thead><tbody>
+  ${SVCS.map(s => `<tr><td><code><b>${s.name}</b></code></td><td><span class="badge">${svcKind(s)}</span></td><td><div class="bars" style="width:160px;margin-bottom:4px">${s.targets.map(([id, w]) => `<span data-tip="${esc(id + ' · ' + w + '%')}" style="width:${w}%;background:var(--s${dep(id).slot})"></span>`).join('')}</div><div class="small">${s.targets.map(([id, w]) => `<a href="#/deployments/${id}">${id}</a> <span class="mut">${w}%</span>`).join('　')}</div></td><td class="small">${['语音识别','语音合成'].includes(svcKind(s)) ? '会话最少（实时）· 最少在途' : '最少在途请求'}</td><td>${chip(svcState(s))}</td><td class="num">${s.targets.reduce((a, [id, w]) => a + Math.round(last(dep(id).rps) * w / 100), 0)}</td><td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" data-split="${s.name}">调整分流</button><button class="btn sm ghost" data-code="${s.name}">调用代码</button></div></td></tr>`).join('')}
+  </tbody></table></div></div>`;
+}
+AFTER.services = () => {
+  document.querySelectorAll('[data-split]').forEach(b => b.onclick = () => {
+    const s = SVCS.find(x => x.name === b.dataset.split);
+    const opts = DEPS.filter(d => d.kind === svcKind(s));
+    modal(`<h2>调整分流：<code>${s.name}</code></h2><p class="mut small">权重之和自动换算为 100%。保存后网关几秒内生效，不重启任何副本。</p>
+    ${opts.map(d => { const w = (s.targets.find(t => t[0] === d.id) || [0, 0])[1]; return `<div class="ml" style="grid-template-columns:170px 1fr 52px"><span class="row" style="gap:6px;flex-wrap:nowrap"><i class="sw" style="background:var(--s${d.slot})"></i>${d.id}</span><input type="range" min="0" max="100" value="${w}" data-w="${d.id}" style="padding:0"><span class="small" id="wv-${d.id.replace(/\./g, '_')}">${w}%</span></div>`; }).join('')}
+    <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>取消</button><button class="btn pri" id="save-split">保存</button></div>`);
+    const upd = () => { const ws = [...document.querySelectorAll('[data-w]')]; const t = sum(ws.map(x => +x.value)) || 1; ws.forEach(x => $('#wv-' + x.dataset.w.replace(/\./g, '_')).textContent = Math.round(x.value / t * 100) + '%'); };
+    document.querySelectorAll('[data-w]').forEach(x => x.oninput = upd); upd();
+    $('#save-split').onclick = () => { const ws = [...document.querySelectorAll('[data-w]')]; const t = sum(ws.map(x => +x.value)); if (!t){ toast('至少一个部署的权重要大于 0'); return; } s.targets = ws.filter(x => +x.value > 0).map(x => [x.dataset.w, Math.round(x.value / t * 100)]); closeModal(); render(); toast('分流已更新'); };
+  });
+};
+
+// ───────── 部署 ─────────
+function viewDeployments(){
+  return `<div class="ph"><div><h1>部署</h1><p class="sub">部署 = 用某个引擎版本运行某个模型。修改部署会产生新修订并滚动更新。</p></div><a class="btn pri" href="#/deploy-new">新建部署</a></div><div class="card">${depTable(DEPS)}</div>`;
+}
+const LOGS = {
+  'glm-5.3-flash': [
+    ['d','INFO 12-23 14:24:02 [api_server.py] vLLM API server version 0.35.0'],
+    ['d','INFO 12-23 14:24:02 [utils.py] args: model=/model, served_model_name=glm-5.3-flash, tensor_parallel_size=4, max_model_len=131072'],
+    ['d','INFO 12-23 14:24:41 [gpu_model_runner.py] Model loading took 52.84 GiB and 38.7 seconds'],
+    ['d','INFO 12-23 14:24:55 [gpu_worker.py] Memory profiling takes 11.2 seconds'],
+    ['w','WARNING 12-23 14:24:55 [kv_cache_utils.py] Available KV cache memory is low for max_model_len=131072'],
+    ['e','ERROR 12-23 14:24:57 [core.py] torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 3.50 GiB. GPU 2 has a total capacity of 79.25 GiB of which 1.12 GiB is free.'],
+    ['e','ERROR 12-23 14:24:57 [core.py] EngineCore failed to start.']
+  ]
+};
+function logLines(id){
+  return LOGS[id] || [['d','INFO 12-23 14:20:11 [api_server.py] Starting server on 0.0.0.0:40017'],['d','INFO 12-23 14:20:58 [launcher.py] Model loaded, server is ready'],['d','INFO 12-23 14:29:02 [loggers.py] Avg prompt throughput: 3120.4 tokens/s, Avg generation throughput: 812.6 tokens/s, Running: 14 reqs, Waiting: 0 reqs'],['d','INFO 12-23 14:29:12 [loggers.py] Avg prompt throughput: 2980.1 tokens/s, Avg generation throughput: 840.2 tokens/s, Running: 16 reqs, Waiting: 1 reqs']];
+}
+function yamlOf(d){
+  return `kind: Deployment\nname: ${d.id}\nmodel:\n  source: huggingface\n  id: ${d.model}\n  revision: main\nengine: ${d.eng === 'omni' ? 'vllm-omni' : d.eng}\nengineVersion: ${d.ver}\nreplicas: ${d.want}\nresources:\n  ${d.res.devices ? 'devices: ' + d.res.devices : 'memoryBudget: ' + d.res.budget + 'Gi'}\nargs:${d.args.length ? d.args.map(a => '\n  - ' + a).join('') : ' []'}\n---\nkind: Service\nname: ${d.svc}\ntargets:\n  - deployment: ${d.id}\n    weight: 100`;
+}
+function viewDeployment(id){
+  const d = dep(id); if (!d) return `<h1>找不到部署 ${esc(id)}</h1>`;
+  const tab = (parse()[1].split('/')[1]) || 'replicas';
+  const rs = repsOf(id), failed = rs.find(r => r.st === 'failed');
+  const T = (k, t) => `<a href="#/deployments/${id}/${k}" class="${tab === k ? 'on' : ''}">${t}</a>`;
+  let body = '';
+  if (tab === 'replicas') body = `<div class="card"><div class="tw"><table><thead><tr><th>副本</th><th>节点</th><th>设备</th><th>显存</th><th>修订</th><th>状态</th><th>运行时长</th><th></th></tr></thead><tbody>${rs.map(r => `<tr><td>#${r.n}</td><td><a href="#/nodes/${r.node}">${r.node}</a></td><td>${r.dev.length ? '卡 ' + r.dev.join('、') : '<span class="mut">已释放</span>'}</td><td>${r.dev.length ? (d.res.devices ? r.mem + ' GiB × ' + r.dev.length : '预算 ' + r.mem + ' GiB') : '—'}</td><td>${r.rev}</td><td>${chip(r.st)}${r.note ? `<div class="small mut">${r.note}</div>` : ''}</td><td>${r.up}</td><td><div class="row" style="flex-wrap:nowrap;justify-content:flex-end"><a class="btn sm ghost" href="#/deployments/${id}/logs">日志</a><button class="btn sm ghost" onclick="toast('原型：已请求重启副本 #${r.n}')">重启</button></div></td></tr>`).join('')}</tbody></table></div></div>`;
+  if (tab === 'metrics'){
+    const base = parseFloat(d.lat[1]) > 5 ? parseInt(d.lat[1]) : 300, title = d.kind === '对话' ? '首 token 延迟' : '请求延迟';
+    const p50 = wave(30, Math.round(base * .55), Math.max(4, base * .06)), p95 = wave(30, base, Math.max(6, base * .15), base);
+    body = `<div class="kpis">${tile('请求/秒', last(d.rps), '近 30 分钟', spark(d.rps, '次/秒'))}${tile(d.lat[0], d.lat[1], '网关测量')}${d.sessions ? tile('实时会话', d.sessions, '每副本上限 16') : tile('排队请求', '1', '引擎上报')}${tile('错误率', '0.2%', '近 30 分钟')}</div>
+    <div class="card"><div class="row"><h2 style="margin:0">${title}</h2><span class="sp"></span><button class="btn sm" id="tbl-toggle">以表格查看</button></div>
+    <div class="chart-legend" style="margin-top:8px"><span><i style="background:var(--s1)"></i>P50</span><span><i style="background:var(--s2)"></i>P95</span></div>
+    <div id="chart-wrap">${lineChart([{name:'P50', d:p50, c:'var(--s1)'}, {name:'P95', d:p95, c:'var(--s2)'}], 'ms')}</div>
+    <div id="tbl-wrap" style="display:none" class="tw"><table><thead><tr><th>时间</th><th class="num">P50（ms）</th><th class="num">P95（ms）</th></tr></thead><tbody>${p50.map((v, i) => `<tr><td>${TIMES[i]}</td><td class="num">${v}</td><td class="num">${p95[i]}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+  if (tab === 'logs') body = `<div class="card"><div class="row" style="margin-bottom:10px"><select style="width:auto">${rs.map(r => `<option>副本 #${r.n} · ${r.node}${r.st === 'failed' ? '（失败）' : ''}</option>`).join('')}</select><label class="row small" style="gap:6px"><input type="checkbox" checked style="width:auto">跟随最新</label><span class="sp"></span><button class="btn sm" onclick="toast('原型：下载日志')">下载</button></div><pre class="log">${logLines(id).map(([k, t]) => `<span class="${k}">${esc(t)}</span>`).join('\n')}</pre><p class="hint">日志由节点代理实时读取，不在控制面集中存储。示例日志为虚构内容。</p></div>`;
+  if (tab === 'revisions') body = `<div class="card">${Array.from({length:d.rev}, (_, k) => d.rev - k).map(v => `<div class="pl" style="padding:12px 0"><div><b>修订 ${v}</b>${v === d.rev ? ' <span class="badge">当前</span>' : ''}<div class="small mut">${v === d.rev ? (d.rolling ? '镜像 vllm/vllm-openai v0.34.0 → v0.35.0' : '创建部署') : v === 1 ? '创建部署' : '修改启动参数：--max-model-len 16384 → 32768'}</div></div><div class="row"><span class="small mut">${v === d.rev ? '今天 14:29 · admin' : '12-' + (10 + v) + ' · admin'}</span>${v === d.rev ? '' : `<button class="btn sm" onclick="toast('原型：开始回滚到修订 ${v}')">回滚到此</button>`}</div></div>`).join('')}</div>`;
+  if (tab === 'yaml') body = `<div class="card"><div class="row" style="margin-bottom:10px"><span class="mut small">和界面上的配置等价，可以用 <code>yaihub apply -f</code> 提交。</span><span class="sp"></span><button class="btn sm" id="copy-yaml">复制</button></div><pre>${esc(yamlOf(d))}</pre></div>`;
+  return `<div class="ph"><div><div class="small mut"><a href="#/deployments">部署</a> /</div><h1 class="row" style="gap:12px"><span class="sw" style="background:var(--s${d.slot});width:12px;height:12px"></span>${d.id} ${chip(depState(d))}</h1>
+    <div class="kv"><div><span>模型</span>${d.model}</div><div><span>引擎</span>${ENG[d.eng].label} ${d.ver}</div><div><span>每副本</span>${resText(d.res)}</div><div><span>副本</span>${readyOf(id)} / ${d.want} 运行中</div><div><span>服务</span><a href="#/services">${d.svc}</a></div><div><span>修订</span>${d.rev}</div></div></div>
+    <div class="row"><button class="btn" onclick="toast('原型：扩缩副本')">扩缩</button><button class="btn" onclick="toast('原型：编辑部署')">编辑</button><button class="btn danger" onclick="toast('原型：删除前会二次确认')">删除</button></div></div>
+  ${failed ? `<div class="callout crit"><h3>${ic('crit', '✕')}副本 #${failed.n} 启动失败：显存不足</h3><div>加载权重后，剩余显存放不下 <code>--max-model-len=131072</code> 所需的 KV 缓存。已按 10 秒、30 秒、60 秒间隔重试 3 次，设备已释放。</div><pre>${esc(LOGS[id] ? LOGS[id][5][1] : '')}</pre><div><b>可以这样处理：</b></div><div class="note-line">1. 把 <code>--max-model-len</code> 从 131072 降到 65536（预计可行）</div><div class="note-line">2. 或者把每副本的卡数从 4 张改为 8 张</div><div class="row" style="margin-top:12px"><button class="btn pri" onclick="toast('原型：将以修订 2 重新部署（--max-model-len=65536）')">按第 1 条修改并重试</button><a class="btn" href="#/deployments/${id}/logs">查看完整日志</a></div></div>` : ''}
+  ${d.rolling ? `<div class="callout info"><h3>${ic('neutral', '↻')}正在滚动更新：修订 ${d.rolling.from} → ${d.rolling.to}</h3><div class="row"><span>新副本 #3 在 gpu-03 上下载模型</span><div style="width:200px">${meter(d.rolling.pct / 100)}</div><span>${d.rolling.pct}%</span></div><p class="hint">新副本就绪并加入网关后，再排空并停掉一个旧副本，直到全部替换。旧副本在此期间照常服务。</p><div class="row" style="margin-top:8px"><button class="btn sm" onclick="toast('原型：暂停更新')">暂停</button><button class="btn sm ghost" onclick="toast('原型：回滚到修订 3')">取消并回滚</button></div></div>` : ''}
+  <div class="tabs">${T('replicas', '副本')}${T('metrics', '指标')}${T('logs', '日志')}${T('revisions', '修订')}${T('yaml', 'YAML')}</div>${body}`;
+}
+AFTER.deployments = arg => {
+  const b = $('#tbl-toggle'); if (b) b.onclick = () => { const t = $('#tbl-wrap'), c = $('#chart-wrap'), on = t.style.display === 'none'; t.style.display = on ? '' : 'none'; c.style.display = on ? 'none' : ''; b.textContent = on ? '以图表查看' : '以表格查看'; };
+  const y = $('#copy-yaml'); if (y) y.onclick = () => copy(yamlOf(dep(arg.split('/')[0])));
+};
+
+// ───────── 新建部署 ─────────
+const F = {src:'huggingface', id:'Qwen/Qwen3-32B', eng:'vllm', ver:'v0.35.0', img:'', mode:'whole', devices:2, budget:8, replicas:2, place:'auto', label:'', args:'--max-model-len=32768\n--enable-prefix-caching', svc:'', svcTouched:false};
+function detect(id){
+  if (!id.trim()) return null;
+  if (/asr/i.test(id)) return {kind:'语音识别', arch:'Qwen3ASRForConditionalGeneration', size:4};
+  if (/tts/i.test(id)) return {kind:'语音合成', arch:'Qwen3TTSForConditionalGeneration', size:4};
+  if (/embed/i.test(id)) return {kind:'向量', arch:'Qwen3ForCausalLM', size:16};
+  if (/qwen3-32b/i.test(id)) return {kind:'对话', arch:'Qwen3ForCausalLM', size:66};
+  if (/qwen/i.test(id)) return {kind:'对话', arch:'Qwen3ForCausalLM', size:30};
+  return {kind:null};
+}
+const depName = () => (F.id.split('/').pop() || 'model').toLowerCase().replace(/[^a-z0-9.\-]/g, '-');
+function freeDevs(){ const out = []; NODES.filter(n => n.st === 'online').forEach(nd => { const f = []; for (let i = 0; i < nd.n; i++){ const used = sum(devItems(nd, i).map(x => x.mem)); f.push({i, freeMem:devItems(nd, i).length ? (devItems(nd, i).some(x => dep(x.dep).res.devices) ? 0 : nd.cap * .95 - used) : nd.cap * .95, empty:!devItems(nd, i).length}); } out.push({nd, f}); }); return out; }
+function placements(){
+  const res = [], fd = freeDevs(), cached = nd => nd.cache.some(c => c[0].toLowerCase() === F.id.toLowerCase());
+  const pool = fd.filter(x => F.place !== 'label' || !F.label || x.nd.labels.includes(F.label.trim()));
+  pool.sort((a, b) => (cached(b.nd) - cached(a.nd)) || (a.f.filter(z => z.empty).length - b.f.filter(z => z.empty).length));
+  const usedNodes = new Set();
+  for (let r = 0; r < F.replicas; r++){
+    let pick = null;
+    for (const pass of [0, 1]) for (const x of pool){
+      if (pick) break; if (pass === 0 && usedNodes.has(x.nd.name)) continue;
+      if (F.mode === 'whole'){ const e = x.f.filter(z => z.empty && !z.taken); if (e.length >= F.devices){ const ds = e.slice(0, F.devices); ds.forEach(z => z.taken = true); pick = {nd:x.nd, devs:ds.map(z => z.i)}; } }
+      else { const z = x.f.find(z => !z.taken && z.freeMem >= F.budget); if (z){ z.freeMem -= F.budget; pick = {nd:x.nd, devs:[z.i], cap:x.nd.cap}; } }
+    }
+    if (!pick) { res.push(null); continue; }
+    usedNodes.add(pick.nd.name); res.push({...pick, cached:cached(pick.nd)});
+  }
+  return res;
+}
+function cmdPreview(p){
+  const e = ENG[F.eng], name = depName(), img = F.img.trim() || e.img(F.ver), devs = p ? p.devs.join(',') : '?', n = F.mode === 'whole' ? F.devices : 1;
+  const extra = F.args.split('\n').map(s => s.trim()).filter(Boolean);
+  const mem = F.mode === 'shared' && e.mem && p ? [`${e.mem}=${(F.budget / p.cap).toFixed(2)}`] : [];
+  let tail;
+  if (F.eng === 'sglang') tail = ['python3 -m sglang.launch_server', '--model-path=/model', `--served-model-name=${name}`, '--host=0.0.0.0', '--port=40031', `--tp=${n}`];
+  else if (F.eng === 'omni') tail = ['vllm serve /model --omni', `--served-model-name=${name}`, '--port=40031'];
+  else if (F.eng === 'custom') tail = ['serve /model --port=40031'];
+  else tail = ['--model=/model', `--served-model-name=${name}`, '--host=0.0.0.0', '--port=40031', `--tensor-parallel-size=${n}`];
+  const lines = [`docker run -d --name yaihub-${name}-r1`, `--gpus '"device=${devs}"' --network host --ipc host --shm-size 16g`, `-v /var/lib/yaihub/models/${F.src === 'local' ? 'local' : F.src}/${F.id}@main:/model:ro`, img, ...tail, ...mem, ...extra];
+  return lines.join(' \\\n  ');
+}
+function viewNewDeployment(){
+  const e = (k, lab, sub) => `<button class="opt ${F.eng === k ? 'on' : ''}" data-eng="${k}"><b>${lab}</b><span>${sub}</span></button>`;
+  return `<div class="ph"><div><div class="small mut"><a href="#/deployments">部署</a> /</div><h1>新建部署</h1><p class="sub">右侧实时显示节点代理将要执行的命令。识别结果只做提示，不会阻止部署。</p></div></div>
+  <div class="fgrid"><div>
+    <section class="card"><h3>1　模型</h3>
+      <div class="segctl" id="src">${[['huggingface','Hugging Face'],['modelscope','ModelScope'],['local','本地路径']].map(([k, t]) => `<button data-src="${k}" class="${F.src === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <input id="f-id" value="${esc(F.id)}" placeholder="${F.src === 'local' ? '/mnt/models/my-model' : '组织/模型名，例如 Qwen/Qwen3-32B'}">
+      <p class="hint">试试改成 <a href="#" data-try="Qwen/Qwen3-ASR-1.7B">Qwen/Qwen3-ASR-1.7B</a>、<a href="#" data-try="my-org/private-model-v2">my-org/private-model-v2</a></p>
+      <div id="detect"></div></section>
+    <section class="card"><h3>2　引擎</h3>
+      <div class="opts">${e('vllm', 'vLLM', '对话 · 向量 · 语音识别')}${e('sglang', 'SGLang', '对话 · 向量')}${e('omni', 'vLLM-Omni', '语音合成 · 全模态')}${e('custom', '自定义', '你自己的镜像')}</div>
+      <div class="grid2" style="margin:10px 0 0;gap:12px"><div><label class="f">版本</label><select id="f-ver">${ENG[F.eng].vers.map(v => `<option ${v === F.ver ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div><label class="f">或直接填镜像（可选）</label><input id="f-img" value="${esc(F.img)}" placeholder="例如 vllm/vllm-openai:v0.36.0"></div></div>
+      <p class="hint">引擎当天发了新版？直接在这里填新镜像标签即可，平台不需要升级。</p></section>
+    <section class="card"><h3>3　资源</h3>
+      <div class="segctl" id="mode"><button data-mode="whole" class="${F.mode === 'whole' ? 'on' : ''}">整卡</button><button data-mode="shared" class="${F.mode === 'shared' ? 'on' : ''}">共享一张卡</button></div>
+      <div class="grid2" style="margin:0;gap:12px">
+        <div>${F.mode === 'whole' ? `<label class="f">每副本卡数</label><select id="f-dev">${[1, 2, 4, 8].map(v => `<option ${v === F.devices ? 'selected' : ''} value="${v}">${v} 张</option>`).join('')}</select>` : `<label class="f">每副本显存预算（GiB）</label><input id="f-budget" type="number" min="1" value="${F.budget}">`}</div>
+        <div><label class="f">副本数</label><input id="f-rep" type="number" min="1" max="8" value="${F.replicas}"></div></div>
+      <label class="f">放置</label><div class="row" style="flex-wrap:nowrap"><select id="f-place" style="width:200px"><option value="auto" ${F.place === 'auto' ? 'selected' : ''}>自动（推荐）</option><option value="label" ${F.place === 'label' ? 'selected' : ''}>限定节点标签</option></select>${F.place === 'label' ? `<input id="f-label" value="${esc(F.label)}" placeholder="例如 zone=a">` : ''}</div>
+      ${F.mode === 'shared' ? `<p class="hint">共享没有硬隔离。平台保证同一张卡上的预算之和不超过 95%，并把预算换算成引擎参数${ENG[F.eng].mem ? `（${ENG[F.eng].mem}）` : ''}。</p>` : ''}</section>
+    <section class="card"><h3>4　启动参数</h3><textarea id="f-args">${esc(F.args)}</textarea><p class="hint">每行一个，原样传给引擎，平台不校验。</p></section>
+    <section class="card"><h3>5　服务名</h3><input id="f-svc" value="${esc(F.svcTouched ? F.svc : depName())}"><p class="hint">调用方在 <code>model</code> 字段里填这个名字。</p></section>
+  </div>
+  <div class="sticky"><div class="card"><h3>预计放置</h3><div id="place"></div><h3 style="margin-top:14px">等价命令</h3><pre id="cmd" style="max-height:340px"></pre><p class="hint">这就是节点代理将执行的参数。可以复制到节点上手动运行来排查问题。</p>
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="create">创建部署</button><button class="btn" id="copy-cmd">复制命令</button></div></div></div></div>`;
+}
+function refreshNew(){
+  const d = detect(F.id), e = ENG[F.eng];
+  let h = '';
+  if (d === null) h = '';
+  else if (!d.kind) h = `<div class="det"><div class="note-line">${ic('neutral', 'i')}<span>未能识别模型类型（可能是私有格式）。仍可部署，启动后由引擎判断能否运行。</span></div></div>`;
+  else {
+    h = `<div class="det"><div><b>识别为：</b>${d.kind} · 架构 <code>${d.arch}</code> · 权重约 ${d.size} GB</div>`;
+    if (e.kinds.length && !e.kinds.includes(d.kind)) h += `<div class="note-line">${ic('warn', '!')}<span>${e.label} 未声明提供“${d.kind}”接口，建议换引擎。仍可尝试部署。</span></div>`;
+    if (F.mode === 'whole' && d.size > 50 && F.devices === 1) h += `<div class="note-line">${ic('warn', '!')}<span>单张 80 GB 卡放下权重后，留给 KV 缓存的空间不多，长上下文可能显存不足。建议 2 张卡。</span></div>`;
+    if (d.kind !== '对话' && F.mode === 'whole') h += `<div class="note-line">${ic('neutral', 'i')}<span>这是小模型，可以改用“共享一张卡”节省资源。</span></div>`;
+    h += `</div>`;
+  }
+  $('#detect').innerHTML = h;
+  const ps = placements();
+  $('#place').innerHTML = ps.map((p, k) => p ? `<div class="pl"><span>副本 ${k + 1}　<a href="#/nodes/${p.nd.name}">${p.nd.name}</a> · 卡 ${p.devs.join('、')}</span><span class="mut">${p.cached ? '已缓存模型' : '需下载' + (d && d.size ? '约 ' + d.size + ' GB' : '')}</span></div>` : `<div class="pl"><span class="st">${ic('warn', '!')}副本 ${k + 1}　资源不足</span><span class="mut">${F.mode === 'whole' ? '没有节点同时空闲 ' + F.devices + ' 张卡' : '没有卡剩余 ' + F.budget + ' GiB'}，将等待资源</span></div>`).join('');
+  $('#cmd').textContent = cmdPreview(ps[0]);
+}
+AFTER['deploy-new'] = () => {
+  const m = $('#main'), keep = () => { F.svc = F.svcTouched ? F.svc : depName(); };
+  m.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { F.src = b.dataset.src; render(); });
+  m.querySelectorAll('[data-eng]').forEach(b => b.onclick = () => { F.eng = b.dataset.eng; F.ver = ENG[F.eng].vers[0]; render(); });
+  m.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { F.mode = b.dataset.mode; render(); });
+  m.querySelectorAll('[data-try]').forEach(a => a.onclick = ev => { ev.preventDefault(); F.id = a.dataset.try; if (/asr/i.test(F.id)){ F.mode = 'shared'; } render(); });
+  const bind = (id, k, num, rerender) => { const el = $(id); if (!el) return; el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { F[k] = num ? Math.max(1, +el.value || 1) : el.value; if (rerender) render(); else { if (k === 'id' && !F.svcTouched) $('#f-svc').value = depName(); refreshNew(); } }); };
+  bind('#f-id', 'id'); bind('#f-ver', 'ver'); bind('#f-img', 'img'); bind('#f-dev', 'devices', true); bind('#f-budget', 'budget', true); bind('#f-rep', 'replicas', true); bind('#f-place', 'place', false, true); bind('#f-label', 'label'); bind('#f-args', 'args');
+  $('#f-svc').addEventListener('input', ev => { F.svc = ev.target.value; F.svcTouched = true; });
+  $('#copy-cmd').onclick = () => copy($('#cmd').textContent);
+  $('#create').onclick = () => {
+    const name = depName(); if (dep(name)){ toast('已存在同名部署：' + name); return; }
+    const d = detect(F.id) || {}, ps = placements();
+    DEPS.push({id:name, slot:7, model:F.id, kind:d.kind || '未识别', eng:F.eng, ver:F.img ? '自定义镜像' : F.ver, want:F.replicas, res:F.mode === 'whole' ? {devices:F.devices} : {budget:F.budget}, args:F.args.split('\n').filter(Boolean), rev:1, svc:F.svcTouched ? F.svc : name, lat:['P95 首 token','—'], rps:Array(30).fill(0)});
+    ps.forEach((p, k) => REPS.push({dep:name, n:k + 1, node:p ? p.nd.name : '—', dev:p ? p.devs : [], mem:F.mode === 'whole' ? (p ? Math.round(p.nd.cap * .9) : 0) : F.budget, st:p ? 'starting' : 'waiting', rev:1, up:'—', note:p ? (p.cached ? '拉取镜像' : '下载模型 0%') : '等待资源'}));
+    SVCS.push({name:F.svcTouched ? F.svc : name, targets:[[name, 100]]});
+    location.hash = '#/deployments/' + name; toast('已创建部署 ' + name);
+  };
+  refreshNew();
+};
+
+// ───────── 节点 ─────────
+function viewNodes(){
+  return `<div class="ph"><div><h1>节点</h1><p class="sub">${NODES.length} 台 · ${totalCards()} 张加速卡。节点代理主动连接控制面，节点不需要开放管理端口。</p></div><button class="btn pri" id="add-node">添加节点</button></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>节点</th><th>状态</th><th>加速卡</th><th>每张卡的显存占用</th><th class="num">副本</th><th>标签</th><th>心跳</th></tr></thead><tbody>
+  ${NODES.map(nd => `<tr class="click" onclick="location.hash='#/nodes/${nd.name}'"><td><a href="#/nodes/${nd.name}"><b>${nd.name}</b></a><div class="small mut">${nd.ip}</div></td><td>${chip(nd.st)}${nd.note ? `<div class="small mut">${nd.note}</div>` : ''}</td><td>${nd.short} × ${nd.n}<div class="small mut">驱动 ${nd.drv} · CUDA ${nd.cuda}</div></td>
+    <td>${nd.st === 'lost' ? '<span class="mut small">状态未知</span>' : `<div class="row" style="gap:3px;flex-wrap:nowrap">${Array.from({length:nd.n}, (_, i) => { const u = sum(devItems(nd, i).map(x => x.mem)); return `<span data-tip="${esc('卡 ' + i + ' · ' + u + ' / ' + nd.cap + ' GiB')}" style="display:inline-block;width:14px;height:22px;border-radius:3px;background:var(--track);position:relative;overflow:hidden"><i style="position:absolute;left:0;right:0;bottom:0;height:${u / nd.cap * 100}%;background:var(--fill)"></i></span>`; }).join('')}</div>`}</td>
+    <td class="num">${REPS.filter(r => r.node === nd.name && r.st !== 'failed').length}</td><td>${nd.labels.map(l => `<span class="badge">${l}</span>`).join(' ')}</td><td class="small ${nd.st === 'lost' ? '' : 'mut'}">${nd.hb}</td></tr>`).join('')}
+  </tbody></table></div></div>`;
+}
+AFTER.nodes = arg => {
+  const b = $('#add-node'); if (!b) return;
+  b.onclick = () => {
+    const cmd = `docker run -d --name yaihub-node --restart unless-stopped \\\n  --network host --gpus all \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v /var/lib/yaihub:/var/lib/yaihub \\\n  ghcr.io/yaibest/yaihub-node:0.1.0 \\\n  --server https://10.0.0.10:8080 --token ynt_8f3k2q9x7m4w`;
+    modal(`<h2>添加节点</h2><p class="mut">在要加入的机器上执行下面这条命令。机器上需要已安装 Docker 和 NVIDIA 驱动及 Container Toolkit。</p>
+    <div class="segctl"><button class="on">NVIDIA</button><button onclick="toast('国产卡：架构已预留，未经真机测试，暂不提供')">其他加速卡（实验性）</button></div>
+    <pre>${esc(cmd)}</pre><div class="row" style="margin:10px 0 4px"><button class="btn" onclick="copy(${esc(JSON.stringify(cmd))})">复制命令</button><span class="small mut">令牌 30 分钟内有效，只能使用一次。</span></div>
+    <p class="hint">节点代理需要访问 Docker socket 来启动引擎容器，这相当于该机器的 root 权限。引擎容器本身不使用特权模式。</p>
+    <div class="det" id="join-st" style="margin-top:14px"><span class="spin"></span>　等待节点连接…</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>关闭</button><button class="btn pri" id="join-done" disabled>完成</button></div>`);
+    modal.h = setTimeout(() => {
+      const s = $('#join-st'); if (!s) return;
+      s.innerHTML = `<div class="st">${ic('good', '✓')}<b>gpu-07 已连接</b>　<span class="mut">10.0.1.17 · 用时 41 秒</span></div><div class="small" style="margin-top:6px">检测到 8 × NVIDIA H100 80GB HBM3 · 驱动 580.65.06 · CUDA 13.0 · Docker 28.3 · 磁盘剩余 3.1 TB</div>`;
+      const d = $('#join-done'); d.disabled = false; d.onclick = () => { if (!node('gpu-07')) NODES.push({name:'gpu-07', ip:'10.0.1.17', st:'online', model:'NVIDIA H100 80GB HBM3', short:'H100 80GB', cap:80, n:8, drv:'580.65.06', cuda:'13.0', labels:[], hb:'刚刚', cache:[]}); for (let i = 0; i < 8; i++) UTIL['gpu-07' + i] = [0, 32]; closeModal(); render(); toast('gpu-07 已加入'); };
+    }, 2600);
+  };
+};
+function viewNode(name){
+  const nd = node(name); if (!nd) return `<h1>找不到节点 ${esc(name)}</h1>`;
+  const rs = REPS.filter(r => r.node === name && r.st !== 'failed');
+  return `<div class="ph"><div><div class="small mut"><a href="#/nodes">节点</a> /</div><h1 class="row" style="gap:12px">${nd.name} ${chip(nd.st)}</h1>
+    <div class="kv"><div><span>地址</span>${nd.ip}</div><div><span>加速卡</span>${nd.model} × ${nd.n}</div><div><span>驱动</span>${nd.drv} · CUDA ${nd.cuda}</div><div><span>节点代理</span>0.1.0</div><div><span>心跳</span>${nd.hb}</div><div><span>标签</span>${nd.labels.join('、') || '无'}</div></div></div>
+    <div class="row">${nd.st === 'cordon' ? `<button class="btn" onclick="toast('原型：恢复调度')">结束维护</button>` : `<button class="btn" onclick="toast('原型：已封锁，不再接收新副本')">封锁</button>`}<button class="btn" onclick="toast('原型：开始排空，副本会逐个迁到其他节点')">排空</button><button class="btn danger" onclick="toast('原型：移除前需先排空')">移除</button></div></div>
+  ${nd.st === 'lost' ? `<div class="callout warn"><h3>${ic('serious', '?')}节点失联 1 分 40 秒</h3><div>最后心跳 14:27:40。网关已停止向它转发请求。如果其他节点有空闲资源，它上面的副本将在 <b>20 秒</b>后迁移。节点恢复后，未完成迁移的副本会保留原位。</div><div class="row" style="margin-top:10px"><button class="btn sm" onclick="toast('原型：立即迁移')">立即迁移</button><button class="btn sm ghost" onclick="toast('原型：迁移等待延长 10 分钟')">再等 10 分钟</button></div></div>` : ''}
+  <div class="card" style="margin-bottom:16px"><h2>加速卡</h2><div class="tw"><table><thead><tr><th>卡</th><th>显存</th><th class="num">利用率</th><th class="num">温度</th><th>副本</th></tr></thead><tbody>
+  ${Array.from({length:nd.n}, (_, i) => { const it = devItems(nd, i), u = sum(it.map(x => x.mem)), ut = UTIL[nd.name + i]; return `<tr><td>卡 ${i}</td><td>${nd.st === 'lost' ? '<span class="mut">未知</span>' : `<div class="row" style="flex-wrap:nowrap">${meter(u / nd.cap, 140)}<span class="small">${u} / ${nd.cap} GiB</span></div>`}</td><td class="num">${nd.st === 'lost' ? '—' : ut[0] + '%'}</td><td class="num">${nd.st === 'lost' ? '—' : ut[1] + '°C'}</td><td>${it.map(x => `<a href="#/deployments/${x.dep}" class="row" style="gap:6px;display:inline-flex;margin-right:10px"><i class="sw" style="background:var(--s${dep(x.dep).slot})"></i>${x.dep} #${x.n}</a>`).join('') || '<span class="mut">空闲</span>'}</td></tr>`; }).join('')}
+  </tbody></table></div></div>
+  <div class="grid2"><div class="card"><h2>模型缓存</h2>${nd.cache.length ? nd.cache.map(c => `<div class="pl"><span class="mono small">${c[0]}</span><span class="mut">${c[1]}</span></div>`).join('') : '<p class="mut">无</p>'}<p class="hint">磁盘不足时，按最久未使用的顺序清理没有副本在用的模型。</p></div>
+  <div class="card"><h2>最近事件</h2>${rs.length ? rs.slice(0, 4).map(r => `<div class="pl"><span>${r.dep} 副本 #${r.n} ${ST[r.st][2]}</span><span class="mut">${r.st === 'starting' ? '14:29' : '12-2' + r.n}</span></div>`).join('') : '<p class="mut">无</p>'}</div></div>`;
+}
+
+// ───────── 引擎 ─────────
+let selEng = 'vllm', selVer = 'v0.35.0';
+const ENG_DESC = {vllm:'通用大语言模型、向量、重排、语音识别', sglang:'大语言模型，长上下文与结构化输出表现好', omni:'语音合成与全模态模型', custom:'任意 HTTP 推理服务的镜像'};
+function engYaml(k, v){
+  if (k === 'sglang') return `kind: EngineVersion\nengine: sglang\nname: ${v}\nimage: lmsysorg/sglang:${v}\ncommand: [python3, -m, sglang.launch_server]\nargs:\n  - --model-path={{model_path}}\n  - --served-model-name={{served_name}}\n  - --host=0.0.0.0\n  - --port={{port}}\n  - --tp={{device_count}}\nmemory_budget_args:\n  - --mem-fraction-static={{memory_fraction}}\nready:\n  http: /health\n  startup_timeout: 30m\nmetrics:\n  path: /metrics\n  map:\n    waiting: sglang:num_queue_reqs\n    running: sglang:num_running_reqs\n    kv_usage: sglang:token_usage\nendpoints: [chat, completions, embeddings]\ndevices: [nvidia]`;
+  if (k === 'omni') return `kind: EngineVersion\nengine: vllm-omni\nname: ${v}\nimage: vllm-omni:${v}        # 官方镜像待确认\ncommand: [vllm, serve]\nargs:\n  - "{{model_path}}"\n  - --omni\n  - --served-model-name={{served_name}}\n  - --port={{port}}\nready:\n  http: /health\nendpoints: [speech, chat, realtime]\ndevices: [nvidia]`;
+  if (k === 'custom') return `kind: EngineVersion\nengine: custom\nname: ${v}\nimage: registry.local/whisper-server:1.2\ncommand: [serve]\nargs:\n  - /model\n  - --port={{port}}\nready:\n  http: /healthz\nendpoints: [transcriptions]\ndevices: [nvidia]`;
+  return `kind: EngineVersion\nengine: vllm\nname: ${v}\nimage: vllm/vllm-openai:${v}\nargs:\n  - --model={{model_path}}\n  - --served-model-name={{served_name}}\n  - --host=0.0.0.0\n  - --port={{port}}\n  - --tensor-parallel-size={{device_count}}\nmemory_budget_args:\n  - --gpu-memory-utilization={{memory_fraction}}\nshm_size: 16Gi\nready:\n  http: /health\n  startup_timeout: 30m\nmetrics:\n  path: /metrics\n  map:\n    waiting: vllm:num_requests_waiting\n    running: vllm:num_requests_running\n    kv_usage: vllm:kv_cache_usage_perc\nendpoints: [chat, completions, embeddings, rerank, transcriptions, realtime]\ndevices: [nvidia]`;
+}
+function viewEngines(){
+  const e = ENG[selEng];
+  const using = v => DEPS.filter(d => d.eng === selEng && d.ver === v).length;
+  return `<div class="ph"><div><h1>引擎</h1><p class="sub">引擎版本只是一份配置：镜像 + 启动方式。引擎发新版时新增一个版本即可，平台不需要升级。</p></div><button class="btn" onclick="toast('原型：已从目录刷新，新增 0 个版本')">从目录刷新</button></div>
+  <div class="grid2 g-side"><div class="card" style="padding:8px">${Object.keys(ENG).map(k => `<a href="#/engines" data-eng-sel="${k}" class="ev" style="grid-template-columns:1fr auto;padding:10px;border-radius:7px;${k === selEng ? 'background:var(--acc-soft)' : ''}"><div><b>${ENG[k].label}</b><div class="small mut">${ENG_DESC[k]}</div></div><span class="badge">${ENG[k].vers.length} 个版本</span></a>`).join('')}</div>
+  <div><div class="card" style="margin-bottom:16px"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">${e.label} 的版本</h2><span class="sp"></span><button class="btn sm pri" id="new-ver">新增版本</button></div>
+  <div class="tw"><table><thead><tr><th>版本</th><th>镜像</th><th class="num">在用部署</th><th></th></tr></thead><tbody>${e.vers.map(v => `<tr class="click" data-ver="${v}" style="${v === selVer ? 'background:var(--hover)' : ''}"><td><b>${v}</b>${v === e.vers[0] ? ' <span class="badge">默认</span>' : ''}</td><td class="mono small">${esc(e.img(v))}</td><td class="num">${using(v)}</td><td class="small mut">${v === selVer ? '查看中' : '查看'}</td></tr>`).join('')}</tbody></table></div><div id="nv"></div></div>
+  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">${selVer} 的配置</h2><span class="sp"></span><span class="small mut">占位符由节点代理在启动时替换</span></div><pre>${esc(engYaml(selEng, selVer))}</pre></div></div></div>`;
+}
+AFTER.engines = () => {
+  document.querySelectorAll('[data-eng-sel]').forEach(a => a.onclick = ev => { ev.preventDefault(); selEng = a.dataset.engSel; selVer = ENG[selEng].vers[0]; render(); });
+  document.querySelectorAll('[data-ver]').forEach(r => r.onclick = () => { selVer = r.dataset.ver; render(); });
+  $('#new-ver').onclick = () => {
+    $('#nv').innerHTML = `<div class="det" style="margin-top:12px"><b>复制 ${selVer} 新建版本</b><div class="grid2" style="margin:8px 0 0;gap:10px"><div><label class="f">版本名</label><input id="nv-name" value="${selEng === 'vllm' ? 'v0.36.0' : 'new'}"></div><div><label class="f">镜像</label><input id="nv-img" value="${selEng === 'vllm' ? 'vllm/vllm-openai:v0.36.0' : ''}"></div></div><p class="hint">其余配置沿用 ${selVer}。通常只需要改镜像标签。</p><div class="row" style="justify-content:flex-end"><button class="btn sm" id="nv-ok">保存</button></div></div>`;
+    $('#nv-ok').onclick = () => { const n = $('#nv-name').value.trim(), im = $('#nv-img').value.trim(); if (!n){ toast('请填写版本名'); return; } if (!ENG[selEng].vers.includes(n)){ const old = ENG[selEng].img; ENG[selEng].vers = [n, ...ENG[selEng].vers]; ENG[selEng].img = v => v === n && im ? im : old(v); } selVer = n; render(); toast('已新增版本 ' + n); };
+  };
+};
+
+// ───────── 体验 ─────────
+let pgTab = '对话', pgSvc = {};
+function viewPlayground(arg){
+  if (arg){ const s = SVCS.find(x => x.name === arg); if (s){ pgTab = ['语音识别','语音合成'].includes(svcKind(s)) ? svcKind(s) : '对话'; pgSvc[pgTab] = arg; } }
+  const kinds = {'对话':['对话'], '语音识别':['语音识别'], '语音合成':['语音合成']};
+  const list = SVCS.filter(s => kinds[pgTab].includes(svcKind(s)));
+  const cur = pgSvc[pgTab] || (list[0] && list[0].name);
+  let body = '';
+  if (pgTab === '对话') body = `<div class="chat" id="chat"><div class="msg a">选择一个对话服务，发一条消息试试。</div></div><div class="row" style="flex-wrap:nowrap"><input id="pg-in" placeholder="输入消息，回车发送" value="用三句话介绍一下长城"><button class="btn pri" id="pg-send">发送</button></div><p class="hint" id="pg-meta"></p>`;
+  if (pgTab === '语音识别') body = `<div class="drop" id="drop">把音频文件拖到这里，或 <a href="#" id="pg-file">选择文件</a><div class="small" style="margin-top:6px">支持 wav、mp3、flac、m4a</div></div><div class="row" style="margin:12px 0"><button class="btn" id="pg-rt">实时识别（麦克风）</button><span class="small mut">实时识别使用 WebSocket <code>/v1/realtime</code>，整条连接固定在一个副本上。</span></div><div class="det" id="pg-out" style="display:none"></div>`;
+  if (pgTab === '语音合成') body = `<textarea id="pg-text" style="font-family:inherit;font-size:14px">您好，这里是智能客服。请问有什么可以帮您？</textarea><div class="grid2" style="margin:10px 0;gap:12px"><div><label class="f">音色</label><select><option>预置 · vivian</option><option>预置 · ryan</option><option>我的音色 · 客服小林（克隆）</option></select></div><div><label class="f">格式</label><select><option>wav</option><option>mp3</option><option>pcm（流式）</option></select></div></div><div class="row"><button class="btn pri" id="pg-tts">合成</button><a class="small" href="#" onclick="toast('原型：音色管理未设计');return false">管理音色</a></div><div class="det" id="pg-out" style="display:none;margin-top:12px"></div>`;
+  return `<div class="ph"><div><h1>体验</h1><p class="sub">直接调用已部署的服务，确认它能用。这里的请求和外部调用走同一个网关。</p></div></div>
+  <div class="tabs">${Object.keys(kinds).map(k => `<a href="#/playground" data-pg="${k}" class="${pgTab === k ? 'on' : ''}">${k}</a>`).join('')}</div>
+  <div class="grid2" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)"><div class="card"><div class="row" style="margin-bottom:12px"><span class="mut">服务</span><select id="pg-svc" style="width:auto">${list.map(s => `<option ${s.name === cur ? 'selected' : ''}>${s.name}</option>`).join('')}</select></div>${body}</div>
+  <div class="card"><h3>同样的请求，用代码调用</h3><pre>${esc(cur ? codeFor(cur) : '')}</pre><div class="row" style="margin-top:8px"><button class="btn sm" data-code="${cur}">更多语言</button></div></div></div>`;
+}
+AFTER.playground = () => {
+  document.querySelectorAll('[data-pg]').forEach(a => a.onclick = ev => { ev.preventDefault(); pgTab = a.dataset.pg; if (location.hash !== '#/playground') location.hash = '#/playground'; else render(); });
+  const sel = $('#pg-svc'); if (sel) sel.onchange = () => { pgSvc[pgTab] = sel.value; render(); };
+  const send = $('#pg-send');
+  if (send){ const go = () => { const v = $('#pg-in').value.trim(); if (!v) return; const c = $('#chat'); c.insertAdjacentHTML('beforeend', `<div class="msg u">${esc(v)}</div><div class="msg a" id="ans"></div>`); $('#pg-in').value = ''; const ans = '长城是中国古代修建的大型军事防御工程，东起山海关，西至嘉峪关。\n它最早的部分始建于春秋战国时期，明代进行了大规模修筑。\n如今它是世界文化遗产，也是中国最具代表性的名胜之一。'; let i = 0; const el = $('#ans'); el.removeAttribute('id'); const t0 = 300 + Math.round(rnd() * 120); setTimeout(function step(){ i += 3; el.textContent = ans.slice(0, i); c.scrollTop = c.scrollHeight; if (i < ans.length) setTimeout(step, 30); else $('#pg-meta').textContent = `首 token ${t0} ms · 46 token/秒 · 由 ${sel.value} → qwen4-35b-a3b 副本 #1（gpu-01）处理`; }, t0); }; send.onclick = go; $('#pg-in').onkeydown = e => { if (e.key === 'Enter') go(); }; }
+  const showAsr = () => { const o = $('#pg-out'); o.style.display = ''; o.innerHTML = '<span class="spin"></span>　识别中…'; setTimeout(() => o.innerHTML = '<b>识别结果</b><div style="margin:6px 0">各位同事下午好，今天我们主要讨论下季度的推理集群扩容计划，先请运维同学介绍一下现状。</div><div class="small mut">音频 12.4 秒 · 处理 1.5 秒 · 实时率 0.12 · 由 asr → qwen3-asr-1.7b 副本 #2（gpu-04）处理</div>', 900); };
+  const f = $('#pg-file'); if (f) f.onclick = ev => { ev.preventDefault(); showAsr(); };
+  const rt = $('#pg-rt'); if (rt) rt.onclick = () => { toast('原型：会请求麦克风权限并建立实时会话'); showAsr(); };
+  const tts = $('#pg-tts'); if (tts) tts.onclick = () => { const o = $('#pg-out'); o.style.display = ''; o.innerHTML = '<span class="spin"></span>　合成中…'; setTimeout(() => { const bars = Array.from({length:64}, () => 4 + Math.round(rnd() * 22)); o.innerHTML = `<div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="toast('原型：没有真实音频')">▶ 播放</button><svg viewBox="0 0 320 30" width="100%" height="30" aria-label="音频波形示意">${bars.map((h, i) => `<rect x="${i * 5}" y="${15 - h / 2}" width="3" height="${h}" rx="1.5" fill="var(--s1)"/>`).join('')}</svg></div><div class="small mut" style="margin-top:6px">音频 3.1 秒 · 首段音频 180 ms · 由 tts → qwen3-tts-1.7b 副本 #1（gpu-04）处理</div>`; }, 700); };
+};
+
+// ───────── API 密钥 ─────────
+function viewKeys(){
+  return `<div class="ph"><div><h1>API 密钥</h1><p class="sub">调用方用 <code>Authorization: Bearer &lt;密钥&gt;</code> 访问服务。密钥只在创建时显示一次。</p></div><button class="btn pri" onclick="modal('<h2>新建 API 密钥</h2><label class=f>名称</label><input value=&quot;新的调用方&quot;><label class=f>可访问的服务</label><select><option>全部服务</option><option>指定服务…</option></select><div class=det style=margin-top:14px>创建后显示：<code>yk_7e2b9f0c4d1a8e6f3b5c</code><div class=hint>只显示这一次，请立即保存。</div></div><div class=row style=justify-content:flex-end;margin-top:14px><button class=&quot;btn pri&quot; data-close>完成</button></div>')">新建密钥</button></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>名称</th><th>密钥</th><th>可访问的服务</th><th>创建</th><th>最近使用</th><th class="num">今日请求</th><th></th></tr></thead><tbody>${API_KEYS.map(k => `<tr><td><b>${k.name}</b></td><td class="mono small">${k.pre}</td><td class="small">${k.svcs}</td><td class="small mut">${k.made}</td><td class="small">${k.used}</td><td class="num">${k.today}</td><td><button class="btn sm ghost danger" onclick="toast('原型：吊销前会二次确认')">吊销</button></td></tr>`).join('')}</tbody></table></div></div>`;
+}
+
+render();
+</script>
+</body></html>

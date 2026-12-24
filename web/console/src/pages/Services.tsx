@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Plus } from 'lucide-react'
+import { useState } from 'react'
+import { api } from '../api/client.ts'
+import { useDeployments, useServices } from '../api/hooks.ts'
+import { refreshAll } from '../api/query.ts'
+import type { Deployment, Service } from '../api/types.ts'
+import { NAME_RULE } from '../lib/deploymentForm.ts'
+import { kindLabel, num } from '../lib/format.ts'
+import { useCan } from '../lib/permissions.ts'
+import { href } from '../lib/router.ts'
+import { curlFor, pythonFor, useGatewayUrl } from '../lib/snippets.ts'
+import { Btn, Code, Empty, Load, MenuItem, Note, PageHead, RowMenu, seriesClass } from '../ui/basic.tsx'
+import { Field, Input, Search, Select, Toolbar, useSearch } from '../ui/form.tsx'
+import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
+import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
+import { SERVICE_STATUS, Status, WARN } from '../ui/status.tsx'
+import { ListTable } from '../ui/table.tsx'
+
+export const ROUTING: Record<string, string> = { least_inflight: '最少在途请求', least_load: '最低负载' }
+/** 同一个部署可以出现多次：基础模型一次，每个适配器一次。 */
+export const targetKey = (deployment: string, adapter?: string): string => (adapter ? `${deployment} · ${adapter}` : deployment)
+
+/** 权重换算成百分比；权重全为 0 时都是 0。 */
+export function shares(weights: readonly number[]): number[] {
+  const total = weights.reduce((a, b) => a + b, 0)
+  return weights.map((w) => (total ? Math.round((w / total) * 100) : 0))
+}
+
+export function ServicesPage() {
+  const services = useServices()
+  const deployments = useDeployments().data ?? []
+  const { many, filter } = useProjectScope()
+  const match = useSearch()
+  const [open, setOpen] = useState<{ edit?: Service; code?: Service; create?: boolean }>({})
+  const close = () => setOpen({})
+  const colorOf = (name: string) => deployments.find((d) => d.name === name)?.color
+  const remove = async (s: Service) => {
+    const ok = await confirmDialog({
+      title: `删除服务 ${s.name}？`,
+      body: <p>调用方再用 <code>{s.name}</code> 会收到“找不到服务”。部署不受影响。</p>,
+      confirm: '删除',
+      danger: true,
+    })
+    if (ok) await act(() => api('delete', '/services/{name}', { path: { name: s.name } }), '已删除')
+  }
+  return (
+    <>
+      <PageHead title="服务" sub={<>调用方在 <code>model</code> 字段里填写服务名。服务可以按权重把请求分给多个部署，用于灰度。</>}>
+        <Btn kind="primary" icon={Plus} need="service.write" onClick={() => setOpen({ create: true })}>新建服务</Btn>
+      </PageHead>
+      <Toolbar><Search label="搜索服务名、部署" /><ProjectFilter /></Toolbar>
+      <Load query={services}>
+        {(items) => (
+          <ListTable items={filter(items).filter((s) => match(s.name, ...s.spec.targets.map((t) => t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : '还没有服务。新建部署时会顺带创建一个。'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th><th>分流到</th><th>状态</th><th className="num">请求/分钟</th><th className="num">P95 首 token</th><th className="actions"><span className="sr-only">操作</span></th></tr>}>
+            {(s) => {
+              const share = shares(s.spec.targets.map((t) => t.weight))
+              return (
+                <tr key={s.name}>
+                  <td><code className="strong nowrap">{s.name}</code></td>
+                  {many && <td className="small">{s.project}</td>}
+                  <td><span className="tag">{kindLabel(s.kind)}</span></td>
+                  <td>
+                    <div className="bars mb-1.5 w-44" aria-hidden>
+                      {s.spec.targets.map((t, i) => <span key={targetKey(t.deployment, t.adapter)} className={seriesClass(colorOf(t.deployment))} style={{ width: `${share[i]}%` }} />)}
+                    </div>
+                    <div className="small">
+                      {s.spec.targets.map((t, i) => (
+                        <span key={targetKey(t.deployment, t.adapter)} className="nowrap mr-3"><a href={href('deployments', t.deployment)}>{t.deployment}</a>{t.adapter && ` · ${t.adapter}`} <span className="muted">{share[i]}%</span></span>
+                      ))}
+                      {s.spec.targets.length === 0 && <span className="muted">没有部署</span>}
+                    </div>
+                    <div className="small muted">负载均衡：{ROUTING[s.spec.routing ?? 'least_inflight'] ?? s.balancing}</div>
+                  </td>
+                  <td><Status info={SERVICE_STATUS[s.state]} /><div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div></td>
+                  <td className="num">{num(s.requestsPerMinute, 1)}</td>
+                  <td className="num">{s.ttftP95 === undefined ? '—' : `${num(s.ttftP95)} ms`}</td>
+                  <td className="actions">
+                    <RowMenu name={s.name}>
+                      <MenuItem need="service.write" onClick={() => setOpen({ edit: s })}>调整分流</MenuItem>
+                      <MenuItem onClick={() => setOpen({ code: s })}>调用代码</MenuItem>
+                      <MenuItem to={`${href('playground')}?service=${encodeURIComponent(s.name)}`}>体验</MenuItem>
+                      <MenuItem danger need="service.write" onClick={() => remove(s)}>删除</MenuItem>
+                    </RowMenu>
+                  </td>
+                </tr>
+              )
+            }}
+          </ListTable>
+        )}
+      </Load>
+      {open.code && <SnippetDialog service={open.code} onClose={close} />}
+      {(open.create || open.edit) && <ServiceDialog service={open.edit} deployments={deployments} onClose={close} />}
+    </>
+  )
+}
+
+export function SnippetDialog({ service, onClose }: { service: Service; onClose: () => void }) {
+  const gateway = useGatewayUrl()
+  return (
+    <Modal title={<>调用 <code>{service.name}</code></>} size="lg" onClose={onClose}>
+      <p className="hint">把 YAIHUB_KEY 换成你的 API 密钥。网关使用内部 CA 签发的证书时，调用方要先信任这份 CA。</p>
+      <h3 className="subhead">curl</h3><div className="mt"><Code text={curlFor(gateway, service.name, service.kind)} /></div>
+      <h3 className="subhead">Python</h3><div className="mt"><Code text={pythonFor(gateway, service.name, service.kind)} /></div>
+      <ModalFoot><Btn onClick={onClose}>关闭</Btn></ModalFoot>
+    </Modal>
+  )
+}
+
+export function ServiceDialog({ service, deployments, onClose }: { service?: Service; deployments: readonly Deployment[]; onClose: () => void }) {
+  const [name, setName] = useState(service?.name ?? '')
+  const [weights, setWeights] = useState<Record<string, number>>(() =>
+    Object.fromEntries((service?.spec.targets ?? []).map((t) => [targetKey(t.deployment, t.adapter), t.weight])))
+  const [routing, setRouting] = useState<'least_inflight' | 'least_load'>(service?.spec.routing ?? 'least_inflight')
+  const fallback = useDefaultProject()
+  const [picked, setProject] = useState(service?.project)
+  const project = picked ?? fallback
+  const [stream, setStream] = useState(service?.spec.streamIdleTimeout ?? '')
+  const [timeout, setTimeoutText] = useState(service?.spec.requestTimeout ?? '')
+  const editable = useCan('service.write')
+  // 服务只能指向本项目的部署；已在分流里但已被删除的也要列出来，方便移除
+  const targets = new Map<string, { deployment: string; adapter?: string }>()
+  for (const d of deployments.filter((x) => !x.project || x.project === project)) {
+    targets.set(d.name, { deployment: d.name })
+    for (const a of d.spec.adapters ?? []) targets.set(targetKey(d.name, a.name), { deployment: d.name, adapter: a.name })
+  }
+  for (const t of service?.spec.targets ?? []) targets.set(targetKey(t.deployment, t.adapter), { deployment: t.deployment, adapter: t.adapter })
+  const names = [...targets.keys()]
+  const deploymentOf = (key: string) => deployments.find((d) => d.name === targets.get(key)?.deployment)
+  const share = shares(names.map((n) => weights[n] ?? 0))
+  const chosen = names.filter((n) => (weights[n] ?? 0) > 0)
+  const kinds = new Set(chosen.map((n) => deploymentOf(n)?.kind).filter(Boolean))
+  const save = async () => {
+    const body = {
+      name,
+      version: service?.version,
+      project: project || undefined,
+      spec: {
+        ...service?.spec,
+        targets: chosen.map((n) => ({ deployment: '', ...targets.get(n), weight: weights[n] ?? 0 })),
+        routing,
+        streamIdleTimeout: stream.trim() || undefined,
+        requestTimeout: timeout.trim() || undefined,
+      },
+    }
+    const ok = await act(
+      () => service ? api('put', '/services/{name}', { path: { name: service.name }, body }) : api('post', '/services', { body }),
+      service ? '分流已更新' : `已创建服务 ${name}`,
+      () => { refreshAll(); onClose() },
+    )
+    if (ok) onClose()
+  }
+  return (
+    <Modal title={service ? <>调整分流：<code>{service.name}</code></> : '新建服务'} onClose={onClose}>
+      <p className="hint">权重自动换算为百分比。保存后网关几秒内生效，不重启任何副本。</p>
+      {!service && <Field label="服务名"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="qwen4" /></Field>}
+      {!service && <ProjectField value={project} onChange={setProject} />}
+      <div className="mt">
+        {names.map((n, i) => (
+          <div className="weight-row" key={n}>
+            <span className="row tight"><i className={`swatch ${seriesClass(deploymentOf(n)?.color)}`} /><span >{n}</span></span>
+            <input type="range" min={0} max={Math.max(100, ...Object.values(weights))} aria-label={`${n} 的权重`} value={weights[n] ?? 0} onChange={(e) => setWeights({ ...weights, [n]: Number(e.target.value) })} />
+            <span className="num small">{share[i]}%</span>
+          </div>
+        ))}
+        {names.length === 0 && <Empty>还没有部署可选</Empty>}
+      </div>
+      {kinds.size > 1 && <Note status={WARN}>选中的部署类型不同（{[...kinds].map(kindLabel).join('、')}），同一个请求可能有的能处理、有的不能。</Note>}
+      <Field label="负载均衡" hint={routing === 'least_load' ? '按引擎的排队数和还没处理的 token 数选，适合长短请求混在一起的对话服务。' : '选正在处理的请求最少的副本。'}>
+        <Select value={routing} onChange={(e) => setRouting(e.target.value as typeof routing)}><option value="least_inflight">{ROUTING.least_inflight}</option><option value="least_load">{ROUTING.least_load}</option></Select>
+      </Field>
+      <details className="mt"><summary>超时</summary>
+        <div className="grid2">
+          <Field label="流式空闲超时"><Input value={stream} onChange={(e) => setStream(e.target.value)} placeholder="5m" /></Field>
+          <Field label="请求总超时"><Input value={timeout} onChange={(e) => setTimeoutText(e.target.value)} placeholder="30m" /></Field>
+        </div>
+      </details>
+      <ModalFoot>
+        <Btn kind="ghost" onClick={onClose}>取消</Btn>
+        <Btn kind="primary" disabled={!editable || chosen.length === 0 || !NAME_RULE.test(name)} onClick={save}>{service ? '保存' : '创建'}</Btn>
+      </ModalFoot>
+    </Modal>
+  )
+}

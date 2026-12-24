@@ -1,0 +1,94 @@
+/*
+ * yaihub 设计变量（夜航·黑白）
+ * 规范说明见 docs/design/10-visual-design.md。
+ *
+ * 用法：
+ *   默认跟随系统明暗；在 <html> 上设置 data-theme="light" 或 data-theme="dark" 可强制指定。
+ *   组件只引用这里的变量，不要直接写颜色值。控制台在 web/console/src/styles.css 里把它们映射成 Tailwind 的颜色名。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 字体：随产品打包字体文件，不依赖外部字体服务 */
+  --font-text: "Inter", system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  --font-title: "Inter Tight", "Inter", system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* 圆角的基准；其余按比例换算：小控件 6–8、控件 10、面板和弹窗 14 */
+  --radius-base: 10px;
+
+  /* 中性色 · 浅色 */
+  --bg: #f5f5f5;             /* 页面底色 */
+  --panel: #ffffff;          /* 面板、输入框 */
+  --popover: #ffffff;        /* 弹窗、菜单、抽屉 */
+  --muted: #f2f2f2;          /* 面板里的次级底：标签、代码块、空闲的卡 */
+  --hover: #ececec;          /* 幽灵按钮和菜单项悬停 */
+  --ink: #0a0a0a;            /* 正文、标题 */
+  --ink-muted: #666666;      /* 次要文字、表头、说明 */
+  --line: #e6e6e6;           /* 分隔线、表格行线、面板描边 */
+  --line-strong: #cdcdcd;    /* 输入框描边、坐标轴、滚动条 */
+  --accent: #0a0a0a;         /* 主按钮、选中、焦点环 */
+  --on-accent: #ffffff;      /* 主按钮文字 */
+  --row-hover: #fafafa;
+  --scrim: rgba(0, 0, 0, .45);
+
+  /* 侧栏：两种模式下都是近黑色 */
+  --side-bg: #070707;
+  --side-ink: #a3a3a3;
+  --side-ink-strong: #ffffff;
+  --side-active: #212121;
+  --side-line: #1f1f1f;
+
+  /* 日志框：两种模式下都是深色 */
+  --log-bg: #0a0a0a;
+  --log-ink: #d4d4d4;
+  --log-dim: #8a8a8a;
+  --log-error: #ff8a8a;
+  --log-warn: #f3c66b;
+
+  /* 状态色：两种模式相同，只用于图标、色块和淡底，文字用下面的文字色 */
+  --status-good: #0aac23;
+  --status-warn: #fbb315;
+  --status-serious: #f18a59;
+  --status-critical: #dc3c3d;
+  --critical-text: #c42b2c;      /* “删除”等红色文字 */
+  --warn-soft: #fdf3da;          /* 警告提示框底色 */
+  --critical-soft: #fbe7e6;      /* 失败提示框底色 */
+  --info-soft: #ececec;          /* 进行中提示框底色 */
+
+  /* 部署标识色：按部署创建顺序固定分配，永不重排 */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+}
+
+/* 中性色 · 深色 */
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --bg: #0e0e0e; --panel: #171717; --popover: #1b1b1b; --muted: #232323; --hover: #282828;
+    --ink: #f5f5f5; --ink-muted: #a1a1a1; --line: #292929; --line-strong: #424242;
+    --accent: #f5f5f5; --on-accent: #0a0a0a; --row-hover: #1d1d1d; --scrim: rgba(0, 0, 0, .65);
+    --side-bg: #050505;
+    --critical-text: #f26d6e;
+    --warn-soft: rgba(251, 179, 21, .1); --critical-soft: rgba(220, 60, 61, .15); --info-soft: rgba(255, 255, 255, .06);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e0e0e; --panel: #171717; --popover: #1b1b1b; --muted: #232323; --hover: #282828;
+  --ink: #f5f5f5; --ink-muted: #a1a1a1; --line: #292929; --line-strong: #424242;
+  --accent: #f5f5f5; --on-accent: #0a0a0a; --row-hover: #1d1d1d; --scrim: rgba(0, 0, 0, .65);
+  --side-bg: #050505;
+  --critical-text: #f26d6e;
+  --warn-soft: rgba(251, 179, 21, .1); --critical-soft: rgba(220, 60, 61, .15); --info-soft: rgba(255, 255, 255, .06);
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef;
+}

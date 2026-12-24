@@ -1,0 +1,992 @@
+# SPDX-License-Identifier: Apache-2.0
+# 管理接口规范。先改这里，再运行 make generate。
+openapi: 3.0.3
+info: { title: yaihub 管理接口, version: v1 }
+servers: [{ url: /api/v1 }]
+security: [{ bearer: [] }]
+paths:
+  /login:
+    post: { operationId: login, tags: [auth], security: [], summary: 登录, requestBody: { $ref: '#/components/requestBodies/Login' }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/LoginResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /logout:
+    post: { operationId: logout, tags: [auth], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /auth/methods:
+    get: { operationId: getLoginMethods, tags: [auth], security: [], summary: 登录页可用的登录方式, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/LoginMethods' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /auth/oidc/login:
+    get: { operationId: oidcLogin, tags: [auth], security: [], summary: 跳转到企业身份系统, parameters: [{ name: port, in: query, description: 命令行在本机监听的端口, schema: { type: integer } }, { name: challenge, in: query, description: 命令行随机数的 SHA-256；和 port 一起使用, schema: { type: string } }], responses: { '302': { description: 跳转 }, default: { $ref: '#/components/responses/Error' } } }
+  /auth/oidc/callback:
+    get: { operationId: oidcCallback, tags: [auth], security: [], summary: 企业身份系统登录后跳回这里, parameters: [{ name: code, in: query, schema: { type: string } }, { name: state, in: query, schema: { type: string } }, { name: error, in: query, schema: { type: string } }], responses: { '302': { description: 跳转 }, default: { $ref: '#/components/responses/Error' } } }
+  /auth/oidc/exchange:
+    post: { operationId: oidcExchange, tags: [auth], security: [], summary: 用一次性代码换会话令牌, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OidcExchange' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/LoginResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /me:
+    get: { operationId: getMe, tags: [auth], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /me/password:
+    post: { operationId: changePassword, tags: [auth], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PasswordChange' } } } }, responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /users:
+    get: { operationId: listUsers, tags: [users], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/User' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createUser, tags: [users], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /users/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    put: { operationId: updateUser, tags: [users], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteUser, tags: [users], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /projects:
+    get: { operationId: listProjects, tags: [projects], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Project' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createProject, tags: [projects], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /projects/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getProject, tags: [projects], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    put: { operationId: updateProject, tags: [projects], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteProject, tags: [projects], summary: 删除空项目, responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /projects/{name}/move:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    post: { operationId: moveToProject, tags: [projects], summary: 把对象移到这个项目, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectMove' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /pools:
+    get: { operationId: listPools, tags: [pools], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Pool' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createPool, tags: [pools], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PoolInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Pool' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /pools/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getPool, tags: [pools], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Pool' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    put: { operationId: updatePool, tags: [pools], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PoolInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Pool' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deletePool, tags: [pools], summary: 删除空资源池, responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /audit-logs:
+    get:
+      operationId: listAuditLogs
+      tags: [audit]
+      parameters:
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: object, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/since' }
+        - { $ref: '#/components/parameters/until' }
+        - { $ref: '#/components/parameters/limit' }
+        - { name: offset, in: query, description: 跳过前面多少条，用于分页；导出 CSV 时不用, schema: { type: integer } }
+        - { name: format, in: query, description: json 或 csv, schema: { type: string, enum: [json, csv] } }
+      responses: { '200': { description: ok, headers: { X-Total-Count: { description: 符合条件的总条数；导出 CSV 时没有, schema: { type: integer } } }, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AuditLog' } } }, text/csv: { schema: { type: string } } } }, default: { $ref: '#/components/responses/Error' } }
+  /overview:
+    get: { operationId: getOverview, tags: [observe], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Overview' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /node-tokens:
+    post: { operationId: createNodeToken, tags: [nodes], summary: 创建一次性加入命令, requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/NodeTokenInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/NodeToken' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /nodes:
+    get: { operationId: listNodes, tags: [nodes], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Node' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /nodes/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getNode, tags: [nodes], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Node' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    put: { operationId: updateNode, tags: [nodes], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NodeInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Node' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteNode, tags: [nodes], summary: 移除节点（必须先排空）, parameters: [{ name: cleanCache, in: query, description: 同时清理节点上的模型缓存, schema: { type: boolean } }], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /nodes/{name}/actions:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    post: { operationId: nodeAction, tags: [nodes], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NodeAction' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Node' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /node-upgrades:
+    get: { operationId: listNodeUpgrades, tags: [nodes], summary: 最近的分批升级, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/NodeUpgrade' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createNodeUpgrade, tags: [nodes], summary: 分批升级节点代理, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NodeUpgradeInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/NodeUpgrade' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /node-upgrades/{id}/actions:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post: { operationId: nodeUpgradeAction, tags: [nodes], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NodeUpgradeAction' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/NodeUpgrade' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /nodes/{name}/effective-config:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get:
+      operationId: getEffectiveConfig
+      tags: [nodes]
+      parameters: [{ name: deployment, in: query, schema: { type: string } }]
+      responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/EffectiveSetting' } } } } }, default: { $ref: '#/components/responses/Error' } }
+  /nodes/{name}/devices:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: listDevices, tags: [nodes], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Device' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /nodes/{name}/devices/{uuid}/actions:
+    parameters: [{ $ref: '#/components/parameters/objectName' }, { name: uuid, in: path, required: true, schema: { type: string } }]
+    post: { operationId: deviceAction, tags: [nodes], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DeviceAction' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Device' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /models:
+    get: { operationId: listModels, tags: [models], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ModelVersion' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: addModel, tags: [models], summary: 提前下载、预热或从节点本地目录导入, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ModelAdd' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ModelVersion' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /models/identify:
+    post: { operationId: identifyModel, tags: [models], summary: 模型识别，只提示不拦截, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ModelRef' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ModelHints' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /models/{id}:
+    parameters: [{ $ref: '#/components/parameters/objectId' }]
+    get: { operationId: getModel, tags: [models], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ModelVersion' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteModel, tags: [models], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /models/{id}/caches/{node}/actions:
+    parameters: [{ $ref: '#/components/parameters/objectId' }, { name: node, in: path, required: true, schema: { type: string } }]
+    post: { operationId: cacheAction, tags: [models], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CacheAction' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ModelVersion' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /engines:
+    get: { operationId: listEngines, tags: [engines], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Engine' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /engines/refresh:
+    post: { operationId: refreshEngines, tags: [engines], summary: 从签名过的远程目录刷新；默认关闭，确认后才生效, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CatalogRefresh' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/CatalogRefreshResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /engines/{engine}/versions:
+    parameters: [{ $ref: '#/components/parameters/engineName' }]
+    get: { operationId: listEngineVersions, tags: [engines], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/EngineVersion' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createEngineVersion, tags: [engines], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/EngineVersionInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/EngineVersion' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /engines/{engine}/versions/{version}:
+    parameters: [{ $ref: '#/components/parameters/engineName' }, { name: version, in: path, required: true, schema: { type: string } }]
+    get: { operationId: getEngineVersion, tags: [engines], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/EngineVersion' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    put: { operationId: updateEngineVersion, tags: [engines], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/EngineVersionInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/EngineVersion' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteEngineVersion, tags: [engines], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments:
+    get: { operationId: listDeployments, tags: [deployments], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Deployment' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createDeployment, tags: [deployments], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Deployment' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/preview:
+    post: { operationId: previewDeployment, tags: [deployments], summary: 预计放置、等价命令和提示, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentPreview' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getDeployment, tags: [deployments], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Deployment' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    put: { operationId: updateDeployment, tags: [deployments], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Deployment' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteDeployment, tags: [deployments], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/{name}/actions:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    post: { operationId: deploymentAction, tags: [deployments], summary: 扩缩、回滚、重试、确认中断更新, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentAction' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Deployment' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/{name}/revisions:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: listRevisions, tags: [deployments], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Revision' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/{name}/revisions/diff:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get:
+      operationId: diffRevisions
+      tags: [deployments]
+      parameters: [{ name: from, in: query, required: true, schema: { type: integer } }, { name: to, in: query, required: true, schema: { type: integer } }]
+      responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/FieldChange' } } } } }, default: { $ref: '#/components/responses/Error' } }
+  /deployments/{name}/replicas:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: listReplicas, tags: [deployments], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Replica' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/{name}/replicas/{id}/restart:
+    parameters: [{ $ref: '#/components/parameters/objectName' }, { $ref: '#/components/parameters/objectId' }]
+    post: { operationId: restartReplica, tags: [deployments], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/{name}/logs:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get:
+      operationId: streamLogs
+      tags: [deployments]
+      summary: 副本日志，WebSocket；每条消息是一个 LogLine
+      parameters:
+        - { name: replica, in: query, schema: { type: string } }
+        - { name: tail, in: query, schema: { type: integer } }
+        - { name: follow, in: query, schema: { type: boolean } }
+      responses: { '101': { description: WebSocket }, default: { $ref: '#/components/responses/Error' } }
+  /deployments/{name}/metrics:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getDeploymentMetrics, tags: [observe], parameters: [{ $ref: '#/components/parameters/minutes' }], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/MetricSeries' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /nodes/{name}/metrics:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getNodeMetrics, tags: [observe], parameters: [{ $ref: '#/components/parameters/minutes' }], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/MetricSeries' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /benchmarks:
+    get: { operationId: listBenchmarks, tags: [benchmarks], summary: 压测记录，新的在前；不含时间轴, parameters: [{ name: deployment, in: query, schema: { type: string } }, { name: service, in: query, schema: { type: string } }, { name: limit, in: query, schema: { type: integer } }], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Benchmark' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createBenchmark, tags: [benchmarks], summary: 发起压测。会影响线上服务时返回 confirm_required, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BenchmarkInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Benchmark' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /benchmarks/{id}:
+    parameters: [{ $ref: '#/components/parameters/objectId' }]
+    get: { operationId: getBenchmark, tags: [benchmarks], summary: 一次压测的结果和时间轴, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Benchmark' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteBenchmark, tags: [benchmarks], summary: 删除已结束的压测和它的容量档案, responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /benchmarks/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/objectId' }]
+    post: { operationId: cancelBenchmark, tags: [benchmarks], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Benchmark' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/{name}/capacity:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getDeploymentCapacity, tags: [benchmarks], summary: 容量档案、余量、趋势和扩容建议, parameters: [{ name: target, in: query, description: 目标负载，单位同返回的 unit；不填用最近 24 小时的峰值, schema: { type: number, format: double } }, { $ref: '#/components/parameters/minutes' }], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentCapacity' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /capacity-profiles:
+    get: { operationId: listCapacityProfiles, tags: [benchmarks], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CapacityProfile' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /recipes:
+    get: { operationId: listRecipes, tags: [models], summary: 内置模型配方, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Recipe' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /services:
+    get: { operationId: listServices, tags: [services], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Service' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createService, tags: [services], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Service' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /services/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getService, tags: [services], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Service' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    put: { operationId: updateService, tags: [services], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Service' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteService, tags: [services], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /voices:
+    get: { operationId: listVoices, tags: [voices], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Voice' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: uploadVoice, tags: [voices], summary: 上传音色；同名时替换, requestBody: { required: true, content: { multipart/form-data: { schema: { $ref: '#/components/schemas/VoiceUpload' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Voice' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /voices/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getVoice, tags: [voices], responses: { '200': { description: 含各密钥的使用记录, content: { application/json: { schema: { $ref: '#/components/schemas/Voice' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteVoice, tags: [voices], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /voices/{name}/audio:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    get: { operationId: getVoiceAudio, tags: [voices], summary: 下载参考音频；只读角色不能用，每次都记入审计日志, responses: { '200': { description: ok, content: { application/octet-stream: { schema: { type: string, format: binary } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /api-keys:
+    get: { operationId: listApiKeys, tags: [keys], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ApiKey' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createApiKey, tags: [keys], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyInput' } } } }, responses: { '201': { description: 明文只返回这一次, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyCreated' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /api-keys/{id}:
+    parameters: [{ $ref: '#/components/parameters/objectId' }]
+    put: { operationId: updateApiKey, tags: [keys], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKey' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: revokeApiKey, tags: [keys], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /secrets:
+    get: { operationId: listSecrets, tags: [secrets], responses: { '200': { description: 只有名字，没有值, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Secret' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /secrets/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    put: { operationId: putSecret, tags: [secrets], summary: 创建或轮换, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SecretInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Secret' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteSecret, tags: [secrets], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /settings:
+    get: { operationId: getSettings, tags: [settings], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    put: { operationId: updateSettings, tags: [settings], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /settings/test:
+    post: { operationId: testSetting, tags: [settings], summary: 用已保存的设置试一次登录配置、推送渠道或日志外送, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SettingTest' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CheckResult' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /settings/deliveries:
+    get: { operationId: listDeliveries, tags: [settings], summary: 推送渠道和日志外送的状态, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DeliveryStatus' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /events:
+    get:
+      operationId: listEvents
+      tags: [observe]
+      summary: 事件；watch=true 时以 SSE 持续推送
+      parameters:
+        - { name: object, in: query, description: '例如 deployment/qwen4', schema: { type: string } }
+        - { $ref: '#/components/parameters/since' }
+        - { $ref: '#/components/parameters/until' }
+        - { $ref: '#/components/parameters/limit' }
+        - { name: watch, in: query, schema: { type: boolean } }
+      responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Event' } } }, text/event-stream: { schema: { type: string } } } }, default: { $ref: '#/components/responses/Error' } }
+  /usage:
+    get:
+      operationId: getUsage
+      tags: [observe]
+      parameters:
+        - { name: key, in: query, schema: { type: string } }
+        - { name: service, in: query, schema: { type: string } }
+        - { name: project, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/since' }
+        - { $ref: '#/components/parameters/until' }
+        - { name: step, in: query, description: 汇总粒度, schema: { type: string, enum: [minute, hour, day] } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/UsageRow' } } }, text/csv: { schema: { type: string } } } }, default: { $ref: '#/components/responses/Error' } }
+  /apply:
+    post: { operationId: apply, tags: [apply], summary: 提交 YAML；dryRun 时只返回差异, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApplyInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ApplyResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /prometheus/targets:
+    get: { operationId: prometheusTargets, tags: [observe], summary: Prometheus HTTP 服务发现, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/PrometheusTarget' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+components:
+  securitySchemes: { bearer: { type: http, scheme: bearer } }
+  parameters:
+    objectName: { name: name, in: path, required: true, schema: { type: string } }
+    objectId: { name: id, in: path, required: true, schema: { type: string } }
+    engineName: { name: engine, in: path, required: true, schema: { type: string } }
+    since: { name: since, in: query, schema: { type: string, format: date-time } }
+    until: { name: until, in: query, schema: { type: string, format: date-time } }
+    limit: { name: limit, in: query, schema: { type: integer } }
+    minutes: { name: minutes, in: query, description: 默认 60, schema: { type: integer } }
+  requestBodies:
+    Login: { required: true, content: { application/json: { schema: { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string } } } } } }
+  responses:
+    Error: { description: 错误, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'not_found、conflict、stale（内容已被其他人修改）、invalid、unauthorized、forbidden、confirm_required、internal' }
+        message: { type: string, description: 原因和下一步 }
+    LoginResult: { type: object, required: [token, mustChangePassword], properties: { token: { type: string }, mustChangePassword: { type: boolean }, expiresAt: { type: string, format: date-time } } }
+    PasswordChange: { type: object, required: [oldPassword, newPassword], properties: { oldPassword: { type: string }, newPassword: { type: string } } }
+    User: { type: object, required: [name, role], properties: { name: { type: string }, role: { $ref: '#/components/schemas/Role' }, source: { $ref: '#/components/schemas/UserSource' }, projects: { type: array, items: { type: string }, description: 所在的项目；管理员能看到全部项目，不必加入 }, disabled: { type: boolean }, mustChangePassword: { type: boolean }, createdAt: { type: string, format: date-time }, lastLoginAt: { type: string, format: date-time } } }
+    Role: { type: string, enum: [admin, operator, viewer], x-enum-varnames: [RoleAdmin, RoleOperator, RoleViewer] }
+    UserSource: { type: string, enum: [local, oidc, ldap], x-enum-varnames: [UserLocal, UserOidc, UserLdap] }
+    UserInput: { type: object, required: [name, role], properties: { name: { type: string }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string }, description: 由管理员指定的项目；不填时新用户加入 default，修改时保持不变 }, password: { type: string }, disabled: { type: boolean } } }
+    LoginMethods: { type: object, required: [ldap], properties: { oidc: { type: string, description: 单点登录按钮上的文字；空表示没有启用 }, ldap: { type: boolean, description: 用户名密码可以是 LDAP 账号 } } }
+    OidcExchange: { type: object, required: [code], properties: { code: { type: string }, verifier: { type: string, description: 命令行登录时的随机数原文 } } }
+    ProjectMember: { type: object, required: [user], properties: { user: { type: string }, role: { $ref: '#/components/schemas/Role' }, fromGroup: { type: boolean, description: 由用户组映射得到，登录时自动更新 } } }
+    Limits: { type: object, additionalProperties: false, description: 0 表示不限, properties: { rpm: { type: integer, format: int64, description: 每分钟请求数 }, tpm: { type: integer, format: int64, description: 每分钟 token 数 }, maxSessions: { type: integer, description: 同时进行的实时语音会话数 }, maxInflight: { type: integer, description: 在途请求数 } } }
+    Project:
+      type: object
+      required: [name, version, deviceQuota, devicesUsed, members]
+      properties:
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        description: { type: string }
+        deviceQuota: { type: integer, description: 卡数配额，0 表示不限 }
+        devicesUsed: { type: integer, description: 副本正占着的卡数 }
+        pools: { type: array, items: { type: string }, description: 允许使用的资源池，空表示全部 }
+        limits: { $ref: '#/components/schemas/Limits' }
+        members: { type: array, items: { $ref: '#/components/schemas/ProjectMember' } }
+        deployments: { type: integer }
+        services: { type: integer }
+        apiKeys: { type: integer }
+        secrets: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProjectInput: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string }, version: { type: integer, format: int64 }, description: { type: string }, deviceQuota: { type: integer }, pools: { type: array, items: { type: string } }, limits: { $ref: '#/components/schemas/Limits' }, members: { type: array, items: { type: string }, description: 由管理员指定的成员；不填时保持不变 } } }
+    ProjectMove: { type: object, additionalProperties: false, description: 一次移完；移完后服务和它的部署、部署和它的凭据、音色和限定的服务必须在同一个项目里, properties: { deployments: { type: array, items: { type: string } }, services: { type: array, items: { type: string } }, apiKeys: { type: array, items: { type: string }, description: 密钥编号 }, secrets: { type: array, items: { type: string } }, voices: { type: array, items: { type: string } } } }
+    Pool:
+      type: object
+      required: [name, version, nodes, devices, devicesUsed]
+      properties:
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        description: { type: string }
+        settings: { $ref: '#/components/schemas/EnvSettings' }
+        gatewayAddress: { type: string, description: 这个资源池自己的网关地址，给调用方看 }
+        gateways: { type: array, items: { type: string }, description: 已连接的、只服务这个资源池的网关 }
+        nodes: { type: array, items: { type: string } }
+        devices: { type: integer }
+        devicesUsed: { type: integer }
+        projects: { type: array, items: { type: string }, description: 限定了资源池并且包含这个池的项目 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PoolInput: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string }, version: { type: integer, format: int64 }, description: { type: string }, settings: { $ref: '#/components/schemas/EnvSettings' }, gatewayAddress: { type: string } } }
+    AuditLog: { type: object, required: [id, time, actor, action, object], properties: { id: { type: integer, format: int64 }, time: { type: string, format: date-time }, actor: { type: string }, source: { type: string, description: 来源地址 }, action: { type: string }, object: { type: string }, revision: { type: integer }, status: { type: integer }, detail: { type: string } } }
+    Overview:
+      type: object
+      required: [nodes, devices, devicesUsed, replicasReady, replicasWanted, attention, events, requests, ttft, errors]
+      properties:
+        nodes: { type: object, additionalProperties: { type: integer }, description: 按状态计数 }
+        devices: { type: integer }
+        devicesUsed: { type: integer }
+        replicasReady: { type: integer }
+        replicasWanted: { type: integer }
+        attention: { type: array, items: { $ref: '#/components/schemas/Attention' } }
+        events: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        requests: { $ref: '#/components/schemas/MetricSeries' }
+        ttft: { $ref: '#/components/schemas/MetricSeries' }
+        errors: { $ref: '#/components/schemas/MetricSeries' }
+    Attention: { type: object, required: [level, object, title, message], properties: { level: { $ref: '#/components/schemas/Level' }, object: { type: string }, title: { type: string }, message: { type: string }, since: { type: string, format: date-time } } }
+    Level: { type: string, enum: [info, good, warn, serious, critical], x-enum-varnames: [LevelInfo, LevelGood, LevelWarn, LevelSerious, LevelCritical] }
+    NodeTokenInput: { type: object, properties: { ttlMinutes: { type: integer, description: 默认 60 } } }
+    NodeToken: { type: object, required: [command, token, expiresAt], properties: { command: { type: string }, token: { type: string }, expiresAt: { type: string, format: date-time } } }
+    NodeState: { type: string, enum: [online, lost, maintenance], x-enum-varnames: [NodeOnline, NodeLost, NodeMaintenance] }
+    Node:
+      type: object
+      required: [name, version, state, cordoned, devices]
+      properties:
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        state: { $ref: '#/components/schemas/NodeState' }
+        pool: { type: string, description: 所属资源池 }
+        cordoned: { type: boolean }
+        draining: { type: boolean }
+        drained: { type: boolean, description: 已没有副本 }
+        labels: { type: object, additionalProperties: { type: string } }
+        dataAddress: { type: string }
+        agentVersion: { type: string }
+        lastSeen: { type: string, format: date-time }
+        migrateAt: { type: string, format: date-time, description: 失联后开始迁移的时间 }
+        createdAt: { type: string, format: date-time }
+        inventory: { $ref: '#/components/schemas/Inventory' }
+        devices: { type: array, items: { $ref: '#/components/schemas/Device' } }
+        caches: { type: array, items: { $ref: '#/components/schemas/CacheEntry' } }
+        images: { type: array, items: { $ref: '#/components/schemas/ImageEntry' } }
+        connectivity: { type: array, items: { $ref: '#/components/schemas/CheckResult' } }
+        connectivityAt: { type: string, format: date-time }
+        acceptance: { type: array, items: { $ref: '#/components/schemas/CheckResult' } }
+        acceptanceAt: { type: string, format: date-time }
+        settings: { $ref: '#/components/schemas/EnvSettings' }
+        busy: { type: string, description: 正在执行的操作 }
+    NodeInput: { type: object, required: [version], properties: { version: { type: integer, format: int64 }, pool: { type: string, description: 不填时保持不变 }, labels: { type: object, additionalProperties: { type: string } }, dataAddress: { type: string }, settings: { $ref: '#/components/schemas/EnvSettings' } } }
+    NodeAction:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [cordon, uncordon, drain, maintenance, resume, connectivity, acceptance, comm_test, upgrade, clean_orphans, migrate, wait] }
+        image: { type: string, description: upgrade 时的新镜像 }
+        minutes: { type: integer, description: wait 时再等多少分钟 }
+        nodes: { type: array, items: { type: string }, description: comm_test 时一起参加测试的其他节点 }
+    NodeUpgradeInput: { type: object, required: [image], properties: { image: { type: string }, nodes: { type: array, items: { type: string }, description: 空表示全部节点 }, canary: { type: array, items: { type: string }, description: 先升级的节点；空表示第一台 } } }
+    NodeUpgradeAction: { type: object, required: [action], properties: { action: { type: string, enum: [continue, cancel], x-enum-varnames: [UpgradeContinue, UpgradeCancel] } } }
+    NodeUpgrade:
+      type: object
+      required: [id, image, state, nodes, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        image: { type: string }
+        state: { type: string, enum: [canary, waiting, rolling, done, failed, cancelled], x-enum-varnames: [UpgradeCanary, UpgradeWaiting, UpgradeRolling, UpgradeAllDone, UpgradeStopped, UpgradeCancelled], description: waiting 表示第一批已升级，等人确认 }
+        nodes: { type: array, items: { $ref: '#/components/schemas/UpgradeNode' } }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    UpgradeNode: { type: object, required: [node, canary, state], properties: { node: { type: string }, canary: { type: boolean }, state: { type: string, enum: [pending, running, done, failed, skipped], x-enum-varnames: [UpgradePending, UpgradeRunning, UpgradeDone, UpgradeFailed, UpgradeSkipped] }, message: { type: string } } }
+    CheckResult: { type: object, required: [name, ok, message], properties: { name: { type: string }, target: { type: string }, ok: { type: boolean }, skipped: { type: boolean }, message: { type: string }, fix: { type: string }, value: { type: number, format: double }, unit: { type: string } } }
+    Inventory:
+      type: object
+      properties:
+        hostname: { type: string }
+        cpuModel: { type: string }
+        cpuCores: { type: integer }
+        memoryBytes: { type: integer, format: int64 }
+        numaNodes: { type: array, items: { $ref: '#/components/schemas/NumaNode' } }
+        nics: { type: array, items: { $ref: '#/components/schemas/Nic' } }
+        disk: { $ref: '#/components/schemas/Disk' }
+        os: { type: string }
+        kernel: { type: string }
+        arch: { type: string }
+        dockerVersion: { type: string }
+        toolkitVersion: { type: string }
+        fabricManager: { type: string }
+        driverVersion: { type: string }
+        maxCuda: { type: string }
+        deviceLinks: { type: array, items: { $ref: '#/components/schemas/DeviceLink' } }
+        clockSkewMs: { type: integer, format: int64 }
+        dockerInsecure: { type: boolean }
+    NumaNode: { type: object, required: [id, cpus], properties: { id: { type: integer }, cpus: { type: string }, memoryBytes: { type: integer, format: int64 } } }
+    Nic: { type: object, required: [name], properties: { name: { type: string }, addresses: { type: array, items: { type: string } }, speedMbps: { type: integer }, type: { type: string, enum: [ethernet, infiniband, roce] }, rdmaDevice: { type: string }, numaNode: { type: integer }, link: { type: string, enum: [up, down], x-enum-varnames: [LinkUp, LinkDown], description: 链路是否连通；读不到状态时省略 } } }
+    Disk: { type: object, required: [path, totalBytes, freeBytes], properties: { path: { type: string }, fsType: { type: string }, totalBytes: { type: integer, format: int64 }, freeBytes: { type: integer, format: int64 }, readMBps: { type: number, format: double } } }
+    DeviceLink: { type: object, required: [a, b, type], properties: { a: { type: string }, b: { type: string }, type: { type: string, enum: [nvlink, switch, host, system], description: nvlink；switch 同一 PCIe 交换芯片；host 同一 CPU 插槽；system 跨插槽 } } }
+    DeviceHealth: { type: string, enum: [healthy, degraded, faulty], x-enum-varnames: [DeviceHealthy, DeviceDegraded, DeviceFaulty] }
+    Device:
+      type: object
+      required: [uuid, index, model, memoryBytes, vendor, health]
+      properties:
+        hidden: { type: boolean, description: 正被看不到的项目占用 }
+        uuid: { type: string }
+        index: { type: integer }
+        vendor: { type: string }
+        model: { type: string }
+        memoryBytes: { type: integer, format: int64 }
+        pciAddress: { type: string }
+        computeCapability: { type: string }
+        numaNode: { type: integer }
+        migEnabled: { type: boolean }
+        migParent: { type: string, description: MIG 切片所在的加速卡；不是切片时为空 }
+        health: { $ref: '#/components/schemas/DeviceHealth' }
+        healthReason: { type: string }
+        manualFault: { type: boolean, description: 已打故障标记，需要管理员手动恢复 }
+        missing: { type: boolean, description: 已检测不到 }
+        deployment: { type: string }
+        replica: { type: string }
+        memoryUsedBytes: { type: integer, format: int64 }
+        otherMemoryBytes: { type: integer, format: int64, description: 平台外占用：平台以外的程序在这张卡上用掉的显存 }
+        utilization: { type: number, format: double, x-go-type-skip-optional-pointer: false, description: 算力利用率，0–100；没有采样时不返回 }
+        temperature: { type: number, format: double }
+        powerWatts: { type: number, format: double }
+    DeviceAction: { type: object, required: [action], properties: { action: { type: string, enum: [fault, recover] }, reason: { type: string } } }
+    ModelSource: { type: string, enum: [huggingface, modelscope, local, imported], x-enum-varnames: [SourceHuggingFace, SourceModelScope, SourceLocal, SourceImported] }
+    ModelRef:
+      type: object
+      required: [source, id]
+      additionalProperties: false
+      properties:
+        source: { $ref: '#/components/schemas/ModelSource' }
+        id: { type: string, description: 仓库名；local 时是节点上的绝对路径 }
+        revision: { type: string }
+        include: { type: array, items: { type: string } }
+        exclude: { type: array, items: { type: string } }
+        tokenSecret: { type: string, description: 访问令牌的凭据名 }
+    ModelAdd: { type: object, required: [model], properties: { model: { $ref: '#/components/schemas/ModelRef' }, nodes: { type: array, items: { type: string } }, pin: { type: boolean }, importPath: { type: string, description: 从节点上的这个目录导入 }, sharedDir: { type: string, description: 导入到这个共享目录，而不是节点自己的缓存；必须是节点设置里的共享目录 } } }
+    ModelFile: { type: object, required: [path, size], properties: { path: { type: string }, size: { type: integer, format: int64 }, sha256: { type: string } } }
+    CacheState: { type: string, enum: [queued, downloading, verifying, complete, corrupted, cleaning, failed], x-enum-varnames: [CacheQueued, CacheDownloading, CacheVerifying, CacheComplete, CacheCorrupted, CacheCleaning, CacheFailed] }
+    CacheEntry:
+      type: object
+      required: [modelId, node, state]
+      properties:
+        modelId: { type: string }
+        modelName: { type: string }
+        node: { type: string }
+        state: { $ref: '#/components/schemas/CacheState' }
+        use: { type: string, enum: [used, standby, pinned, idle] }
+        pinned: { type: boolean }
+        sizeBytes: { type: integer, format: int64 }
+        doneBytes: { type: integer, format: int64 }
+        bytesPerSecond: { type: integer, format: int64 }
+        message: { type: string }
+        lastUsedAt: { type: string, format: date-time }
+        verifiedAt: { type: string, format: date-time }
+    CacheAction: { type: object, required: [action], properties: { action: { type: string, enum: [pin, unpin, verify, delete, download] } } }
+    ImageEntry: { type: object, required: [ref, sizeBytes], properties: { ref: { type: string }, sizeBytes: { type: integer, format: int64 }, inUse: { type: boolean }, lastUsedAt: { type: string, format: date-time } } }
+    ModelVersion:
+      type: object
+      required: [id, source, name, revision, caches]
+      properties:
+        id: { type: string }
+        source: { $ref: '#/components/schemas/ModelSource' }
+        name: { type: string }
+        revision: { type: string }
+        sizeBytes: { type: integer, format: int64 }
+        files: { type: array, items: { $ref: '#/components/schemas/ModelFile' } }
+        mirror: { type: string, description: 使用的第三方镜像站；有值时无法与官方核对 }
+        caches: { type: array, items: { $ref: '#/components/schemas/CacheEntry' } }
+        usedBy: { type: array, items: { type: string } }
+        standbyWanted: { type: integer }
+        standbyReady: { type: integer }
+        createdAt: { type: string, format: date-time }
+    ModelHints:
+      type: object
+      required: [warnings]
+      properties:
+        type: { type: string, enum: [chat, embedding, rerank, asr, tts] }
+        architecture: { type: string }
+        sizeBytes: { type: integer, format: int64 }
+        attentionHeads: { type: integer }
+        layers: { type: integer }
+        contextLength: { type: integer }
+        recipe: { $ref: '#/components/schemas/Recipe' }
+        suggestedDevices: { type: integer }
+        revision: { type: string }
+        warnings: { type: array, items: { type: string } }
+    Engine: { type: object, required: [name, title, versions], properties: { name: { type: string }, title: { type: string }, description: { type: string }, versions: { type: array, items: { type: string } } } }
+    EngineVersion:
+      type: object
+      required: [engine, name, version, builtin, yaml, spec]
+      properties:
+        engine: { type: string }
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        builtin: { type: boolean }
+        yaml: { type: string }
+        spec: { $ref: '#/components/schemas/EngineVersionSpec' }
+        createdAt: { type: string, format: date-time }
+    EngineVersionInput: { type: object, required: [yaml], properties: { yaml: { type: string }, version: { type: integer, format: int64 } } }
+    EngineVersionSpec:
+      type: object
+      required: [engine, name, image]
+      additionalProperties: false
+      properties:
+        kind: { type: string }
+        engine: { type: string }
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        image: { type: string }
+        command: { type: array, items: { type: string } }
+        requires: { type: object, additionalProperties: false, x-go-type-name: EngineRequires, properties: { cuda: { type: string }, compute_capabilities: { type: array, items: { type: string } } } }
+        args: { type: array, items: { type: string } }
+        layout_args: { type: object, additionalProperties: { type: string } }
+        multi_node: { type: object, additionalProperties: false, x-go-type-name: EngineMultiNode, properties: { all: { type: array, items: { type: string } }, non_leader: { type: array, items: { type: string } }, serve_from: { type: string, enum: [leader, all] } } }
+        aliases: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        remote_code_args: { type: array, items: { type: string }, description: 打开远程代码时追加的参数 }
+        memory_budget_args: { type: array, items: { type: string } }
+        memory_overhead: { type: string, description: 额外显存：显存参数管不到的部分，换算前先从预算里减掉，例如 2Gi }
+        env: { type: object, additionalProperties: { type: string } }
+        shm_size: { type: string }
+        progress_markers: { type: object, additionalProperties: { type: string } }
+        ready: { type: object, additionalProperties: false, x-go-type-name: EngineReady, properties: { http: { type: string }, timeout: { type: string } } }
+        warmup: { type: object, additionalProperties: false, x-go-type-name: EngineWarmup, properties: { path: { type: string }, body: { type: string } } }
+        metrics: { type: object, additionalProperties: false, x-go-type-name: EngineMetrics, properties: { path: { type: string }, map: { type: object, additionalProperties: { type: string } } } }
+        endpoints: { type: array, items: { type: string } }
+        devices: { type: array, items: { type: string } }
+        adapters: { type: object, additionalProperties: false, x-go-type-name: EngineAdapters, description: 怎样加载 LoRA 适配器；不写表示不支持, properties: { args: { type: array, items: { type: string }, description: 有适配器时追加一次 }, each: { type: array, items: { type: string }, description: '紧跟在 args 后面，每个适配器追加一组，可用 {{adapter_name}}、{{adapter_path}}' }, model: { type: string, description: 请求里用哪个 model 值选中适配器 } } }
+        voices: { type: object, additionalProperties: false, x-go-type-name: EngineVoices, description: 引擎的音色接口；不写表示不支持, properties: { path: { type: string, description: 列表和上传的路径；删除是它后面加 /名字 }, list: { type: string, description: 列表响应里数组的字段名 }, form: { type: object, additionalProperties: { type: string }, description: 'name、audio、consent、text 对应的表单字段名' } } }
+        architectures: { type: array, items: { type: string }, description: 已知支持的模型架构，只用于提示 }
+    CatalogRefresh: { type: object, properties: { confirm: { type: string, description: 上一次返回的摘要；带上它才会生效 } } }
+    CatalogRefreshResult: { type: object, required: [digest, changes, applied], properties: { digest: { type: string }, changes: { type: array, items: { type: string } }, applied: { type: boolean } } }
+    Layout: { type: object, additionalProperties: false, properties: { tp: { type: integer }, pp: { type: integer }, dp: { type: integer }, ep: { type: boolean } } }
+    Resources:
+      type: object
+      additionalProperties: false
+      properties:
+        deviceModel: { type: string }
+        devices: { type: integer, description: 等价于 layout.tp }
+        layout: { $ref: '#/components/schemas/Layout' }
+        memoryBudget: { type: string, description: 显存预算，例如 8Gi；填写后与其他副本共享一张卡 }
+        memoryOverhead: { type: string, description: 额外显存，换算显存参数前先从预算里减掉；不填用引擎版本的默认值，0 表示不预留 }
+        cpus: { type: number, format: double }
+        memory: { type: string }
+        shmSize: { type: string }
+    Placement:
+      type: object
+      additionalProperties: false
+      properties:
+        nodeSelector: { type: object, additionalProperties: { type: string } }
+        spreadLabel: { type: string, description: 按这个节点标签分散副本，例如 rack；默认只按节点分散 }
+        groupLabel: { type: string, description: 跨节点副本的成员尽量放在这个标签相同的节点上，例如 switch }
+    Extras: { type: object, additionalProperties: false, properties: { pip: { type: array, items: { type: string } }, apt: { type: array, items: { type: string } }, pipIndex: { type: string } } }
+    DeploymentSpec:
+      type: object
+      required: [model, engine, engineVersion]
+      additionalProperties: false
+      properties:
+        model: { $ref: '#/components/schemas/ModelRef' }
+        engine: { type: string }
+        engineVersion: { type: string }
+        image: { type: string, description: 直接指定镜像，其余沿用引擎版本 }
+        resources: { $ref: '#/components/schemas/Resources' }
+        placement: { $ref: '#/components/schemas/Placement' }
+        args: { type: array, items: { type: string } }
+        env: { type: object, additionalProperties: { type: string } }
+        envSecrets: { type: object, additionalProperties: { type: string }, description: 环境变量名 → 凭据名 }
+        extras: { $ref: '#/components/schemas/Extras' }
+        trustRemoteCode: { type: boolean }
+        offline: { type: boolean, description: 离线运行 }
+        startupTimeout: { type: string, description: 加载权重阶段的超时 }
+        drainTimeout: { type: string, description: 默认 30m }
+        stallTimeout: { type: string, description: 默认 60s }
+        maxSessions: { type: integer, description: 每个副本最多多少个实时会话，0 表示不限 }
+        adapters: { type: array, items: { $ref: '#/components/schemas/Adapter' }, description: LoRA 适配器 }
+        standbyCaches: { type: integer, nullable: true, x-go-type: '*int', description: 默认 1 }
+        settings: { $ref: '#/components/schemas/EnvSettings' }
+    Adapter: { type: object, required: [name, model], additionalProperties: false, properties: { name: { type: string }, model: { $ref: '#/components/schemas/ModelRef' } } }
+    DeploymentInput:
+      type: object
+      required: [name, spec]
+      properties:
+        project: { type: string, description: 所属项目。新建时不填：只在一个项目里就用它，否则用 default；修改时不填表示不变 }
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        replicas: { type: integer, nullable: true, x-go-type: '*int' }
+        spec: { $ref: '#/components/schemas/DeploymentSpec' }
+        allowDowntime: { type: boolean, description: 只有 1 个副本时允许先停后起 }
+        priority: { type: integer, nullable: true, x-go-type: '*int', description: -100 到 100，默认 0；大的先得到加速卡。不会停掉已在运行的副本 }
+        warmStandby: { type: integer, nullable: true, x-go-type: '*int', description: 温备副本数，默认 0；已加载好但不接请求，有副本不可用时立即顶上 }
+        confirmShared: { type: boolean, description: 确认引擎无法限制显存时仍然共享一张卡 }
+    DeploymentState: { type: string, enum: [running, partial, starting, updating, waiting, failed, stopped], x-enum-varnames: [DepRunning, DepPartial, DepStarting, DepUpdating, DepWaiting, DepFailed, DepStopped] }
+    Deployment:
+      type: object
+      required: [name, version, replicas, ready, revision, state, color, spec]
+      properties:
+        project: { type: string, description: 所属项目 }
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        replicas: { type: integer }
+        ready: { type: integer }
+        revision: { type: integer }
+        state: { $ref: '#/components/schemas/DeploymentState' }
+        message: { type: string }
+        color: { type: integer, description: 按创建顺序分配，从 1 开始，永不重排 }
+        kind: { type: string, description: 模型类型 }
+        spec: { $ref: '#/components/schemas/DeploymentSpec' }
+        rollout: { $ref: '#/components/schemas/Rollout' }
+        nearLimit: { type: boolean }
+        nearLimitReason: { type: string }
+        headroom: { type: number, format: double, x-go-type-skip-optional-pointer: false, description: 余量百分比；没有容量档案时不返回 }
+        coldStartSeconds: { type: number, format: double, description: 上一次实测的冷启动时间 }
+        services: { type: array, items: { type: string } }
+        allowDowntime: { type: boolean }
+        priority: { type: integer }
+        warmStandby: { type: integer }
+        warmReady: { type: integer, description: 已就绪的温备副本数 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Rollout: { type: object, required: [from, to, updated, total], properties: { from: { type: integer }, to: { type: integer }, updated: { type: integer }, total: { type: integer }, blocked: { type: string, description: 需要确认或等待的原因 } } }
+    DeploymentAction: { type: object, required: [action], properties: { action: { type: string, enum: [scale, rollback, retry, allowDowntime] }, replicas: { type: integer }, revision: { type: integer }, allowDowntime: { type: boolean } } }
+    DeploymentPreview:
+      type: object
+      required: [placements, command, hints, devicesPerReplica]
+      properties:
+        devicesPerReplica: { type: integer }
+        placements: { type: array, items: { $ref: '#/components/schemas/PlacementPreview' } }
+        waiting: { type: string }
+        command: { type: string }
+        dockerfile: { type: string }
+        hints: { type: array, items: { $ref: '#/components/schemas/Hint' } }
+        model: { $ref: '#/components/schemas/ModelHints' }
+        rollsOut: { type: boolean }
+    PlacementPreview:
+      type: object
+      required: [node, devices]
+      properties:
+        node: { type: string, description: 0 号成员所在的节点 }
+        devices: { type: array, items: { type: integer }, description: 0 号成员的加速卡编号 }
+        members: { type: array, items: { $ref: '#/components/schemas/PlacementMember' }, description: 跨节点时列出全部成员 }
+        reasons: { type: array, items: { type: string } }
+    PlacementMember: { type: object, required: [rank, node, devices], properties: { rank: { type: integer }, node: { type: string }, devices: { type: array, items: { type: integer } } } }
+    Hint: { type: object, required: [level, message], properties: { level: { $ref: '#/components/schemas/Level' }, message: { type: string } } }
+    Revision: { type: object, required: [number, spec, image, createdAt], properties: { number: { type: integer }, spec: { $ref: '#/components/schemas/DeploymentSpec' }, image: { type: string, description: 实际使用的镜像，尽量固定到摘要 }, engineYaml: { type: string }, createdAt: { type: string, format: date-time }, createdBy: { type: string } } }
+    FieldChange: { type: object, required: [field], properties: { field: { type: string }, from: { type: string }, to: { type: string } } }
+    ReplicaState: { type: string, enum: [waiting, starting, running, stalled, draining, stopping, failed, lost], x-enum-varnames: [ReplicaWaiting, ReplicaStarting, ReplicaRunning, ReplicaStalled, ReplicaDraining, ReplicaStopping, ReplicaFailed, ReplicaLost] }
+    Phase: { type: string, enum: [prepare_image, prepare_model, preflight, create, load, ready, join], x-enum-varnames: [PhaseImage, PhaseModel, PhasePreflight, PhaseCreate, PhaseLoad, PhaseReady, PhaseJoin] }
+    Replica:
+      type: object
+      required: [id, deployment, index, revision, state, members]
+      properties:
+        id: { type: string }
+        deployment: { type: string }
+        index: { type: integer }
+        revision: { type: integer }
+        state: { $ref: '#/components/schemas/ReplicaState' }
+        standby: { type: boolean, description: 温备副本：已就绪，但不接请求 }
+        reason: { type: string }
+        diagnosis: { $ref: '#/components/schemas/Diagnosis' }
+        members: { type: array, items: { $ref: '#/components/schemas/Member' } }
+        inflight: { type: integer }
+        sessions: { type: integer, description: 当前的实时会话数 }
+        createdAt: { type: string, format: date-time }
+        readyAt: { type: string, format: date-time }
+        drainDeadline: { type: string, format: date-time }
+        placementReasons: { type: array, items: { type: string } }
+    Member:
+      type: object
+      required: [rank, node, devices]
+      properties:
+        rank: { type: integer }
+        node: { type: string }
+        devices: { type: array, items: { type: string } }
+        deviceIndexes: { type: array, items: { type: integer } }
+        phase: { $ref: '#/components/schemas/Phase' }
+        progress: { type: number, format: double, description: 0 到 1 }
+        message: { type: string }
+        attempt: { type: integer }
+        port: { type: integer }
+        command: { type: string, description: 等价命令，已脱敏 }
+        containerId: { type: string }
+        metrics: { $ref: '#/components/schemas/EngineStats' }
+    EngineStats: { type: object, properties: { waiting: { type: number, format: double }, running: { type: number, format: double }, kvUsage: { type: number, format: double, x-go-type-skip-optional-pointer: false, description: 0–1；引擎没有这个指标时不返回 }, preemptions: { type: number, format: double }, generatedTokens: { type: number, format: double }, ttftP95: { type: number, format: double }, cpuPercent: { type: number, format: double }, memoryBytes: { type: integer, format: int64 } } }
+    Diagnosis: { type: object, required: [code, title, advice], properties: { code: { type: string }, title: { type: string }, advice: { type: string }, matched: { type: array, items: { type: string } }, log: { type: array, items: { type: string } }, phase: { $ref: '#/components/schemas/Phase' }, exitCode: { type: integer }, attempts: { type: integer }, suggestion: { $ref: '#/components/schemas/Suggestion' }, at: { type: string, format: date-time } } }
+    Suggestion: { type: object, required: [label], description: 一键按建议重试, properties: { label: { type: string }, setArgs: { type: array, items: { type: string } }, removeArgs: { type: array, items: { type: string } }, devicesFactor: { type: integer } } }
+    LogLine: { type: object, required: [replica, member, text], properties: { replica: { type: string }, member: { type: integer }, time: { type: string }, text: { type: string }, stderr: { type: boolean } } }
+    ServiceTarget: { type: object, required: [deployment, weight], additionalProperties: false, properties: { deployment: { type: string }, weight: { type: integer, minimum: 0 }, adapter: { type: string, description: 部署里的 LoRA 适配器名 } } }
+    ServiceSpec: { type: object, required: [targets], additionalProperties: false, properties: { targets: { type: array, items: { $ref: '#/components/schemas/ServiceTarget' } }, streamIdleTimeout: { type: string, description: 默认 5m }, requestTimeout: { type: string, description: 默认 30m }, routing: { type: string, enum: [least_inflight, least_load], x-go-type: string, description: 选副本的方式，默认 least_inflight } } }
+    ServiceInput: { type: object, required: [name, spec], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' } } }
+    Service: { type: object, required: [name, version, spec, state], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' }, state: { type: string, enum: [available, partial, unavailable] }, readyReplicas: { type: integer }, kind: { type: string }, balancing: { type: string }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time }, requestsPerMinute: { type: number, format: double }, ttftP95: { type: number, format: double }, sessions: { type: integer, description: 当前的实时会话数 } } }
+    ApiKeyInput: { type: object, required: [name], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, services: { type: array, items: { type: string }, description: 空表示本项目的全部服务；管理员可以写上其他项目的服务 }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer, description: 在途请求上限，0 表示不限 }, rpm: { type: integer, format: int64, description: 每分钟请求数上限，0 表示不限 }, tpm: { type: integer, format: int64, description: 每分钟 token 数上限，0 表示不限 }, maxSessions: { type: integer, description: 实时会话数上限，0 表示不限 } } }
+    ApiKey: { type: object, required: [id, name, prefix, version], properties: { project: { type: string, description: 所属项目 }, id: { type: string }, name: { type: string }, version: { type: integer, format: int64 }, prefix: { type: string }, services: { type: array, items: { type: string } }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer }, rpm: { type: integer, format: int64 }, tpm: { type: integer, format: int64 }, maxSessions: { type: integer }, revoked: { type: boolean }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requestsToday: { type: integer, format: int64 } } }
+    ApiKeyCreated: { type: object, required: [key, apiKey], properties: { key: { type: string }, apiKey: { $ref: '#/components/schemas/ApiKey' } } }
+    VoiceUpload: { type: object, required: [name, consent, audio], properties: { name: { type: string }, project: { type: string }, consent: { type: string, description: 授权说明：谁在什么时候同意使用这段声音 }, text: { type: string, description: 参考音频的文字内容，填了效果更好 }, description: { type: string }, services: { type: string, description: 逗号分隔的服务名，空表示全部 }, audio: { type: string, format: binary, description: 最大 10 MB } } }
+    Voice: { type: object, required: [name, consent, contentType, sizeBytes, uploadedBy, createdAt], properties: { name: { type: string }, project: { type: string }, consent: { type: string }, text: { type: string, description: 只对运维和管理员返回 }, description: { type: string }, services: { type: array, items: { type: string } }, contentType: { type: string }, sizeBytes: { type: integer, format: int64 }, uploadedBy: { type: string }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requests: { type: integer, format: int64 }, usage: { type: array, items: { $ref: '#/components/schemas/VoiceUsage' } } } }
+    VoiceUsage: { type: object, required: [keyId, requests, lastUsedAt], properties: { keyId: { type: string }, keyName: { type: string }, requests: { type: integer, format: int64 }, lastUsedAt: { type: string, format: date-time } } }
+    SecretType: { type: string, enum: [token, registry, ca, opaque], x-enum-varnames: [SecretToken, SecretRegistry, SecretCA, SecretOpaque] }
+    SecretInput: { type: object, required: [type, value], properties: { project: { type: string, description: 所属项目 }, type: { $ref: '#/components/schemas/SecretType' }, value: { type: string, description: 只写不读 }, registry: { type: string, description: 镜像仓库地址 }, username: { type: string } } }
+    Secret: { type: object, required: [name, type, version], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, type: { $ref: '#/components/schemas/SecretType' }, version: { type: integer, format: int64 }, registry: { type: string }, username: { type: string }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time } } }
+    ModelSourceSettings: { type: object, additionalProperties: false, properties: { endpoint: { type: string, description: 镜像站地址 }, tokenSecret: { type: string } } }
+    ImageRewrite: { type: object, required: [from, to], additionalProperties: false, properties: { from: { type: string, description: 例如 docker.io/vllm }, to: { type: string } } }
+    EnvSettings:
+      type: object
+      additionalProperties: false
+      description: 环境配置，按 全局 → 资源池 → 节点 → 部署 逐层覆盖
+      properties:
+        huggingface: { $ref: '#/components/schemas/ModelSourceSettings' }
+        modelscope: { $ref: '#/components/schemas/ModelSourceSettings' }
+        sharedDirs: { type: array, items: { type: string } }
+        httpProxy: { type: string }
+        httpsProxy: { type: string }
+        noProxy: { type: string }
+        caSecret: { type: string, description: 内部 CA 的凭据名 }
+        cacheHighWatermark: { type: integer, description: 百分比，默认 85 }
+        cacheLowWatermark: { type: integer, description: 百分比，默认 75 }
+        standbyCaches: { type: integer, nullable: true, x-go-type: '*int' }
+        downloadLimitMBps: { type: integer, description: 0 表示不限 }
+        downloadAllowHosts: { type: array, items: { type: string } }
+        replicaPorts: { type: string, description: 默认 20000-24999 }
+        distPorts: { type: string, description: 默认 25000-29999 }
+        commInterface: { type: string, description: 多机通信网卡名；空表示用数据面地址所在的网卡 }
+        rdma: { $ref: '#/components/schemas/RdmaSettings' }
+        commTestImage: { type: string, description: 验收时测试加速卡通信的镜像 }
+        env: { type: object, additionalProperties: { type: string } }
+        registrySecrets: { type: array, items: { type: string } }
+        imageRewrites: { type: array, items: { $ref: '#/components/schemas/ImageRewrite' } }
+        pipIndex: { type: string }
+        offline: { type: boolean }
+    RdmaSettings:
+      type: object
+      additionalProperties: false
+      description: 多机通信的 RDMA 配置
+      properties:
+        enabled: { type: boolean, nullable: true, x-go-type: '*bool', description: 不填表示有 RDMA 网卡就用 }
+        devices: { type: array, items: { type: string }, description: RDMA 设备名，例如 mlx5_0；空表示全部 }
+        gidIndex: { type: integer, nullable: true, x-go-type: '*int', description: RoCE 的 GID 编号；不填由通信库选择 }
+    GlobalSettings:
+      type: object
+      required: [version, env]
+      additionalProperties: false
+      properties:
+        version: { type: integer, format: int64 }
+        env: { $ref: '#/components/schemas/EnvSettings' }
+        maxParallelDownloads: { type: integer, description: 同一模型同时下载的节点数，默认 2 }
+        migrateAfterSeconds: { type: integer, description: 失联多久后迁移，默认 120 }
+        sharedMemoryPercent: { type: integer, description: 共享的卡上显存预算之和的上限，百分比，默认 95 }
+        reservationMinutes: { type: integer, description: 等待中的副本最多为自己预留加速卡多久，默认 30 }
+        gatewayAddress: { type: string, description: 调用方访问网关的地址，用于示例代码 }
+        gatewaySources: { type: array, items: { type: string }, description: 额外允许访问副本端口的来源 }
+        auditRetentionDays: { type: integer, description: 默认 200 }
+        shapeRetentionDays: { type: integer, description: 默认 7 }
+        capacitySafetyPercent: { type: integer, description: 扩容建议按安全容量的百分之多少计算，默认 80 }
+        channels: { type: array, items: { $ref: '#/components/schemas/Channel' } }
+        logSinks: { type: array, items: { $ref: '#/components/schemas/LogSink' } }
+        identity: { $ref: '#/components/schemas/Identity' }
+        catalogUrl: { type: string, description: 远程引擎目录；空表示关闭 }
+        catalogPublicKey: { type: string, description: Ed25519 公钥，base64 }
+    ChannelType: { type: string, enum: [webhook, wecom, dingtalk, feishu, email], x-enum-varnames: [ChannelWebhook, ChannelWecom, ChannelDingtalk, ChannelFeishu, ChannelEmail] }
+    Channel:
+      type: object
+      required: [name, type]
+      additionalProperties: false
+      description: 推送渠道
+      properties:
+        name: { type: string }
+        type: { $ref: '#/components/schemas/ChannelType' }
+        minLevel: { $ref: '#/components/schemas/Level' }
+        projects: { type: array, items: { type: string }, description: 只推送这些项目的事件；空表示全部，包括集群事件 }
+        url: { type: string, description: 只用于 webhook }
+        headerSecret: { type: string, description: 只用于 webhook，作为 Authorization 头的凭据名 }
+        urlSecret: { type: string, description: 机器人地址的凭据名。地址里带密钥，所以不能直接填 }
+        signSecret: { type: string, description: 钉钉、飞书的加签密钥的凭据名 }
+        email: { $ref: '#/components/schemas/EmailSettings' }
+    EmailSettings: { type: object, required: [server, from, to], additionalProperties: false, properties: { server: { type: string, description: '主机:端口；465 用 TLS，其他端口用 STARTTLS' }, username: { type: string }, passwordSecret: { type: string }, from: { type: string }, to: { type: array, items: { type: string } } } }
+    LogSinkType: { type: string, enum: [loki, otlp, syslog], x-enum-varnames: [SinkLoki, SinkOtlp, SinkSyslog] }
+    LogSink:
+      type: object
+      required: [name, type, address]
+      additionalProperties: false
+      description: 把事件和审计日志送到外部日志系统
+      properties:
+        name: { type: string }
+        type: { $ref: '#/components/schemas/LogSinkType' }
+        address: { type: string, description: 'Loki、OTLP 填 https 地址，不带接口路径；syslog 填 tls://、tcp:// 或 udp:// 开头的地址' }
+        events: { type: boolean }
+        audit: { type: boolean }
+        headerSecret: { type: string, description: 作为 Authorization 头的凭据名 }
+        tenant: { type: string, description: Loki 的租户 }
+    GroupRule: { type: object, required: [group, role], additionalProperties: false, properties: { group: { type: string, description: 用户组；LDAP 写完整 DN 或 CN }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string } } } }
+    OidcSettings: { type: object, required: [issuer, clientId], additionalProperties: false, properties: { enabled: { type: boolean }, title: { type: string, description: 登录按钮上的文字 }, issuer: { type: string }, clientId: { type: string }, clientSecret: { type: string, description: 凭据名；公共客户端可以不填 }, scopes: { type: array, items: { type: string }, description: 默认 openid profile email }, usernameClaim: { type: string, description: 默认 preferred_username }, groupsClaim: { type: string, description: 默认 groups } } }
+    LdapSettings: { type: object, required: [url, baseDn], additionalProperties: false, properties: { enabled: { type: boolean }, url: { type: string, description: 'ldaps:// 或 ldap://；后者必须支持 StartTLS' }, bindDn: { type: string, description: 查找用户用的账号 }, bindSecret: { type: string, description: 凭据名 }, baseDn: { type: string }, userFilter: { type: string, description: '默认 (&(objectClass=person)(uid={username}))；AD 用 sAMAccountName' }, usernameAttribute: { type: string, description: 默认 uid }, groupAttribute: { type: string, description: 用户条目上列出所在组的属性，默认 memberOf }, groupBaseDn: { type: string, description: 填了就改为在这里查组 }, groupFilter: { type: string, description: '默认 (member={dn})' } } }
+    Identity: { type: object, additionalProperties: false, description: 企业账号登录。本地账号始终可用, properties: { oidc: { $ref: '#/components/schemas/OidcSettings' }, ldap: { $ref: '#/components/schemas/LdapSettings' }, groupRules: { type: array, items: { $ref: '#/components/schemas/GroupRule' } }, defaultRole: { type: string, enum: ['', viewer, operator], x-enum-varnames: [NoDefaultRole, DefaultViewer, DefaultOperator], description: 没有匹配任何用户组时的角色；空表示不允许登录 } } }
+    SettingTest: { type: object, required: [target], additionalProperties: false, properties: { target: { type: string, enum: [oidc, ldap, channel, logSink] }, name: { type: string, description: 渠道或外送目标的名字；LDAP 时是要查找的用户名 } } }
+    DeliveryStatus: { type: object, required: [target, name, pending], properties: { target: { type: string, enum: [channel, logSink] }, name: { type: string }, pending: { type: integer, format: int64 }, failed: { type: integer, format: int64, description: 放弃的条数 }, lastError: { type: string } } }
+    EffectiveSetting: { type: object, required: [key, value, source], properties: { key: { type: string }, value: { type: string }, source: { type: string, description: 'default、global、pool、node、deployment' } } }
+    Event: { type: object, required: [id, time, level, object, reason, message], properties: { project: { type: string, description: 所属项目 }, id: { type: integer, format: int64 }, time: { type: string, format: date-time }, level: { $ref: '#/components/schemas/Level' }, object: { type: string }, reason: { type: string }, message: { type: string }, actor: { type: string } } }
+    MetricSeries: { type: object, required: [name, points], properties: { name: { type: string }, labels: { type: object, additionalProperties: { type: string } }, unit: { type: string }, points: { type: array, description: '[Unix 秒, 值]', items: { type: array, items: { type: number, format: double } } } } }
+    UsageRow: { type: object, required: [time, requests, inputTokens, outputTokens, errors], properties: { project: { type: string, description: 所属项目 }, time: { type: string, format: date-time }, key: { type: string }, keyName: { type: string }, service: { type: string }, requests: { type: integer, format: int64 }, inputTokens: { type: integer, format: int64 }, outputTokens: { type: integer, format: int64 }, errors: { type: integer, format: int64 }, ttftP50: { type: number, format: double }, ttftP95: { type: number, format: double }, latencyP50: { type: number, format: double }, latencyP95: { type: number, format: double } } }
+    BenchmarkState: { type: string, enum: [pending, preparing, running, succeeded, failed, cancelled], x-enum-varnames: [BenchPending, BenchPreparing, BenchRunning, BenchSucceeded, BenchFailed, BenchCancelled] }
+    BenchmarkMode: { type: string, enum: [concurrency, rate, auto], x-enum-varnames: [BenchConcurrency, BenchRate, BenchAuto], description: 固定并发、固定请求率、自动找上限 }
+    SloMetric: { type: string, enum: [ttft, tpot, latency, rtf], x-enum-varnames: [SloTtft, SloTpot, SloLatency, SloRtf], description: '首 token 延迟（语音合成是首段音频延迟）、输出 token 间隔、请求延迟，单位毫秒；rtf 是实时率' }
+    SloTarget: { type: object, required: [metric, max], additionalProperties: false, properties: { metric: { $ref: '#/components/schemas/SloMetric' }, max: { type: number, format: double, description: P95 不超过这个值 } } }
+    BenchmarkLoad:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      description: 只对对话、补全、向量、重排有效；语音用内置的文本和音频
+      properties:
+        kind: { type: string, enum: [synthetic, shape], x-enum-varnames: [LoadSynthetic, LoadShape], description: 合成长度，或按线上流量形状 }
+        inputTokens: { type: integer, description: 默认 1024 }
+        outputTokens: { type: integer, description: 默认 256 }
+        sharedPrefixTokens: { type: integer, description: 每个请求开头相同的 token 数，用来测前缀缓存的效果；默认 0 }
+        hours: { type: integer, description: 取最近多少小时的线上流量，默认 24 }
+    BenchmarkInput:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        deployment: { type: string, description: 压一个部署的一个副本，压测期间不接线上请求；和 service 二选一 }
+        service: { type: string, description: 压整个服务，包括分流和负载均衡 }
+        replica: { type: string, description: 指定副本；不填自动选 }
+        mode: { $ref: '#/components/schemas/BenchmarkMode' }
+        levels: { type: array, items: { type: number, format: double }, description: 固定并发或固定请求率时的各档 }
+        maxConcurrency: { type: integer, description: 自动找上限时的最大并发，默认 512 }
+        load: { $ref: '#/components/schemas/BenchmarkLoad' }
+        slo: { type: array, items: { $ref: '#/components/schemas/SloTarget' }, description: 不填用模型类型的默认目标 }
+        levelSeconds: { type: integer, description: 每档时长，默认 60 }
+        warmupSeconds: { type: integer, x-go-type-skip-optional-pointer: false, description: 预热时长，默认 30；0 表示不预热 }
+        tokenizer: { $ref: '#/components/schemas/ModelRef' }
+        language: { type: string, enum: [zh, en], x-enum-varnames: [BenchZh, BenchEn], description: 语音合成用的文本语言，默认 zh }
+        voice: { type: string, description: 语音合成用的音色 }
+        baseline: { type: string, description: 回归压测：用这次压测的负载、模式和目标再跑一遍并对比 }
+        confirm: { type: boolean, description: 确认会影响线上服务 }
+    Percentiles: { type: object, required: [p50, p90, p95, p99], properties: { p50: { type: number, format: double }, p90: { type: number, format: double }, p95: { type: number, format: double }, p99: { type: number, format: double } } }
+    BenchmarkLevel:
+      type: object
+      required: [load, phase, requests, errors, meetsSlo]
+      description: 一个负载档位的结果。延迟单位都是毫秒
+      properties:
+        load: { type: number, format: double, description: 并发数或每秒请求数 }
+        phase: { type: string, enum: [fixed, ramp, refine, verify], x-enum-varnames: [LevelFixed, LevelRamp, LevelRefine, LevelVerify], description: 指定、加压、细分、复测 }
+        startedAt: { type: string, format: date-time }
+        seconds: { type: number, format: double }
+        requests: { type: integer, description: 包含出错的 }
+        errors: { type: integer }
+        requestRate: { type: number, format: double, description: 每秒成功的请求数 }
+        outputTokenRate: { type: number, format: double }
+        tokenRate: { type: number, format: double, description: 每秒输入加输出 token 数 }
+        ttft: { $ref: '#/components/schemas/Percentiles' }
+        tpot: { $ref: '#/components/schemas/Percentiles' }
+        latency: { $ref: '#/components/schemas/Percentiles' }
+        rtf: { $ref: '#/components/schemas/Percentiles' }
+        sloShare: { type: number, format: double, description: 满足全部目标的请求占比，0–1，出错的计入分母 }
+        goodput: { type: number, format: double, description: 每秒完成且满足全部目标的请求数 }
+        meetsSlo: { type: boolean }
+        peakKvUsage: { type: number, format: double, description: 0–100 }
+        peakWaiting: { type: number, format: double }
+        preemptions: { type: number, format: double }
+        deviceUtilization: { type: number, format: double, description: 平均利用率，0–100 }
+        clientCpu: { type: number, format: double, description: 压测机 CPU 平均使用率，0–100 }
+        errorSamples: { type: array, items: { type: string } }
+    Capacity:
+      type: object
+      required: [requestRate, tokenRate]
+      description: 安全容量：在目标内能承受的最大负载。压一个副本时是单副本的容量
+      properties:
+        concurrency: { type: number, format: double }
+        requestRate: { type: number, format: double }
+        outputTokenRate: { type: number, format: double }
+        tokenRate: { type: number, format: double }
+        lowerBound: { type: boolean, description: 没有压到上限，实际容量不低于这个值 }
+        unstable: { type: boolean, description: 复测差距超过 10% }
+    Bottleneck: { type: object, required: [kind, title], properties: { kind: { type: string, enum: [memory, compute, config, none], x-enum-varnames: [BottleneckMemory, BottleneckCompute, BottleneckConfig, BottleneckNone] }, title: { type: string }, suggestion: { type: string } } }
+    BenchmarkComparison: { type: object, required: [metric, title, before, after], properties: { metric: { type: string }, title: { type: string }, unit: { type: string }, before: { type: number, format: double }, after: { type: number, format: double }, change: { type: number, format: double, description: 变化的百分比 }, worse: { type: boolean, description: 变差超过 5% } } }
+    Benchmark:
+      type: object
+      required: [id, state, mode, type, createdAt, levels]
+      properties:
+        id: { type: string }
+        project: { type: string }
+        deployment: { type: string }
+        service: { type: string }
+        replica: { type: string }
+        replicaTitle: { type: string }
+        revision: { type: integer }
+        type: { type: string, description: 模型类型 }
+        mode: { $ref: '#/components/schemas/BenchmarkMode' }
+        state: { $ref: '#/components/schemas/BenchmarkState' }
+        message: { type: string, description: 当前进度或失败原因 }
+        input: { $ref: '#/components/schemas/BenchmarkInput' }
+        slo: { type: array, items: { $ref: '#/components/schemas/SloTarget' } }
+        tool: { type: string, description: 压测工具和版本 }
+        image: { type: string }
+        command: { type: string, description: 最近一档实际执行的命令，不含密钥 }
+        node: { type: string, description: 运行压测容器的节点 }
+        shape: { type: string, description: 负载的说明，例如“合成 1024 → 256” }
+        levels: { type: array, items: { $ref: '#/components/schemas/BenchmarkLevel' } }
+        capacity: { $ref: '#/components/schemas/Capacity' }
+        safeLevel: { type: integer, x-go-type-skip-optional-pointer: false, description: 安全容量所在的档位，levels 的下标 }
+        bottleneck: { $ref: '#/components/schemas/Bottleneck' }
+        warnings: { type: array, items: { type: string } }
+        timeline: { type: array, items: { $ref: '#/components/schemas/MetricSeries' }, description: 只在详情里返回，1 秒一个点 }
+        comparison: { type: array, items: { $ref: '#/components/schemas/BenchmarkComparison' }, description: 和 baseline 的对比 }
+        profileId: { type: string, description: 产出的容量档案 }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+    CapacityProfile:
+      type: object
+      required: [id, benchmarkId, model, engine, capacity, expired, createdAt]
+      properties:
+        id: { type: string }
+        benchmarkId: { type: string }
+        deployment: { type: string, description: 压测时的部署；同配置的其他部署也能用这份档案 }
+        type: { type: string }
+        model: { type: string }
+        engine: { type: string, description: 引擎和版本 }
+        image: { type: string }
+        args: { type: array, items: { type: string }, description: 影响性能的启动参数和环境变量 }
+        device: { type: string, description: 卡型号 × 每副本卡数 }
+        shape: { type: string }
+        slo: { type: array, items: { $ref: '#/components/schemas/SloTarget' } }
+        capacity: { $ref: '#/components/schemas/Capacity' }
+        bottleneck: { $ref: '#/components/schemas/Bottleneck' }
+        expired: { type: boolean, description: 没有任何部署还在用这组配置 }
+        expiredReason: { type: string }
+        createdAt: { type: string, format: date-time }
+    CapacityUnit: { type: string, enum: [tokens, requests], x-enum-varnames: [UnitTokens, UnitRequests], description: 每秒 token 数，或每秒请求数（语音） }
+    ScaleAdvice:
+      type: object
+      required: [target, replicas, current, message, placements]
+      properties:
+        target: { type: number, format: double }
+        replicas: { type: integer, description: 需要的副本数 }
+        current: { type: integer, description: 现在的副本数 }
+        message: { type: string }
+        placements: { type: array, items: { $ref: '#/components/schemas/PlacementPreview' }, description: 新增副本可以放在哪里；只是预计，没有占用 }
+        waiting: { type: string, description: 放不下时缺什么 }
+    DeploymentCapacity:
+      type: object
+      required: [unit, load, profiles, readyReplicas, series]
+      properties:
+        unit: { $ref: '#/components/schemas/CapacityUnit' }
+        profile: { $ref: '#/components/schemas/CapacityProfile' }
+        profiles: { type: array, items: { $ref: '#/components/schemas/CapacityProfile' }, description: 这个部署的全部档案，包括过期的 }
+        load: { type: number, format: double, description: 最近 3 分钟的平均负载 }
+        peakLoad: { type: number, format: double, description: 最近 24 小时的峰值 }
+        perReplica: { type: number, format: double, description: 单副本安全容量 }
+        capacity: { type: number, format: double, description: 全部可用副本的安全容量 }
+        readyReplicas: { type: integer }
+        headroom: { type: number, format: double, x-go-type-skip-optional-pointer: false, description: 余量百分比，超载时为负；没有档案时不返回 }
+        message: { type: string, description: 没有余量数据的原因，或需要注意的地方 }
+        nearLimitReason: { type: string }
+        daysToLimit: { type: number, format: double, x-go-type-skip-optional-pointer: false, description: 按最近 7 天的趋势，约多少天后达到上限 }
+        advice: { $ref: '#/components/schemas/ScaleAdvice' }
+        series: { type: array, items: { $ref: '#/components/schemas/MetricSeries' }, description: load 和 capacity 两条线 }
+    RecipeArgs: { type: object, required: [engine, args], properties: { engine: { type: string }, args: { type: array, items: { type: string } }, note: { type: string } } }
+    Recipe:
+      type: object
+      required: [name, title, engines]
+      description: 模型配方，只用来预填，不拦截
+      properties:
+        name: { type: string }
+        title: { type: string }
+        architectures: { type: array, items: { type: string } }
+        repositories: { type: array, items: { type: string }, description: 仓库名的正则表达式，不区分大小写 }
+        engines: { type: array, items: { $ref: '#/components/schemas/RecipeArgs' } }
+        source: { type: string, description: 依据 }
+    ApplyInput: { type: object, required: [yaml], properties: { yaml: { type: string }, dryRun: { type: boolean }, allowDowntime: { type: boolean } } }
+    ApplyResult: { type: object, required: [items, applied], properties: { applied: { type: boolean }, items: { type: array, items: { $ref: '#/components/schemas/ApplyItem' } } } }
+    ApplyItem: { type: object, required: [kind, name, action], properties: { kind: { type: string }, name: { type: string }, action: { type: string, enum: [create, update, unchanged] }, changes: { type: array, items: { $ref: '#/components/schemas/FieldChange' } }, rollsOut: { type: boolean }, warnings: { type: array, items: { type: string } } } }
+    PrometheusTarget: { type: object, required: [targets, labels], properties: { targets: { type: array, items: { type: string } }, labels: { type: object, additionalProperties: { type: string } } } }

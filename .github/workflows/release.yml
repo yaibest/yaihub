@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+# 推送 v0.1.0 这样的标签时发布镜像和命令行程序，步骤见 docs/dev/release.md
+name: release
+on:
+  push: { tags: ["v[0-9]*"] }
+permissions: { contents: read }
+env: { REGISTRY: ghcr.io/yaibest/yaihub }
+jobs:
+  images:
+    if: github.repository == 'yaibest/yaihub'
+    permissions: { contents: read, packages: write }
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm } # 用原生机器构建，不走模拟
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: web/console/package.json }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - name: 版本号要和仓库里写的一致
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -q "^VERSION ?= $version\$" Makefile && grep -q "yaihub-server:$version}" deploy/compose/compose.yaml && grep -q "yaihub-node:$version}" deploy/compose/compose.yaml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: make release-images VERSION="$VERSION" IMAGE_TAG="$VERSION-${{ matrix.arch }}"
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env: { TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: for i in server node; do docker push "$REGISTRY-$i:$VERSION-${{ matrix.arch }}"; done
+  publish:
+    needs: images
+    permissions: { contents: write, packages: write }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: web/console/package.json }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env: { TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: 合并两种架构
+        run: |
+          for i in server node; do
+            tags=(-t "$REGISTRY-$i:$VERSION")
+            [[ $VERSION == *-* ]] || tags+=(-t "$REGISTRY-$i:latest")
+            docker buildx imagetools create "${tags[@]}" "$REGISTRY-$i:$VERSION-amd64" "$REGISTRY-$i:$VERSION-arm64"
+          done
+      - name: 不登录也能拉
+        run: |
+          DOCKER_CONFIG=$(mktemp -d); export DOCKER_CONFIG
+          for i in server node; do
+            docker manifest inspect "$REGISTRY-$i:$VERSION" >/dev/null || { echo "::error::$REGISTRY-$i 还不是公开的。到包页面的 Package settings → Change visibility 改成 Public，再重跑这个任务"; exit 1; }
+          done
+      - name: 命令行程序和 compose 文件
+        run: |
+          make console && mkdir out
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "-s -w -X github.com/yaibest/yaihub/internal/version.Version=$VERSION" -o "out/yaihub-${t%/*}-${t#*/}" ./cmd/yaihub
+          done
+          tar -C deploy -czf "out/yaihub-compose-$VERSION.tar.gz" compose
+          cd out && sha256sum -- * > SHA256SUMS
+      - run: |
+          pre=(); [[ $VERSION != *-* ]] || pre=(--prerelease)
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${pre[@]}" out/*
+        env: { GH_TOKEN: "${{ github.token }}" }

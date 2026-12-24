@@ -1,0 +1,34 @@
+# 离线安装
+
+安装包里有全部平台镜像、命令行程序和安装脚本；内置引擎目录在程序里，不需要联网。
+
+## 1. 控制节点
+
+```bash
+tar xf yaihub-offline-*.tar && cd yaihub-offline-*/
+sha256sum -c SHA256SUMS
+./install.sh --offline images/control.tar --address <本机地址>
+```
+
+## 2. 每台 GPU 节点
+
+把安装包里的 `images/` 复制过去：
+
+```bash
+docker load -i images/node.tar
+docker load -i images/engines.tar      # 引擎镜像；没有这个文件时，用 docker save / docker load 单独搬运
+```
+
+再运行控制台“添加节点”给出的命令。有内部镜像仓库时，把镜像推进去，在“设置”里填镜像改写规则，就不需要逐台导入。
+
+## 3. 模型
+
+把模型目录复制到一台节点上，然后：
+
+```bash
+./yaihub login https://<控制节点>:8080
+./yaihub model import /data/Qwen3-0.6B --node <节点名> --name Qwen/Qwen3-0.6B --revision v1
+# 有共享存储时，加上 --shared-dir <目录> 只存一份，其他节点直接读取；目录要先写进“设置”的共享目录
+```
+
+之后像联网时一样部署，模型来源选“本地导入”。

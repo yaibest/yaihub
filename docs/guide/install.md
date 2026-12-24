@@ -1,0 +1,144 @@
+# 安装与运维
+
+## 要求
+
+| | 控制节点 | GPU 节点 |
+|---|---|---|
+| 系统 | Linux，amd64 或 arm64 | Linux，amd64 或 arm64 |
+| Docker | 25 以上，带 compose 插件 | 25 以上 |
+| 加速卡 | 不需要 | NVIDIA，已装驱动和 NVIDIA Container Toolkit；NVSwitch 机器还要 Fabric Manager |
+| 硬件 | 4 核、8 GB 内存、50 GB 磁盘起步 | 按模型大小；节点代理最多用 4 核、4 GB |
+| 时间 | 已同步 | 与控制节点相差不到 2 秒 |
+
+单机试用时，两者可以是同一台。
+
+**节点代理要用 Docker socket，这等同于节点的 root 权限。** 只在交给 yaihub 管理的机器上安装。
+
+### 磁盘
+
+见 [节点上的磁盘规划建议](../design/13-node-agent.md#节点上的磁盘规划建议)。最重要的一条：给 `/var/lib/yaihub/models` 单独一块 NVMe。
+
+### 防火墙
+
+| 从 | 到 | 端口 |
+|---|---|---|
+| 浏览器、命令行、GPU 节点 | 控制节点 | 8080 |
+| 调用方 | 控制节点（网关） | 8000 |
+| 网关 | GPU 节点 | 20000–24999 |
+| GPU 节点之间（跨节点副本） | GPU 节点 | 25000–29999 |
+| Prometheus（可选） | GPU 节点 | 19091 |
+
+副本端口由节点代理在主机防火墙上限制为只允许网关访问，不需要手工配置。节点上有别的程序在用这两段端口时，接入前检查会给出一段能用的，在加入命令末尾加上 `--replica-ports` 和 `--dist-ports` 即可。
+
+节点上可以有别的程序同时用卡：平台会扣掉它们占的显存。它们占得多的卡，部署时要填显存预算才能用。
+
+## 安装控制节点
+
+把 `deploy/compose` 目录复制到控制节点，运行：
+
+```bash
+./install.sh --address <其他机器能访问到的本机地址>
+```
+
+| 选项 | 作用 |
+|---|---|
+| `--dir` | 数据目录，默认是当前目录下的 `data` |
+| `--port`、`--gateway-port` | 换端口 |
+| `--cert`、`--key` | 使用企业自己的证书。网关同时改为 HTTPS |
+| `--offline` | 先导入离线安装包里的镜像 |
+
+重复运行是安全的，已有的配置和数据都保留。
+
+**网关默认是 HTTP。** 平台自己签发的证书不被 OpenAI SDK 信任，要用 HTTPS 就提供企业证书。更换证书时，覆盖 `<数据目录>/tls` 里的文件即可，网关不用重启。
+
+## 加入 GPU 节点
+
+控制台“节点” → “添加节点”，把命令复制到新机器上执行。令牌一小时内有效，只能用一次。
+
+正式使用前建议运行一次节点验收：`yaihub node accept <名称>`。验收要用多卡通信测试镜像，准备方法见节点代理的 `--comm-test-image` 选项；没有时跳过这一项。
+
+## 部署策略
+
+每台节点可以放一份策略文件，**控制面不能覆盖**，用来限制能运行什么。文件是节点上的 `/var/lib/yaihub/policy.yaml`：
+
+```yaml
+kind: NodePolicy
+allowedRegistries: [docker.io/vllm, docker.io/lmsysorg]   # 允许的镜像仓库；不写表示不限
+allowedHostPaths: [/data/models]                          # 允许挂载的主机目录
+allowRemoteCode: false                                    # 是否允许执行模型仓库里的代码
+```
+
+修改后对新启动的副本生效。特权模式始终禁止。
+
+## 内部镜像仓库
+
+在“设置”里填镜像地址改写规则和仓库凭据。仓库用私有证书时，还要让每台节点的 Docker 信任它，不用重启 Docker：
+
+```bash
+mkdir -p /etc/docker/certs.d/<仓库地址:端口>
+cp ca.crt /etc/docker/certs.d/<仓库地址:端口>/ca.crt
+```
+
+配好后在节点详情页运行“连通性检查”，会显示能否访问、凭据是否有效。
+
+## 备份与恢复
+
+```bash
+docker compose exec -T server /yaihub backup -o - > yaihub-$(date +%F).tar.gz
+```
+
+备份里有数据库、CA 和加密凭据用的主密钥，**要当作机密保管**。模型缓存和用量明细不在里面。
+
+恢复：
+
+```bash
+docker compose stop server
+docker compose run --rm -T --no-deps server restore --force - < yaihub-2026-12-23.tar.gz
+docker compose up -d
+```
+
+恢复后所有人要重新登录。备份之后才启动的副本会继续运行，并出现在事件里；确认不需要后，在节点详情里“清理旧容器”。
+
+## 升级
+
+顺序：**先控制面，再网关，最后节点代理。** 允许相差的版本见 [版本兼容](../dev/compatibility.md)。
+
+```bash
+# 控制面和网关：改 .env 里的 YAIHUB_IMAGE，然后
+docker compose up -d
+# 节点代理：逐台升级，引擎不会重启；新版本起不来时自动留在旧版本
+yaihub node upgrade gpu-01 --image ghcr.io/yaibest/yaihub-node:<新版本>
+```
+
+升级前先备份。
+
+## 驱动升级、重启机器
+
+```bash
+yaihub node drain gpu-01          # 副本先在别处就绪，再停这里的
+yaihub node maintenance gpu-01
+# 升级驱动、重启
+yaihub node resume gpu-01
+```
+
+## 监控
+
+- Prometheus 用控制面的 `/api/v1/prometheus/targets` 做服务发现；令牌在 `<数据目录>/server/metrics.token`。
+- 重要事件可以推送到企业微信、钉钉、飞书、邮件或 webhook，在“设置 → 推送渠道”里配置。先把机器人地址存成凭据。
+- 事件和审计日志可以外送到 Loki、OTLP 或 syslog，在“设置 → 日志外送”里配置。
+- 平台自己的日志用 `docker compose logs`，已限制大小：每个文件 50 MB，最多 5 个。
+
+## 多个团队共用
+
+1. 在“资源池”里新建资源池，再到节点的“更多 → 节点设置”里给节点选资源池。
+2. 在“项目”里新建项目，填卡数配额、可用的资源池和成员。
+3. 用公司账号登录：在“设置 → 企业账号登录”里配置 OIDC 或 LDAP，以及用户组对应的角色和项目。OIDC 的回调地址是 `https://<控制面>/api/v1/auth/oidc/callback`。
+4. 资源池要有自己的网关时，另起一个网关，加上 `--pool <资源池>`。
+
+## 离线安装
+
+见安装包里的说明，或 [deploy/offline](../../deploy/offline/README.md)。
+
+## 卸载
+
+GPU 节点先排空，再在控制台移除，然后 `docker rm -f yaihub-node`。确认不再需要模型缓存后，删除 `/var/lib/yaihub`。

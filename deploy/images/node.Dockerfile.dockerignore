@@ -1,0 +1,11 @@
+*
+!go.mod
+!go.sum
+!api
+!catalog
+!cmd
+!internal
+!plugins
+!helpers/python/*.py
+!helpers/python/pyproject.toml
+!helpers/python/uv.lock

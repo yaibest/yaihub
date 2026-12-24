@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# 高可用参考部署里的 PostgreSQL，两台控制节点各放一份，代替 compose.yaml 里的 postgres。步骤见 docs/guide/ha.md。
+# .env 里要有：YAIHUB_DB_PASSWORD、YAIHUB_REPLICATION_PASSWORD、PG_ROLE（primary 或 standby）、PG_PRIMARY_HOST（备库填主库地址）
+name: yaihub-postgres
+services:
+  postgres:
+    image: ${YAIHUB_POSTGRES_IMAGE:-postgres:18}
+    entrypoint: [/ha/postgres.sh, "${PG_ROLE:?primary 或 standby}"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: yaihub
+      POSTGRES_DB: yaihub
+      POSTGRES_PASSWORD: ${YAIHUB_DB_PASSWORD:?}
+      REPLICATION_PASSWORD: ${YAIHUB_REPLICATION_PASSWORD:?}
+      PRIMARY_HOST: ${PG_PRIMARY_HOST:-}
+      PRIMARY_PORT: ${YAIHUB_DB_PORT:-25432}
+      PGPORT: ${YAIHUB_DB_PORT:-25432}
+    volumes:
+      - ${YAIHUB_DIR:-./data}/postgres:/var/lib/postgresql
+      - ./postgres.sh:/ha/postgres.sh:ro
+    healthcheck: { test: [CMD-SHELL, "pg_isready -q -U yaihub -h 127.0.0.1"], interval: 5s, timeout: 3s, retries: 60 }
+    logging: { driver: json-file, options: { max-size: 50m, max-file: "5" } }

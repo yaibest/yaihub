@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+VERSION ?= 0.1.0
+LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION)
+TEST_DB_PORT ?= 25439
+export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres
+
+.PHONY: all build tools generate check-generate console lint license test unit test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha
+
+all: build
+
+## 构建全部程序：控制台、控制面/网关/命令行、节点代理、测试工具
+build: console
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/... ./test/fake-engine ./test/fake-device-plugin
+	CGO_ENABLED=1 CGO_CFLAGS=-Wno-deprecated-declarations go build -trimpath -ldflags "$(LDFLAGS)" -o bin/yaihub-plugin-nvidia ./plugins/nvidia
+
+console:
+	cd web/console && pnpm install --frozen-lockfile && pnpm build
+
+tools:
+	cd tools && GOBIN=$(CURDIR)/.bin go install tool
+
+## 从 OpenAPI 和 proto 生成代码
+generate:
+	cd api/openapi && ../../.bin/oapi-codegen -config gen.yaml openapi.yaml
+	.bin/buf lint
+	.bin/buf generate
+	cd web/console && pnpm generate
+
+## 生成的代码必须与规范一致
+check-generate: generate
+	git diff --exit-code -- internal/apiv1 internal/pb web/console/src/api
+
+license:
+	./tools/check-license.sh
+
+lint: license
+	test -z "$$(gofmt -l cmd internal plugins test catalog)"
+	golangci-lint run ./...
+	cd helpers/python && ruff check . && ruff format --check .
+
+## 启动测试用的 PostgreSQL（数据在内存里）
+test-db:
+	@docker inspect yaihub-testdb >/dev/null 2>&1 || docker run -d --name yaihub-testdb -e POSTGRES_PASSWORD=test -p 127.0.0.1:$(TEST_DB_PORT):5432 --tmpfs /var/lib/postgresql postgres:18 -c fsync=off -c max_connections=400 >/dev/null
+	@for i in $$(seq 60); do docker exec yaihub-testdb pg_isready -q -U postgres -h 127.0.0.1 && exit 0; sleep .5; done; exit 1
+
+test-db-stop:
+	docker rm -f yaihub-testdb
+
+test: test-db
+	go test ./...
+
+ARCH ?= $(shell go env GOARCH)
+
+## 交叉编译 Linux 程序，供打包镜像用
+bin-linux:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/linux-$(ARCH)/ ./cmd/yaihub ./test/fake-engine ./test/fake-device-plugin
+
+## 构建要发布的两个镜像。IMAGE_TAG 默认 dev，发版时用版本号
+REGISTRY ?= ghcr.io/yaibest/yaihub
+IMAGE_TAG ?= dev
+release-images: console bin-linux
+	docker build -q -f deploy/images/server.Dockerfile -t $(REGISTRY)-server:$(IMAGE_TAG) bin
+	docker build -q -f deploy/images/node.Dockerfile --build-arg VERSION=$(VERSION) -t $(REGISTRY)-node:$(IMAGE_TAG) .
+
+## 再加上测试用的假引擎和带假设备插件的节点镜像
+images: release-images
+	docker build -q -f deploy/images/fake-engine.Dockerfile -t $(REGISTRY)-fake-engine:$(IMAGE_TAG) bin
+	docker build -q -f deploy/images/node-dev.Dockerfile --build-arg BASE=$(REGISTRY)-node:$(IMAGE_TAG) -t $(REGISTRY)-node-dev:$(IMAGE_TAG) bin
+
+## 起停整套开发环境（先 make images）
+dev:
+	./test/e2e/env.sh up
+dev-down:
+	./test/e2e/env.sh down
+
+## 端到端测试；faults 是故障注入套件（先 make images）
+e2e:
+	go test -tags e2e -count=1 -timeout 20m -run 'TestE2E|TestGroup|TestShared|TestStaged' -v ./test/e2e
+faults:
+	go test -tags e2e -count=1 -timeout 40m -run 'TestFault' -v ./test/e2e
+## 控制面高可用：两个控制面加数据库主备，演练切换
+ha:
+	YAIHUB_E2E_HA=1 go test -tags e2e -count=1 -timeout 20m -run 'TestHA' -v ./test/e2e

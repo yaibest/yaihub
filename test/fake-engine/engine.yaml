@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# 测试用的引擎版本。参数、指标、日志标志与 catalog/engines/vllm-v0.35.0.yaml 相同。
+kind: EngineVersion
+engine: fake
+name: v1
+title: 假引擎
+description: 行为与 vLLM 一致的测试引擎，不需要显卡
+image: ghcr.io/yaibest/yaihub-fake-engine:dev
+args:
+  - "{{model_path}}"
+  - --served-model-name={{served_name}}
+  - --host={{bind_addr}}
+  - --port={{port}}
+  - --api-key={{api_key}}
+layout_args:
+  tp: --tensor-parallel-size={{tp}}
+  pp: --pipeline-parallel-size={{pp}}
+  dp: --data-parallel-size={{dp}}
+  ep: --enable-expert-parallel
+multi_node:
+  all: ["--nnodes={{nnodes}}", "--node-rank={{node_rank}}", "--master-addr={{master_addr}}", "--master-port={{dist_port}}"]
+  non_leader: [--headless]
+  serve_from: leader
+aliases:
+  --tensor-parallel-size: [-tp]
+  --data-parallel-size: [-dp]
+  --nnodes: [-n]
+  --node-rank: [-r]
+remote_code_args: [--trust-remote-code]
+memory_budget_args:
+  - --gpu-memory-utilization={{memory_fraction}}
+env:
+  VLLM_DP_MASTER_PORT: "{{dist_port}}"
+adapters:
+  args: [--enable-lora, --lora-modules]
+  each: ["{{adapter_name}}={{adapter_path}}"]
+  model: "{{adapter_name}}"
+voices:
+  path: /v1/audio/voices
+  list: uploaded_voices
+  form: { name: name, audio: audio_sample, consent: consent, text: ref_text }
+shm_size: 64Mi
+progress_markers:
+  loading_weights: "Loading (safetensors|pt) checkpoint shards|Starting to load model"
+  progress: 'checkpoint shards:\s+(\d+)% Completed'
+  weights_loaded: "Model loading took|Loading weights took"
+ready:
+  http: /health
+  timeout: 10m
+warmup:
+  path: /v1/completions
+  body: '{"model":"{{served_name}}","prompt":"hi","max_tokens":1}'
+metrics:
+  path: /metrics
+  map:
+    waiting: vllm:num_requests_waiting
+    running: vllm:num_requests_running
+    kv_usage: vllm:kv_cache_usage_perc
+    ttft_seconds: vllm:time_to_first_token_seconds
+    generated_tokens: vllm:generation_tokens_total
+    preemptions: vllm:num_preemptions_total
+endpoints: [chat, completions, embeddings, rerank, transcriptions, speech, realtime, responses, messages]
+devices: [nvidia, fake]

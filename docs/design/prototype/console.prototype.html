@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-style="night">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>yaihub 控制台原型</title>
+<!--
+  原型（PROTOTYPE，可丢弃）：yaihub 控制台的视觉风格。
+  三种风格：?style=night | control | paper；首页三种布局：?variant=A | B | C。
+  底部切换条可以切换，键盘 ← → 切换风格。全部为假数据，不连接后端。
+-->
+<script>{const q=new URLSearchParams(location.search),s=q.get('style'),m=q.get('mode'),d=document.documentElement;if(['night','control','paper'].includes(s))d.dataset.style=s;d.dataset.pref=['light','dark','auto'].includes(m)?m:'auto';d.dataset.mode=d.dataset.pref==='auto'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):d.dataset.pref;}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@300;400;500;600&display=swap" media="print" onload="this.media='all'">
+<style>
+:root{--font:"Inter",system-ui,-apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;--disp:"Inter Tight","Inter",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+--good:#0aac23;--warn:#fbb315;--serious:#f18a59;--crit:#dc3c3d;
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2}
+/* ── 风格一：夜航（黑白）── 浅色 */
+html[data-style=night]{color-scheme:light;--bg:#f2f2f2;--side:#f2f2f2;--top:#f2f2f2;--panel:#fff;--panel2:#f2f2f2;--ink:#0a0a0a;--mut:#6b6b6b;--line:#ebebeb;--line2:#cfcfcf;--acc:#0a0a0a;--on-acc:#fff;--acc-soft:rgba(0,0,0,.06);--link:#0a0a0a;--spark:#0a0a0a;--track:#e8e8e8;--fill:#171717;--code:#f5f5f5;--hover:#f7f7f7;--warn-soft:#fdf3da;--crit-soft:#fbe7e6;--info-soft:#ececec;
+--r:16px;--r-sm:10px;--bw:0px;--t-size:42px;--t-w:300;--k-size:44px;--k-w:300;--pad:22px;--gap:14px;--nav-ink:#525252;--nav-on:#0a0a0a;--nav-on-bg:rgba(0,0,0,.06);--side-line:transparent;--top-line:transparent;--soft:rgba(0,0,0,.055);--soft2:rgba(0,0,0,.1)}
+/* 夜航（黑白）· 深色 */
+html[data-style=night][data-mode=dark]{color-scheme:dark;--bg:#0a0a0a;--side:#0a0a0a;--top:#0a0a0a;--panel:#161616;--panel2:#1f1f1f;--ink:#f5f5f5;--mut:#a1a1a1;--line:#262626;--line2:#3d3d3d;--acc:#f5f5f5;--on-acc:#0a0a0a;--acc-soft:rgba(255,255,255,.08);--link:#f5f5f5;--spark:#e5e5e5;--track:#2a2a2a;--fill:#e5e5e5;--code:#0f0f0f;--hover:#1c1c1c;--warn-soft:rgba(251,179,21,.1);--crit-soft:rgba(220,60,61,.15);--info-soft:rgba(255,255,255,.06);--nav-ink:#a1a1a1;--nav-on:#fafafa;--nav-on-bg:rgba(255,255,255,.07);--soft:rgba(255,255,255,.08);--soft2:rgba(255,255,255,.13);
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef}
+html[data-style=night] a{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}html[data-style=night] a:hover{text-decoration-color:var(--ink)}
+html[data-style=night] a.btn,html[data-style=night] nav a,html[data-style=night] a.logo,html[data-style=night] .tabs a,html[data-style=night] a.more,html[data-style=night] a.name{text-decoration:none}
+/* ── 风格二：控制室 ── */
+html[data-style=control]{color-scheme:light;--bg:#d5dbe0;--side:#0b0d0e;--top:#fff;--panel:#fff;--panel2:#eef1f3;--ink:#0b0d0e;--mut:#4d5862;--line:#d3d9de;--line2:#8e99a2;--acc:#0b0d0e;--on-acc:#fff;--acc-soft:#e4e8eb;--link:#0b0d0e;--spark:#0b0d0e;--track:#dde2e6;--fill:#0b0d0e;--code:#f1f3f5;--hover:#f2f5f7;--warn-soft:#fff4d8;--crit-soft:#fde3e1;--info-soft:#e7ebee;--alarm:#e8251a;
+--r:3px;--r-sm:2px;--bw:1px;--t-size:30px;--t-w:600;--k-size:32px;--k-w:600;--pad:16px;--gap:10px;--nav-ink:#aab4bc;--nav-on:#fff;--nav-on-bg:#262b30;--side-line:transparent;--top-line:#b8c1c8}
+html[data-style=control][data-mode=dark]{color-scheme:dark;--bg:#16191c;--side:#0b0d0e;--top:#1b1f22;--panel:#1f2327;--panel2:#272c31;--ink:#eef1f3;--mut:#9ba6af;--line:#30363c;--line2:#4b545c;--acc:#eef1f3;--on-acc:#0b0d0e;--acc-soft:#2a3035;--link:#eef1f3;--spark:#d5dbe0;--track:#30363c;--fill:#d5dbe0;--code:#15181b;--hover:#262b30;--warn-soft:rgba(251,179,21,.12);--crit-soft:rgba(232,37,26,.17);--info-soft:#2a3035;--top-line:#30363c;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef}
+/* ── 风格三：白纸 ── */
+html[data-style=paper]{color-scheme:light;--bg:#fff;--side:#fff;--top:#fff;--panel:#fff;--panel2:#f5f6f8;--ink:#0d0f12;--mut:#5d646e;--line:#e8eaee;--line2:#cdd2d9;--acc:#2445ff;--on-acc:#fff;--acc-soft:#eef1ff;--link:#2445ff;--spark:#2445ff;--track:#e8eaee;--fill:#2445ff;--code:#f6f7f9;--hover:#f7f8fa;--warn-soft:#fff7e0;--crit-soft:#fff0ef;--info-soft:#eef1ff;
+--r:10px;--r-sm:8px;--bw:0px;--t-size:40px;--t-w:500;--k-size:40px;--k-w:400;--pad:0px;--gap:28px;--nav-ink:#4b525c;--nav-on:#0d0f12;--nav-on-bg:#f1f3f6;--side-line:#e8eaee;--top-line:#e8eaee}
+html[data-style=paper][data-mode=dark]{color-scheme:dark;--bg:#0e1013;--side:#0e1013;--top:#0e1013;--panel:#0e1013;--panel2:#171a1f;--ink:#f2f4f7;--mut:#9aa1ab;--line:#23272e;--line2:#363c45;--acc:#8095ff;--on-acc:#0b0d14;--acc-soft:rgba(128,149,255,.14);--link:#8fa2ff;--spark:#8095ff;--track:#23272e;--fill:#8095ff;--code:#15181d;--hover:#15181d;--warn-soft:rgba(251,179,21,.1);--crit-soft:rgba(220,60,61,.14);--info-soft:rgba(128,149,255,.12);--nav-ink:#a3aab4;--nav-on:#f2f4f7;--nav-on-bg:#171a1f;--side-line:#23272e;--top-line:#23272e;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef}
+
+*{box-sizing:border-box;min-width:0}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14.5px/1.6 var(--font);-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+html[data-style=control] a{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}html[data-style=control] a.btn,html[data-style=control] nav a,html[data-style=control] a.logo,html[data-style=control] .tabs a,html[data-style=control] a.more{text-decoration:none}
+code,pre,.mono{font-family:var(--mono)}code{font-size:.92em}
+.i{width:17px;height:17px;flex:none;display:block}
+.app{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}
+/* 侧栏 */
+aside{background:var(--side);border-right:1px solid var(--side-line);padding:18px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:4px}
+.logo{display:flex;align-items:center;gap:10px;padding:4px 10px 20px;color:var(--ink);font:600 18px/1 var(--disp);letter-spacing:-.01em}.logo svg{width:24px;height:24px;color:var(--acc)}
+html[data-style=control] .logo{color:#fff}html[data-style=control] .logo svg{color:var(--alarm)}
+nav{display:flex;flex-direction:column;gap:2px}
+nav a{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:var(--r-sm);color:var(--nav-ink);font-weight:500}
+nav a:hover{text-decoration:none;background:var(--nav-on-bg);color:var(--nav-on)}nav a.on{background:var(--nav-on-bg);color:var(--nav-on)}
+nav .grp{font-size:12px;color:var(--nav-ink);opacity:.7;padding:16px 10px 6px}
+nav .dis{display:flex;align-items:center;gap:11px;padding:8px 10px;color:var(--nav-ink);opacity:.5}
+.foot{margin-top:auto;padding:12px 10px;font-size:12.5px;color:var(--nav-ink);display:grid;gap:4px}
+.foot .row{gap:8px}
+/* 顶栏 */
+.top{display:flex;align-items:center;gap:14px;height:60px;padding:0 32px;background:var(--top);border-bottom:1px solid var(--top-line);position:sticky;top:0;z-index:20}
+.search{display:flex;align-items:center;gap:10px;height:36px;padding:0 12px;border-radius:var(--r-sm);background:var(--panel2);color:var(--mut);width:min(420px,100%);font-size:13.5px;cursor:text}
+.search kbd{margin-left:auto;font:12px var(--mono);border:1px solid var(--line2);border-radius:5px;padding:0 6px;color:var(--mut)}
+.ib{position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--r-sm);color:var(--mut);background:none;border:0;cursor:pointer}.ib:hover{background:var(--panel2);color:var(--ink)}
+.ib b{position:absolute;top:4px;right:3px;min-width:16px;height:16px;border-radius:8px;background:var(--crit);color:#fff;font-size:10.5px;display:grid;place-items:center;padding:0 4px}
+.av{width:32px;height:32px;border-radius:50%;background:var(--acc-soft);color:var(--acc);display:grid;place-items:center;font-weight:600;font-size:13px}
+html[data-style=control] .av{background:var(--ink);color:var(--panel)}
+main{min-width:0}.wrap{max-width:1400px;padding:28px 36px 120px}
+/* 页头 */
+.ph{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:24px;flex-wrap:wrap}.ph>div:first-child{flex:1;min-width:min(100%,420px)}
+.crumb{font-size:13px;color:var(--mut);margin-bottom:6px}.crumb a{color:var(--mut)}
+h1{font:var(--t-w) var(--t-size)/1.1 var(--disp);letter-spacing:-.015em;margin:0;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.sub{color:var(--mut);margin:10px 0 0;font-size:15px}
+h2{font:600 15px/1.3 var(--disp);margin:0}html[data-style=paper] h2{font-size:17px}html[data-style=night] h2{font-weight:500;font-size:16px}
+.acts{display:flex;gap:10px;flex-wrap:wrap}
+/* 面板 */
+.card{background:var(--panel);border:var(--bw) solid var(--line);border-radius:var(--r);padding:var(--pad) calc(var(--pad) + 2px);margin-bottom:var(--gap)}
+.hd{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}.hd .more{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:13px}.hd .more .i{width:14px;height:14px}
+html[data-style=control] .card{border-color:var(--line2)}
+html[data-style=control] .card>.hd{margin:calc(-1 * var(--pad)) calc(-1 * var(--pad) - 2px) 14px;padding:9px 18px;background:var(--panel2);border-bottom:1px solid var(--line2)}
+html[data-style=control] .card>.hd h2{font-size:13.5px}
+html[data-style=paper] .card{border-top:1px solid var(--line);border-radius:0;padding:24px 0 6px;margin-bottom:28px}
+html[data-style=night][data-mode=dark] .card{box-shadow:0 1px 0 rgba(255,255,255,.03) inset}html[data-style=night]:not([data-mode=dark]) .card{box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.mut{color:var(--mut)}.small{font-size:13px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sp{flex:1}
+/* 状态 */
+.st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-weight:500;font-size:13.5px}
+.si{display:inline-flex}.si .i{width:16px;height:16px;stroke-width:2.1}
+h1 .st{font:500 14px var(--font);padding:4px 10px 4px 8px;border-radius:20px;background:var(--panel2)}
+.tag{display:inline-block;font-size:12px;line-height:20px;padding:0 8px;border-radius:20px;background:var(--panel2);color:var(--mut);white-space:nowrap}
+html[data-style=control] .tag{border-radius:2px;border:1px solid var(--line2);background:transparent;color:var(--ink)}
+/* 按钮与表单 */
+.btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border:1px solid var(--line2);background:var(--panel);color:var(--ink);border-radius:var(--r-sm);font:500 13.5px var(--font);cursor:pointer;white-space:nowrap}
+.btn .i{width:16px;height:16px}.btn:hover{background:var(--hover);text-decoration:none}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}.btn.pri:hover{filter:brightness(1.07)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--link)}.btn.ghost:hover{background:var(--acc-soft)}
+.btn.sm{height:30px;padding:0 11px;font-size:13px}.btn.danger{color:var(--crit)}
+html[data-style=night] .btn{border-color:transparent;background:var(--soft)}html[data-style=night] .btn.danger{color:#c42b2c}html[data-style=night][data-mode=dark] .btn.danger{color:#f26d6e}html[data-style=night] .btn:hover{background:var(--soft2)}html[data-style=night] .search,html[data-style=night] h1 .st{background:var(--soft)}html[data-style=night] .btn.pri{background:var(--acc)}html[data-style=night] .btn.ghost{background:transparent}
+html[data-style=paper] .btn.pri{border-radius:20px}html[data-style=paper] .btn{border-radius:20px}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input,select,textarea{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:var(--r-sm);padding:8px 11px;width:100%;height:38px}
+textarea{height:auto;min-height:84px;font-family:var(--mono);font-size:13px;resize:vertical}
+html[data-style=night] input,html[data-style=night] select,html[data-style=night] textarea{background:var(--panel2);border-color:transparent}
+label.f{display:block;margin:14px 0 6px;font-size:13px;color:var(--mut);font-weight:500}
+.hint{font-size:13px;color:var(--mut);margin:8px 0 0}
+.seg{display:inline-flex;padding:3px;gap:3px;background:var(--panel2);border-radius:calc(var(--r-sm) + 3px);margin-bottom:12px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--mut);padding:6px 14px;border-radius:var(--r-sm);font:500 13.5px var(--font);cursor:pointer}
+.seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+html[data-style=night] .seg button.on{background:var(--acc-soft);color:var(--acc);box-shadow:none}
+html[data-style=control] .seg{padding:0;gap:0;border:1px solid var(--line2);background:var(--panel)}html[data-style=control] .seg button{border-radius:0;border-right:1px solid var(--line2)}html[data-style=control] .seg button:last-child{border-right:0}html[data-style=control] .seg button.on{background:var(--ink);color:var(--panel);box-shadow:none}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.opt{border:1px solid var(--line2);border-radius:var(--r-sm);padding:12px 14px;cursor:pointer;background:var(--panel);text-align:left;font:inherit;color:var(--ink)}
+.opt b{display:block;font:600 15px var(--disp)}.opt span{font-size:12.5px;color:var(--mut)}
+.opt.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+html[data-style=night] .opt{background:var(--panel2);border-color:transparent}html[data-style=night] .opt.on{background:var(--acc-soft);border-color:var(--acc)}
+/* 表格 */
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{color:var(--mut);font-weight:500;font-size:12.5px;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+html[data-style=control] td{padding:8px 12px}html[data-style=control] th{padding:8px 12px;background:var(--panel2)}
+html[data-style=paper] td{padding:15px 12px}html[data-style=paper] th{padding:10px 12px}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td .name{font-weight:600;color:var(--ink)}
+/* 指标 */
+.tile .lab{color:var(--mut);font-size:13px;font-weight:500}
+.tile .v{font:var(--k-w) var(--k-size)/1.1 var(--disp);letter-spacing:-.02em;margin:8px 0 6px;font-variant-numeric:tabular-nums}.tile .v small{font-size:.42em;font-weight:500;color:var(--mut);margin-left:5px;letter-spacing:0}
+.tile .vr{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}.tile .vr svg{margin-bottom:10px}.tile .ft{font-size:13px;color:var(--mut)}
+.up{color:var(--good)}
+.ga{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:var(--gap);margin-bottom:var(--gap)}.ga>.card{margin-bottom:0}
+.kg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}.kg .card{margin-bottom:0}
+.k5{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--gap);margin-bottom:var(--gap)}.k5 .card{margin-bottom:0}
+html[data-style=paper] .ga,html[data-style=paper] .kg,html[data-style=paper] .k5{gap:28px}
+html[data-style=paper] .tile{border-top:0;border-left:1px solid var(--line);padding:2px 0 2px 20px;margin:0}
+html[data-style=paper] .kg{align-content:start;row-gap:30px;padding-top:24px}
+.meter{height:6px;border-radius:3px;background:var(--track);overflow:hidden}.meter i{display:block;height:100%;background:var(--fill);border-radius:3px}
+html[data-style=control] .meter,html[data-style=control] .meter i{border-radius:0}
+/* 事件 */
+.ev{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 0;border-bottom:1px solid var(--line)}.ev:last-child{border-bottom:0;padding-bottom:4px}.ev:first-of-type{padding-top:4px}
+.ev .si{margin-top:2px}.ev .si .i{width:18px;height:18px}
+.evh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.evh b{font-weight:600}.ev p{margin:3px 0 0;color:var(--mut);font-size:13.5px}
+/* 节点条 */
+.nb{display:grid;grid-template-columns:90px minmax(0,1fr) 120px;gap:16px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}.nb:last-child{border-bottom:0}
+.cells{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;max-width:520px}
+.cells i{height:18px;border-radius:4px;background:var(--track)}.cells i.on{background:var(--fill)}.cells i.share{background:linear-gradient(90deg,var(--fill) 50%,transparent 50%) , var(--track);opacity:.85}
+html[data-style=control] .cells i{border-radius:1px}
+.hatch{background:repeating-linear-gradient(45deg,var(--line2) 0 2px,transparent 2px 7px)!important}
+/* 提示框 */
+.cl{border-radius:var(--r);padding:18px 22px;margin-bottom:var(--gap)}.cl h3{display:flex;gap:9px;align-items:center;margin:0 0 8px;font:600 16px var(--disp)}
+.cl.crit{background:var(--crit-soft)}.cl.warn{background:var(--warn-soft)}.cl.info{background:var(--info-soft)}
+html[data-style=control] .cl{border:1px solid var(--line2);border-left:4px solid var(--alarm);border-radius:2px;background:var(--panel)}html[data-style=control] .cl.info{border-left-color:var(--ink)}html[data-style=control] .cl.warn{border-left-color:var(--warn)}
+html[data-style=paper] .cl{border-radius:12px}
+.cl pre{margin:12px 0;background:var(--panel);white-space:pre-wrap;word-break:break-all}#cmd{white-space:pre-wrap;word-break:break-all}html[data-style=night] .cl pre{background:var(--panel)}
+.nl{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-size:13.5px}.nl .si{margin-top:2px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:var(--r-sm);padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.65;margin:0;white-space:pre}
+html[data-style=night] pre{border-color:transparent}
+.log{background:#0a0a0a;color:#d4d4d4;border-color:transparent;max-height:440px;overflow:auto}.log .e{color:#ff8a8a}.log .w{color:#f3c66b}.log .d{color:#8a8a8a}
+/* 标签页 */
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:var(--gap);flex-wrap:wrap}
+.tabs a{padding:10px 14px;color:var(--mut);border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500}
+.tabs a.on{color:var(--ink);border-color:var(--acc)}.tabs a:hover{text-decoration:none;color:var(--ink)}
+html[data-style=control] .tabs{gap:0;border-bottom:1px solid var(--line2)}html[data-style=control] .tabs a{border:1px solid transparent;border-bottom:0;margin-bottom:-1px}html[data-style=control] .tabs a.on{background:var(--panel);border-color:var(--line2);border-bottom:1px solid var(--panel)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px 24px;margin-top:16px}
+.kv div{font-size:13.5px}.kv span{color:var(--mut);margin-right:8px}
+/* 地图 */
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:var(--gap)}
+.lg{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:20px;padding:5px 12px 5px 10px;font:500 13px var(--font);cursor:pointer}
+html[data-style=control] .lg{border-radius:2px;border-color:var(--line2)}
+.lg.on{border-color:var(--ink)}.lg.dim{opacity:.45}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
+.nh{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}.nh .nm{font:600 16px var(--disp);color:var(--ink)}
+.devs{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.dev{border-radius:var(--r-sm);padding:10px 12px;min-height:104px;background:var(--panel2)}
+html[data-style=control] .dev{background:var(--panel);border:1px solid var(--line2)}html[data-style=paper] .dev{background:var(--panel2)}
+.dev.free{opacity:.7}.dev.lost{opacity:.6;outline:1px dashed var(--line2);outline-offset:-1px}
+.devh{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:8px;font-variant-numeric:tabular-nums}.devh b{font-weight:600}
+.dbar{display:flex;gap:2px;height:10px;border-radius:5px;background:var(--track);overflow:hidden;margin-bottom:8px}
+html[data-style=control] .dbar{border-radius:0}
+.sg{height:100%;border-radius:3px;cursor:pointer}
+.dl div{display:flex;gap:7px;align-items:center;font-size:12.5px;line-height:1.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 服务 */
+.strip{display:flex;gap:22px;flex-wrap:wrap;align-items:center;margin-bottom:22px;font-size:13.5px;color:var(--mut)}.strip .st{color:var(--ink)}
+.svc{display:grid;grid-template-columns:minmax(240px,1.7fr) 160px 130px 70px auto;gap:18px;align-items:center;padding:16px 20px;border-radius:var(--r);background:var(--panel);border:var(--bw) solid var(--line2);margin-bottom:10px}
+html[data-style=paper] .svc{border-radius:0;border:0;border-top:1px solid var(--line);margin:0;padding:18px 0}
+.svc .nm{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.svc .nm code{font:600 16px var(--mono);color:var(--ink)}
+.svc .to{font-size:13px;margin-top:4px;color:var(--mut)}.svc .lab{font-size:12.5px;color:var(--mut)}.svc .fig{font:500 18px var(--disp);font-variant-numeric:tabular-nums}
+.base{display:flex;gap:10px;align-items:center;font-size:13.5px;margin-bottom:18px;flex-wrap:wrap;color:var(--mut)}
+.base code{background:var(--code);padding:5px 10px;border-radius:var(--r-sm);color:var(--ink)}
+/* 表单页 */
+.fg{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,440px);gap:var(--gap);align-items:start}
+.fg section h3{display:flex;align-items:center;gap:10px;font:600 16px var(--disp);margin:0 0 14px}.fg section h3 em{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;background:var(--acc-soft);color:var(--acc)}
+html[data-style=control] .fg section h3 em{border-radius:2px;background:var(--ink);color:var(--panel)}
+.sticky{position:sticky;top:76px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.det{border-radius:var(--r-sm);padding:12px 14px;background:var(--panel2);font-size:13.5px;margin-top:12px}
+.pl{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13.5px}.pl:last-child{border:0}
+/* 图表 */
+svg.spark{display:block;overflow:visible}
+.cleg{display:flex;gap:18px;font-size:13px;color:var(--mut);margin:4px 0 8px}.cleg span{display:inline-flex;gap:7px;align-items:center}.cleg i{width:16px;height:2px;border-radius:1px;display:inline-block}
+svg.lc text{fill:var(--mut);font:11.5px var(--font)}svg.lc .lbl{fill:var(--ink);font-size:12.5px;font-weight:500}
+.cchip{display:inline-flex;gap:6px;align-items:center;padding:2px 10px 2px 7px;border-radius:20px;background:var(--panel2);font-size:12.5px;margin:2px 4px 2px 0;white-space:nowrap}.cchip .si .i{width:14px;height:14px}
+.hr{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.hr .meter{flex:none}tr.safe td{background:var(--soft,var(--hover))}
+.bars{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px;min-width:140px}
+/* 体验 */
+.chat{min-height:280px;max-height:440px;overflow:auto;display:flex;flex-direction:column;gap:12px;margin-bottom:12px}
+.msg{padding:10px 14px;border-radius:14px;max-width:82%;white-space:pre-wrap}.msg.u{align-self:flex-end;background:var(--acc);color:var(--on-acc)}.msg.a{align-self:flex-start;background:var(--panel2)}
+html[data-style=control] .msg{border-radius:2px}
+.drop{border:1.5px dashed var(--line2);border-radius:var(--r);padding:34px;text-align:center;color:var(--mut)}
+/* 浮层 */
+#tip{position:fixed;pointer-events:none;z-index:50;background:var(--panel);color:var(--ink);border:1px solid var(--line2);box-shadow:0 8px 24px rgba(0,0,0,.18);border-radius:8px;padding:7px 11px;font-size:12.5px;display:none;max-width:280px}
+#toast{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:60;background:var(--ink);color:var(--bg);padding:9px 18px;border-radius:10px;font-size:13.5px;display:none}
+#modal{position:fixed;inset:0;background:rgba(8,6,10,.5);z-index:40;display:none;align-items:flex-start;justify-content:center;padding:8vh 16px}
+#modal .box{background:var(--panel);border-radius:var(--r);max-width:700px;width:100%;padding:24px 26px;box-shadow:0 20px 60px rgba(0,0,0,.35);max-height:84vh;overflow:auto}
+html[data-style=paper] #modal .box{border-radius:14px}
+.spin{display:inline-block;width:13px;height:13px;border:2px solid var(--line2);border-top-color:var(--acc);border-radius:50%;animation:sp .9s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+/* 原型切换条（不属于设计本身） */
+#bar{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:6px;background:#0b0b0b;color:#fff;border-radius:26px;padding:6px 8px 6px 14px;box-shadow:0 8px 30px rgba(0,0,0,.35);font:13px system-ui,"PingFang SC",sans-serif;white-space:nowrap;max-width:calc(100vw - 24px);overflow-x:auto}
+#bar .t{color:#9a9a9a;margin-right:4px}#bar button{background:transparent;border:0;color:#fff;font:inherit;height:30px;min-width:30px;padding:0 10px;border-radius:15px;cursor:pointer}#bar button:hover{background:#2a2a2a}
+#bar .on{background:#fff!important;color:#000}#bar .sep{width:1px;height:18px;background:#333;margin:0 4px}#bar .nm{min-width:84px;text-align:center}
+@media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:10px 12px}.logo{padding:4px 8px}nav{flex-direction:row;flex-wrap:wrap}nav .grp,nav .dis,.foot{display:none}nav a span{display:none}
+.top{padding:0 16px;position:static}.wrap{padding:20px 16px 120px}.ga,.fg,.g2,.kg{grid-template-columns:minmax(0,1fr)}.svc{grid-template-columns:repeat(2,minmax(0,1fr))}.sticky{position:static}.nb{grid-template-columns:70px minmax(0,1fr) 60px}h1{font-size:calc(var(--t-size) * .78)}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <a class="logo" href="#/overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="13" height="13" rx="3.5" fill="currentColor" opacity=".38"/><rect x="9" y="9" width="13" height="13" rx="3.5" fill="currentColor"/></svg>yaihub</a>
+  <nav id="nav"></nav>
+  <div class="foot"><div class="row"><span class="si" style="color:var(--good)" id="foot-ic"></span>集群正常运行 41 天</div><div>6 台节点 · 40 张加速卡</div><div>v0.1.0 · 原型</div></div>
+</aside>
+<main>
+  <div class="top"><div class="search" id="search"></div><span class="sp"></span><button class="ib" title="文档" id="tb-doc"></button><button class="ib" title="通知" id="tb-bell"></button><div class="av" title="管理员">管</div></div>
+  <div class="wrap" id="main"></div>
+</main>
+</div>
+<div id="bar"></div>
+<div id="tip"></div><div id="toast"></div><div id="modal"><div class="box" id="mbox"></div></div>
+<script>
+{
+// ───────── 图标 ─────────
+const P = {
+  grid:'<rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/>',
+  plug:'<path d="M9 2.5v5M15 2.5v5"/><path d="M6 7.5h12V11a6 6 0 0 1-12 0V7.5z"/><path d="M12 17v4.5"/>',
+  layers:'<path d="M12 3 2.5 8 12 13l9.5-5L12 3z"/><path d="m2.5 12.5 9.5 5 9.5-5"/><path d="m2.5 17 9.5 5 9.5-5" opacity=".55"/>',
+  server:'<rect x="3" y="3.5" width="18" height="7.5" rx="1.8"/><rect x="3" y="13" width="18" height="7.5" rx="1.8"/><path d="M7 7.25h.01M7 16.75h.01M11 7.25h6M11 16.75h6"/>',
+  cpu:'<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>',
+  play:'<circle cx="12" cy="12" r="9.2"/><path d="M10 8.6 15.6 12 10 15.4V8.6z"/>',
+  key:'<circle cx="7.8" cy="15.8" r="4.3"/><path d="m10.9 12.7 8.6-8.6M16.2 7.4l2.6 2.6M13.9 9.7l2 2"/>',
+  chart:'<path d="M3.5 20.5h17"/><path d="M6.5 16.5v-5M11 16.5v-9M15.5 16.5v-6.5M20 16.5V5"/>',
+  gear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M2.5 12h3M18.5 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.5-4.5"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  check:'<circle cx="12" cy="12" r="9.2"/><path d="m8 12.4 2.8 2.8 5.4-5.6"/>',
+  alert:'<path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4.2M12 17.2h.01"/>',
+  x:'<circle cx="12" cy="12" r="9.2"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  off:'<path d="M2.5 8.8a14.5 14.5 0 0 1 4.2-2.6M10.4 5.1A14.6 14.6 0 0 1 21.5 8.8M5.8 12.3a9.5 9.5 0 0 1 3.6-2M14.6 10.4a9.6 9.6 0 0 1 3.6 1.9M9 15.6a4.8 4.8 0 0 1 6 0M12 19.2h.01M3 3l18 18"/>',
+  pause:'<circle cx="12" cy="12" r="9.2"/><path d="M10 9v6M14 9v6"/>',
+  refresh:'<path d="M20.5 12a8.5 8.5 0 1 1-2.5-6"/><path d="M20.5 3.5V9H15"/>',
+  clock:'<circle cx="12" cy="12" r="9.2"/><path d="M12 7v5l3.2 2"/>',
+  arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  copy:'<rect x="9" y="9" width="11.5" height="11.5" rx="2"/><path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"/>',
+  bell:'<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.8 1.8H4.2L6 16.5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
+  book:'<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"/>',
+  code:'<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5"/>',
+  mic:'<rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5"/>',
+  upload:'<path d="M12 15.5V4M7 9l5-5 5 5"/><path d="M4 15v3.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V15"/>',
+  info:'<circle cx="12" cy="12" r="9.2"/><path d="M12 11v5.5M12 7.8h.01"/>',
+  term:'<rect x="2.5" y="4" width="19" height="16" rx="2.2"/><path d="m6.5 9 3 3-3 3M12 15h5"/>',
+  box:'<path d="M21 7.5 12 3 3 7.5v9L12 21l9-4.5v-9z"/><path d="m3 7.5 9 4.5 9-4.5M12 12v9"/>',
+  pin:'<path d="M12 16.5V22M8.5 3h7l-1 5.5 3 3V14h-11v-2.5l3-3-1-5.5z"/>',
+  gauge:'<path d="M3.6 17.5a9 9 0 1 1 16.8 0"/><path d="m12 14 4.2-4.6"/><circle cx="12" cy="14" r="1.3"/>'
+};
+const icon = n => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+
+// ───────── 工具 ─────────
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647, (seed - 1) / 2147483646);
+const wave = (n, base, amp, end) => { const a = Array.from({length:n}, (_, i) => Math.max(0, Math.round(base + amp * (Math.sin(i / 3.2) * .6 + (rnd() - .5))))); if (end != null) a[n-1] = end; return a; };
+const TIMES = Array.from({length:30}, (_, i) => '14:' + String(i).padStart(2, '0'));
+const sum = a => a.reduce((x, y) => x + y, 0);
+const last = a => a[a.length - 1];
+function toast(t){ const el = $('#toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => el.style.display = 'none', 2200); }
+function modal(html){ $('#mbox').innerHTML = html; $('#modal').style.display = 'flex'; }
+function closeModal(){ $('#modal').style.display = 'none'; clearTimeout(modal.h); }
+function copy(t){ (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('已复制'), () => toast('已复制（原型）')); }
+window.toast = toast; window.copy = copy;
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
+
+// ───────── 状态 ─────────
+const ST = {
+  ready:['good','check','运行中'], online:['good','check','在线'], starting:['mut','clock','启动中'], updating:['mut','refresh','更新中'],
+  degraded:['warn','alert','部分可用'], failed:['crit','x','失败'], lost:['serious','off','失联'], cordon:['mut','pause','维护中'], waiting:['mut','clock','等待资源'], running:['mut','refresh','运行中'], done:['good','check','完成'], stale:['warn','alert','已过期']
+};
+const si = (c, n) => `<span class="si" style="color:var(--${c})">${icon(n)}</span>`;
+const chip = k => { const [c, n, t] = ST[k]; return `<span class="st">${si(c, n)}${t}</span>`; };
+
+// ───────── 假数据 ─────────
+const NODES = [
+  {name:'gpu-01', ip:'10.0.1.11', st:'online', model:'NVIDIA H100 80GB HBM3', short:'H100 80GB', cap:80, n:8, drv:'580.65.06', cuda:'13.0', labels:['zone=a','ib=true'], hb:'2 秒前', cache:[['Qwen/Qwen4-35B-A3B','67 GB']]},
+  {name:'gpu-02', ip:'10.0.1.12', st:'online', model:'NVIDIA H100 80GB HBM3', short:'H100 80GB', cap:80, n:8, drv:'580.65.06', cuda:'13.0', labels:['zone=a','ib=true'], hb:'1 秒前', cache:[['Qwen/Qwen4-35B-A3B','67 GB'],['zai-org/GLM-5.3-Flash','212 GB']]},
+  {name:'gpu-03', ip:'10.0.1.13', st:'online', model:'NVIDIA A100-SXM4-80GB', short:'A100 80GB', cap:80, n:8, drv:'570.172.08', cuda:'12.8', labels:['zone=a'], hb:'3 秒前', cache:[['Qwen/Qwen3.8-27B','54 GB'],['Qwen/Qwen3-32B','66 GB'],['zai-org/GLM-5.3-Flash','212 GB']]},
+  {name:'gpu-04', ip:'10.0.2.21', st:'online', model:'NVIDIA L40S', short:'L40S 48GB', cap:48, n:4, drv:'580.65.06', cuda:'13.0', labels:['zone=b'], hb:'2 秒前', cache:[['Qwen/Qwen3-Embedding-8B','16 GB'],['Qwen/Qwen3-ASR-1.7B','4 GB'],['Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice','4 GB']]},
+  {name:'gpu-05', ip:'10.0.2.22', st:'lost', model:'NVIDIA GeForce RTX 4090', short:'RTX 4090 24GB', cap:24, n:8, drv:'575.64.03', cuda:'12.9', labels:['zone=b'], hb:'1 分 40 秒前', cache:[['Qwen/Qwen3-Embedding-8B','16 GB']]},
+  {name:'gpu-06', ip:'10.0.2.23', st:'cordon', model:'NVIDIA L40S', short:'L40S 48GB', cap:48, n:4, drv:'570.172.08', cuda:'12.8', labels:['zone=b'], hb:'3 秒前', cache:[], note:'计划升级驱动'}
+];
+const ENG = {
+  vllm:  {label:'vLLM', vers:['v0.35.0','v0.34.0','cu135-nightly'], img:v => 'vllm/vllm-openai:' + v, kinds:['对话','向量','重排','语音识别'], mem:'--gpu-memory-utilization', desc:'大语言模型、向量、重排、语音识别'},
+  sglang:{label:'SGLang', vers:['v1.0.1','v1.0.0','v0.5.23'], img:v => 'lmsysorg/sglang:' + v, kinds:['对话','向量'], mem:'--mem-fraction-static', desc:'大语言模型，长上下文表现好'},
+  omni:  {label:'vLLM-Omni', vers:['v0.34.0','v0.32.0'], img:v => 'vllm-omni:' + v + '（官方镜像待确认）', kinds:['语音合成','对话'], mem:'--gpu-memory-utilization', desc:'语音合成与全模态模型'},
+  custom:{label:'自定义', vers:['my-whisper-1.2'], img:() => 'registry.local/whisper-server:1.2', kinds:['语音识别'], mem:null, desc:'任意 HTTP 推理服务的镜像'}
+};
+const DEPS = [
+  {id:'qwen4-35b-a3b', slot:1, model:'Qwen/Qwen4-35B-A3B', kind:'对话', eng:'sglang', ver:'v1.0.1', want:2, res:{devices:2}, args:['--context-length=65536'], rev:2, svc:'qwen4', lat:['P95 首 token','380 ms'], rps:wave(30, 92, 14, 96)},
+  {id:'glm-5.3-flash', slot:2, model:'zai-org/GLM-5.3-Flash', kind:'对话', eng:'vllm', ver:'v0.35.0', want:2, res:{devices:4}, args:['--max-model-len=131072','--enable-prefix-caching'], rev:1, svc:'glm-5.3-flash', lat:['P95 首 token','610 ms'], rps:wave(30, 30, 6, 31)},
+  {id:'qwen3.8-27b', slot:3, model:'Qwen/Qwen3.8-27B', kind:'对话', eng:'vllm', ver:'v0.35.0', want:2, res:{devices:1}, args:['--max-model-len=32768'], rev:4, svc:'qwen3.8', lat:['P95 首 token','450 ms'], rps:wave(30, 21, 5, 22), rolling:{from:3, to:4, pct:62}},
+  {id:'qwen3-embedding-8b', slot:4, model:'Qwen/Qwen3-Embedding-8B', kind:'向量', eng:'vllm', ver:'v0.35.0', want:2, res:{budget:16}, args:[], rev:1, svc:'embedding', lat:['P95 延迟','35 ms'], rps:wave(30, 55, 12, 58)},
+  {id:'qwen3-asr-1.7b', slot:5, model:'Qwen/Qwen3-ASR-1.7B', kind:'语音识别', eng:'vllm', ver:'v0.35.0', want:2, res:{budget:8}, args:[], rev:1, svc:'asr', lat:['实时率','0.12'], rps:wave(30, 9, 3, 9), sessions:14},
+  {id:'qwen3-tts-1.7b', slot:6, model:'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice', kind:'语音合成', eng:'omni', ver:'v0.34.0', want:2, res:{budget:12}, args:[], rev:1, svc:'tts', lat:['P95 首段音频','180 ms'], rps:wave(30, 6, 2, 6), sessions:9}
+];
+const REPS = [
+  {dep:'qwen4-35b-a3b', n:1, node:'gpu-01', dev:[0,1], mem:72, st:'ready', rev:2, up:'3 天'},
+  {dep:'qwen4-35b-a3b', n:2, node:'gpu-02', dev:[0,1], mem:72, st:'ready', rev:2, up:'3 天'},
+  {dep:'glm-5.3-flash', n:1, node:'gpu-02', dev:[2,3,4,5], mem:74, st:'ready', rev:1, up:'26 分钟'},
+  {dep:'glm-5.3-flash', n:2, node:'gpu-03', dev:[], mem:0, st:'failed', rev:1, up:'—', note:'显存不足，已重试 3 次，设备已释放'},
+  {dep:'qwen3.8-27b', n:1, node:'gpu-03', dev:[0], mem:70, st:'ready', rev:3, up:'5 天'},
+  {dep:'qwen3.8-27b', n:2, node:'gpu-03', dev:[1], mem:70, st:'ready', rev:3, up:'5 天'},
+  {dep:'qwen3.8-27b', n:3, node:'gpu-03', dev:[2], mem:70, st:'starting', rev:4, up:'—', note:'加载权重 62%'},
+  {dep:'qwen3-embedding-8b', n:1, node:'gpu-04', dev:[0], mem:16, st:'ready', rev:1, up:'12 天'},
+  {dep:'qwen3-embedding-8b', n:2, node:'gpu-05', dev:[0], mem:16, st:'lost', rev:1, up:'—', note:'节点失联，20 秒后迁移'},
+  {dep:'qwen3-asr-1.7b', n:1, node:'gpu-04', dev:[1], mem:8, st:'ready', rev:1, up:'2 天'},
+  {dep:'qwen3-asr-1.7b', n:2, node:'gpu-04', dev:[2], mem:8, st:'ready', rev:1, up:'2 天'},
+  {dep:'qwen3-tts-1.7b', n:1, node:'gpu-04', dev:[1], mem:12, st:'ready', rev:1, up:'2 天'},
+  {dep:'qwen3-tts-1.7b', n:2, node:'gpu-04', dev:[2], mem:12, st:'ready', rev:1, up:'2 天'}
+];
+const SVCS = [
+  {name:'qwen4', targets:[['qwen4-35b-a3b',100]]},
+  {name:'chat-default', targets:[['qwen4-35b-a3b',90],['qwen3.8-27b',10]]},
+  {name:'glm-5.3-flash', targets:[['glm-5.3-flash',100]]},
+  {name:'qwen3.8', targets:[['qwen3.8-27b',100]]},
+  {name:'embedding', targets:[['qwen3-embedding-8b',100]]},
+  {name:'asr', targets:[['qwen3-asr-1.7b',100]]},
+  {name:'tts', targets:[['qwen3-tts-1.7b',100]]}
+];
+const EVENTS = [
+  {c:'crit', n:'x', lbl:'启动失败', t:'14:27', obj:'glm-5.3-flash', href:'#/deployments/glm-5.3-flash', msg:'副本 2 显存不足，已重试 3 次，设备已释放。', act:'查看诊断'},
+  {c:'serious', n:'off', lbl:'节点失联', t:'14:28', obj:'gpu-05', href:'#/nodes/gpu-05', msg:'失联 1 分 40 秒，已停止转发。qwen3-embedding-8b 的副本 2 将在 20 秒后迁移。', act:'查看节点'},
+  {c:'mut', n:'refresh', lbl:'滚动更新', t:'14:29', obj:'qwen3.8-27b', href:'#/deployments/qwen3.8-27b', msg:'修订 3 → 4，新副本正在加载权重（62%）。', act:'查看进度'}
+];
+const RPS = wave(30, 205, 22, 222), TTFT = wave(30, 400, 40, 420), SESS = wave(30, 20, 4, 23), ERR = wave(30, 3, 2, 2);
+const KEYS = [
+  {name:'客服 Agent', pre:'yk_3f9a…', svcs:'chat-default、asr、tts', made:'12-01', used:'刚刚', today:'84,210'},
+  {name:'知识库检索', pre:'yk_81cd…', svcs:'embedding、qwen4', made:'11-18', used:'1 分钟前', today:'312,904'},
+  {name:'内部测试', pre:'yk_c02e…', svcs:'全部', made:'12-20', used:'3 小时前', today:'1,022'}
+];
+const MODELS = [
+  {id:'Qwen/Qwen4-35B-A3B', src:'huggingface', rev:'a3f9c21e7b4d', size:67, files:21, verified:'12-20 15:02', cache:[['gpu-01','use'],['gpu-02','use'],['gpu-03','standby']]},
+  {id:'zai-org/GLM-5.3-Flash', src:'modelscope', rev:'7d21e0b4c9a1', size:212, files:47, verified:'12-21 09:31', cache:[['gpu-02','use'],['gpu-03','standby']]},
+  {id:'Qwen/Qwen3.8-27B', src:'modelscope', rev:'5be8f10a2d6e', size:54, files:15, verified:'12-09 16:12', prog:62, speed:'410 MB/s', eta:'约 1 分钟', cache:[['gpu-03','use'],['gpu-01','downloading']]},
+  {id:'Qwen/Qwen3-32B', src:'huggingface', rev:'9f1c0de37701', size:66, files:19, verified:'12-02 10:40', lastUsed:'12-02', cache:[['gpu-03','idle']]},
+  {id:'Qwen/Qwen3-Embedding-8B', src:'modelscope', rev:'c61e2a9b05f3', size:16, files:6, verified:'12-11 10:58', cache:[['gpu-04','use'],['gpu-05','unknown']]},
+  {id:'Qwen/Qwen3-ASR-1.7B', src:'modelscope', rev:'1e7a44f0b2c8', size:4.4, files:9, verified:'12-18 09:50', cache:[['gpu-04','use'],['gpu-01','queued']]},
+  {id:'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice', src:'huggingface', rev:'0b3d9a6c1844', size:4.5, files:11, verified:'12-18 09:55', cache:[['gpu-04','use'],['gpu-01','queued']]},
+  {id:'deepseek-ai/DeepSeek-R1', src:'imported', rev:'import-20261210', size:689, files:174, verified:'12-10 21:14', cache:[['gpu-01','pinned'],['gpu-02','pinned']], note:'为第 2 阶段的跨节点部署提前导入，固定在 gpu-01 和 gpu-02 上'}
+];
+const CAP = {
+  'qwen4-35b-a3b': {run:'b1', safe:1830, cur:2270, unit:'token/秒', conc:48, growth:.021, state:'ok', date:'12-20 15:10'},
+  'glm-5.3-flash': {run:'b3', safe:690, cur:610, unit:'token/秒', conc:24, growth:.012, state:'ok', date:'12-21 09:40'},
+  'qwen3.8-27b': {run:'b4', safe:760, cur:700, unit:'token/秒', conc:20, growth:.008, state:'stale', staleWhy:'镜像已从 vllm/vllm-openai v0.34.0 换成 v0.35.0', date:'12-09 16:30'},
+  'qwen3-embedding-8b': {run:'b5', safe:74, cur:58, unit:'次/秒', conc:64, growth:.015, state:'ok', date:'12-11 11:05'},
+  'qwen3-asr-1.7b': {run:'b2', safe:18, cur:14, unit:'个会话', conc:18, growth:.01, state:'ok', date:'12-18 10:02'}
+};
+const B1 = {conc:[1,4,8,16,24,32,40,48,56,64], ttft:[95,120,160,240,330,430,560,720,980,1450], tpot:[18,20,23,28,33,39,46,55,71,96], tok:[55,210,400,760,1080,1370,1620,1830,1890,1900], rps:[0.3,1.1,2.1,4.0,5.6,7.1,8.3,9.2,9.4,9.4], kv:[3,10,18,33,48,62,75,88,98,100], util:[22,45,61,78,86,91,94,96,97,97], ok:[100,100,100,100,100,100,99.6,97.1,81.0,42.0]};
+const BENCH = [
+  {id:'b6', dep:'qwen3-tts-1.7b', target:'副本 #2', mode:'自动找上限', load:'内置数据集（中文客服话术）', slo:'首段音频 p95 ≤ 500 ms', result:'—', st:'running', t:'今天 14:21', dur:'已运行 8 分钟', prog:[5, 9, '并发 24', '首段音频 p95 310 ms，仍在目标内']},
+  {id:'b3', dep:'glm-5.3-flash', target:'副本 #1', mode:'自动找上限', load:'合成（输入 4,096 / 输出 256 token）', slo:'首 token p95 ≤ 800 ms · token 间隔 p95 ≤ 60 ms', result:'24 并发 · 3.1 次/秒 · 690 token/秒', st:'done', t:'12-21 09:40', dur:'19 分钟'},
+  {id:'b1', dep:'qwen4-35b-a3b', target:'副本 #2', mode:'自动找上限', load:'按线上流量形状（qwen4 近 7 天）', slo:'首 token p95 ≤ 800 ms · token 间隔 p95 ≤ 60 ms', result:'48 并发 · 9.2 次/秒 · 1,830 token/秒', st:'done', t:'12-20 15:10', dur:'14 分钟', steps:B1, safe:7},
+  {id:'b2', dep:'qwen3-asr-1.7b', target:'副本 #1', mode:'自动找上限', load:'内置数据集（中文会议录音）', slo:'实时率 p95 ≤ 0.5', result:'每副本 18 个实时会话 · 实时率 p95 0.41', st:'done', t:'12-18 10:02', dur:'11 分钟'},
+  {id:'b5', dep:'qwen3-embedding-8b', target:'副本 #1', mode:'自动找上限', load:'合成（输入 512 token）', slo:'请求延迟 p95 ≤ 200 ms', result:'64 并发 · 74 次/秒', st:'done', t:'12-11 11:05', dur:'9 分钟'},
+  {id:'b4', dep:'qwen3.8-27b', target:'副本 #1', mode:'自动找上限', load:'按线上流量形状（qwen3.8 近 7 天）', slo:'首 token p95 ≤ 800 ms · token 间隔 p95 ≤ 60 ms', result:'20 并发 · 4.4 次/秒 · 760 token/秒', st:'stale', t:'12-09 16:30', dur:'16 分钟'}
+];
+const dep = id => DEPS.find(d => d.id === id);
+const repsOf = id => REPS.filter(r => r.dep === id);
+const readyOf = id => repsOf(id).filter(r => r.st === 'ready').length;
+const node = n => NODES.find(x => x.name === n);
+function depState(d){ const rs = repsOf(d.id), ok = rs.filter(r => r.st === 'ready').length; if (d.rolling) return 'updating'; if (!ok) return rs.some(r => r.st === 'failed') ? 'failed' : 'starting'; return ok < d.want ? 'degraded' : 'ready'; }
+const svcKind = s => dep(s.targets[0][0]).kind;
+function svcState(s){ const sts = s.targets.map(t => depState(dep(t[0]))); for (const k of ['failed','degraded','updating','starting']) if (sts.includes(k)) return k; return 'ready'; }
+function devItems(nd, i){ return REPS.filter(r => r.node === nd.name && r.dev.includes(i) && r.st !== 'failed'); }
+function nodeUsed(nd){ let u = 0; for (let i = 0; i < nd.n; i++) if (devItems(nd, i).length) u++; return u; }
+const totalCards = () => sum(NODES.map(n => n.n));
+const usedCards = () => sum(NODES.map(nodeUsed));
+const resText = r => r.devices ? r.devices + ' 张卡' : '共享 · ' + r.budget + ' GiB';
+const UTIL = {}; NODES.forEach(nd => { for (let i = 0; i < nd.n; i++) UTIL[nd.name + i] = devItems(nd, i).length ? [Math.round(55 + rnd() * 40), Math.round(52 + rnd() * 18)] : [0, Math.round(31 + rnd() * 6)]; });
+
+// ───────── 图表 ─────────
+let SPK = {}, LCS = {};
+function spark(d, unit, w = 140, h = 38){
+  const id = 'sp' + Object.keys(SPK).length, mx = Math.max(...d), mn = Math.min(...d), pad = (mx - mn) * .15 || 1;
+  const x = i => 2 + i * (w - 4) / (d.length - 1), y = v => h - 3 - (v - mn + pad) / (mx - mn + 2 * pad) * (h - 6);
+  SPK[id] = {d, unit, x, y};
+  const p = d.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
+  return `<svg class="spark" data-sp="${id}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="近 30 分钟趋势"><defs><linearGradient id="g${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--spark)" stop-opacity=".22"/><stop offset="1" stop-color="var(--spark)" stop-opacity="0"/></linearGradient></defs><path d="${p}L${x(d.length-1)} ${h}L${x(0)} ${h}Z" fill="url(#g${id})"/><path d="${p}" fill="none" stroke="var(--spark)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(d.length-1)}" cy="${y(last(d))}" r="3" fill="var(--spark)"/><circle class="hov" r="4.5" fill="var(--spark)" stroke="var(--panel)" stroke-width="2" style="display:none"/><rect width="${w}" height="${h}" fill="transparent"/></svg>`;
+}
+function lineChart(series, unit, o = {}){
+  const labels = o.labels || TIMES, W = o.w || 1100, H = o.h || 260, L = 54, R = o.r || 160, T = 16, B = o.xTitle ? 46 : 28, n = series[0].d.length;
+  const top = Math.max(...series.flatMap(s => s.d), o.ref ? o.ref.v : 0) * 1.15 || 1;
+  const step = o.max ? o.max / 4 : [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000].find(v => top / v <= 5) || 10000;
+  const mx = o.max || Math.ceil(top / step) * step, fmt = v => v.toLocaleString('zh-CN');
+  const x = i => L + i * (W - L - R) / (n - 1), y = v => T + (1 - v / mx) * (H - T - B);
+  const id = 'lc' + Object.keys(LCS).length; LCS[id] = {series, unit, x, y, n, W, labels, xTitle:o.xTitle};
+  let g = '';
+  for (let v = 0; v <= mx + 1e-9; v += step) g += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-10}" y="${y(v)+4}" text-anchor="end">${fmt(v)}</text>`;
+  g += `<line x1="${L}" x2="${W-R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line2)"/>`;
+  const ts = o.tick || (n > 12 ? Math.ceil(n / 6) : 1);
+  for (let i = 0; i < n; i += ts) g += `<text x="${x(i)}" y="${H - (o.xTitle ? 26 : 6)}" text-anchor="middle">${labels[i]}</text>`;
+  if (o.xTitle) g += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">${o.xTitle}</text>`;
+  if (o.ref) g += `<line x1="${L}" x2="${W-R}" y1="${y(o.ref.v)}" y2="${y(o.ref.v)}" stroke="var(--mut)" stroke-dasharray="5 4"/><text class="lbl" x="${L + 8}" y="${y(o.ref.v) - 8}">${o.ref.label}</text>`;
+  if (o.mark) g += `<line x1="${x(o.mark.i)}" x2="${x(o.mark.i)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-dasharray="2 4"/><text class="lbl" x="${x(o.mark.i) - 6}" y="${T + 10}" text-anchor="end">${o.mark.label}</text>`;
+  const ends = series.map(s => ({s, yy:y(last(s.d))})).sort((a, b) => a.yy - b.yy);
+  for (let k = 1; k < ends.length; k++) if (ends[k].yy - ends[k-1].yy < 17) ends[k].yy = ends[k-1].yy + 17;
+  series.forEach(s => { g += `<path d="${s.d.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('')}" fill="none" stroke="${s.c}" stroke-width="2" stroke-linejoin="round"/>`; });
+  ends.forEach(e => { g += `<circle cx="${x(n-1)}" cy="${y(last(e.s.d))}" r="3.5" fill="${e.s.c}" stroke="var(--panel)" stroke-width="2"/><text class="lbl" x="${x(n-1)+12}" y="${e.yy+4}">${e.s.name} ${fmt(last(e.s.d))} ${unit}</text>`; });
+  g += `<line class="xh" y1="${T}" y2="${H-B}" stroke="var(--line2)" style="display:none"/>`;
+  series.forEach((s, k) => g += `<circle class="hd hd${k}" r="4.5" fill="${s.c}" stroke="var(--panel)" stroke-width="2" style="display:none"/>`);
+  return `<svg class="lc" data-lc="${id}" viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block" role="img" aria-label="${o.aria || '折线图'}">${g}<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg>`;
+}
+const tip = $('#tip');
+function showTip(e, html){ tip.innerHTML = html; tip.style.display = 'block'; const r = tip.getBoundingClientRect(); let lx = e.clientX + 14, ly = e.clientY + 14; if (lx + r.width > innerWidth - 8) lx = e.clientX - r.width - 14; if (ly + r.height > innerHeight - 8) ly = e.clientY - r.height - 14; tip.style.left = lx + 'px'; tip.style.top = ly + 'px'; }
+function hideTip(){ tip.style.display = 'none'; document.querySelectorAll('svg.spark .hov,svg.lc .xh,svg.lc .hd').forEach(c => c.style.display = 'none'); }
+document.addEventListener('mousemove', e => {
+  const t = e.target; if (!t.closest) return;
+  const sv = t.closest('svg.spark');
+  if (sv){ const s = SPK[sv.dataset.sp]; if (!s) return; const r = sv.getBoundingClientRect(); const i = Math.max(0, Math.min(s.d.length - 1, Math.round((e.clientX - r.left) / r.width * (s.d.length - 1)))); const c = sv.querySelector('.hov'); c.style.display = ''; c.setAttribute('cx', s.x(i)); c.setAttribute('cy', s.y(s.d[i])); showTip(e, `${TIMES[i]} · <b>${s.d[i]}</b> ${s.unit}`); return; }
+  const lc = t.closest('svg.lc');
+  const C = lc && LCS[lc.dataset.lc];
+  if (C){ const r = lc.getBoundingClientRect(); const px = (e.clientX - r.left) / r.width * C.W; const i = Math.round((px - C.x(0)) / (C.x(1) - C.x(0))); if (i < 0 || i >= C.n){ hideTip(); return; } const xh = lc.querySelector('.xh'); xh.style.display = ''; xh.setAttribute('x1', C.x(i)); xh.setAttribute('x2', C.x(i)); C.series.forEach((s, k) => { const c = lc.querySelector('.hd' + k); c.style.display = ''; c.setAttribute('cx', C.x(i)); c.setAttribute('cy', C.y(s.d[i])); }); showTip(e, `<div class="mut">${C.xTitle ? C.xTitle + ' ' : ''}${C.labels[i]}</div>` + C.series.map(s => `<div class="row" style="gap:7px"><i class="sw" style="background:${s.c};height:3px;width:12px"></i>${s.name} <b>${s.d[i].toLocaleString('zh-CN')} ${C.unit}</b></div>`).join('')); return; }
+  const d = t.closest('[data-tip]'); if (d){ showTip(e, d.dataset.tip); return; }
+  hideTip();
+});
+const meter = (f, w) => `<div class="meter" style="${w ? 'width:' + w + 'px' : ''}"><i style="width:${Math.round(f * 100)}%"></i></div>`;
+const kpi = (lab, v, unit, ft, extra = '') => `<div class="card tile"><div class="lab">${lab}</div><div class="vr"><div class="v">${v}${unit ? '<small>' + unit + '</small>' : ''}</div>${extra}</div><div class="ft">${ft}</div></div>`;
+
+// ───────── 外壳 ─────────
+const NAV = [['overview','grid','总览'],['services','plug','服务'],['deployments','layers','部署'],['models','box','模型'],['nodes','server','节点'],['engines','cpu','引擎'],['bench','gauge','压测'],'grp:调用',['playground','play','体验'],['keys','key','API 密钥'],'dis:chart:用量（未设计）','dis:gear:设置（未设计）'];
+$('#nav').innerHTML = NAV.map(x => typeof x === 'string' ? (x.startsWith('grp:') ? `<div class="grp">${x.slice(4)}</div>` : `<div class="dis">${icon(x.split(':')[1])}<span>${x.split(':')[2]}</span></div>`) : `<a href="#/${x[0]}" data-p="${x[0]}">${icon(x[1])}<span>${x[2]}</span></a>`).join('');
+$('#search').innerHTML = icon('search') + '<span>搜索部署、节点、服务…</span><kbd>⌘K</kbd>';
+$('#tb-doc').innerHTML = icon('book'); $('#tb-bell').innerHTML = icon('bell') + `<b>${EVENTS.length}</b>`;
+$('#foot-ic').innerHTML = icon('check');
+$('#search').onclick = () => toast('原型：搜索面板未设计');
+$('#tb-bell').onclick = () => modal(`<div class="hd"><h2>需要处理</h2><span class="sp"></span><button class="btn sm ghost" data-close>关闭</button></div>${eventList()}`);
+$('#tb-doc').onclick = () => toast('原型：打开文档');
+
+// ───────── 路由与切换条 ─────────
+const STYLES = [['night','夜航·黑白'],['control','控制室'],['paper','白纸']];
+let style = document.documentElement.dataset.style;
+let variant = (new URLSearchParams(location.search).get('variant') || 'A').toUpperCase(); if (!['A','B','C'].includes(variant)) variant = 'A';
+let selDep = null, page = 'overview';
+const MODES = [['light','浅色'],['dark','深色'],['auto','跟随系统']];
+function applyMode(){ const d = document.documentElement; d.dataset.mode = d.dataset.pref === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : d.dataset.pref; }
+function setMode(m){ document.documentElement.dataset.pref = m; applyMode(); syncUrl(); render(); }
+window.setMode = setMode;
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyMode(); render(); });
+function syncUrl(){ try { history.replaceState(null, '', '?style=' + style + '&mode=' + document.documentElement.dataset.pref + '&variant=' + variant + location.hash); } catch (e) {} }
+function bar(){
+  const si2 = STYLES.findIndex(s => s[0] === style);
+  $('#bar').innerHTML = `<span class="t">原型</span><button id="b-prev" aria-label="上一种风格">←</button><span class="nm">风格：${STYLES[si2][1]}</span><button id="b-next" aria-label="下一种风格">→</button><span class="sep"></span>${MODES.map(([k, t]) => `<button data-m="${k}" class="${document.documentElement.dataset.pref === k ? 'on' : ''}">${t}</button>`).join('')}${page === 'overview' ? '<span class="sep"></span><span class="t">首页布局</span>' + ['A','B','C'].map(v => `<button data-v="${v}" class="${v === variant ? 'on' : ''}">${v}</button>`).join('') : ''}`;
+  $('#b-prev').onclick = () => setStyle(STYLES[(si2 + 2) % 3][0]);
+  $('#b-next').onclick = () => setStyle(STYLES[(si2 + 1) % 3][0]);
+  document.querySelectorAll('#bar [data-m]').forEach(b => b.onclick = () => setMode(b.dataset.m));
+  document.querySelectorAll('#bar [data-v]').forEach(b => b.onclick = () => { variant = b.dataset.v; syncUrl(); render(); });
+}
+function setStyle(s){ style = s; document.documentElement.dataset.style = s; syncUrl(); render(); }
+window.setStyle = setStyle; window.setVariant = v => { variant = v; syncUrl(); render(); };
+document.addEventListener('keydown', e => {
+  if ($('#modal').style.display === 'flex') { if (e.key === 'Escape') closeModal(); return; }
+  const a = document.activeElement; if (a && a.matches('input,textarea,select,[contenteditable]')) return;
+  if (e.key === 'ArrowLeft') $('#b-prev').click(); if (e.key === 'ArrowRight') $('#b-next').click();
+});
+function parse(){ const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'overview'; const i = h.indexOf('/'); return i < 0 ? [h, ''] : [h.slice(0, i), h.slice(i + 1)]; }
+const AFTER = {};
+function render(){
+  SPK = {}; LCS = {}; hideTip();
+  const [p, arg] = parse(); page = p;
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === (p === 'deploy-new' ? 'deployments' : p)));
+  const V = {overview:viewOverview, services:viewServices, deployments:arg ? () => viewDeployment(arg.split('/')[0]) : viewDeployments, 'deploy-new':viewNew, nodes:arg ? () => viewNode(arg) : viewNodes, engines:viewEngines, models:arg ? () => viewModel(arg) : viewModels, bench:arg ? () => viewBenchRun(arg) : viewBench, playground:() => viewPlayground(arg), keys:viewKeys};
+  $('#main').innerHTML = (V[p] || viewOverview)();
+  bar();
+  (AFTER[p] || (() => {}))(arg);
+  if (location.hash !== render.last){ render.last = location.hash; window.scrollTo(0, 0); }
+}
+window.render = render;
+window.addEventListener('hashchange', render);
+
+// ───────── 总览 ─────────
+function viewOverview(){ return variant === 'B' ? overviewB() : variant === 'C' ? overviewC() : overviewA(); }
+function eventList(){ return EVENTS.map(e => `<div class="ev">${si(e.c, e.n)}<div><div class="evh"><b>${e.obj}</b><span class="tag">${e.lbl}</span><span class="mut small">${e.t}</span></div><p>${e.msg}</p></div><a class="btn sm" href="${e.href}">${e.act}</a></div>`).join(''); }
+function depTable(list){
+  return `<div class="tw"><table><thead><tr><th>部署</th><th>类型</th><th>引擎</th><th>每副本</th><th class="num">副本</th><th>状态</th><th>余量</th><th class="num">延迟</th><th class="num">请求/秒</th></tr></thead><tbody>${list.map(d => `<tr class="click" onclick="location.hash='#/deployments/${d.id}'"><td><span class="row" style="gap:9px;flex-wrap:nowrap"><i class="sw" style="background:var(--s${d.slot})"></i><a class="name" href="#/deployments/${d.id}">${d.id}</a></span></td><td><span class="tag">${d.kind}</span></td><td>${ENG[d.eng].label} <span class="mut">${d.ver}</span></td><td>${resText(d.res)}</td><td class="num">${readyOf(d.id)} / ${d.want}</td><td>${chip(depState(d))}</td><td>${hrCell(d.id)}</td><td class="num"><span class="mut small">${d.lat[0]}</span>　${d.lat[1]}</td><td class="num">${last(d.rps)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function nodeBars(){
+  return NODES.map(nd => { const u = nodeUsed(nd); return `<div class="nb"><a class="name" href="#/nodes/${nd.name}">${nd.name}</a><div class="cells">${Array.from({length:nd.n}, (_, i) => { const it = devItems(nd, i), sh = it.length && !dep(it[0].dep).res.devices; return `<i class="${nd.st === 'lost' ? 'hatch' : it.length ? (sh ? 'on share' : 'on') : ''}" data-tip="${esc(nd.name + ' · 卡 ' + i + '<br>' + (nd.st === 'lost' ? '状态未知' : it.length ? it.map(x => x.dep).join('、') : '空闲'))}"></i>`; }).join('')}</div><span class="small ${nd.st === 'online' ? 'mut' : ''}" style="text-align:right">${nd.st === 'lost' ? chip('lost') : nd.st === 'cordon' ? chip('cordon') : u + ' / ' + nd.n + ' 张'}</span></div>`; }).join('');
+}
+function overviewA(){
+  const ok = REPS.filter(r => r.st === 'ready').length;
+  return `<div class="ph"><div><h1>${EVENTS.length} 件事需要处理</h1><p class="sub">其余 ${ok} 个副本运行正常 · 6 台节点中 5 台在线</p></div><div class="acts"><a class="btn" href="#/nodes">${icon('plus')}添加节点</a><a class="btn pri" href="#/deploy-new">${icon('plus')}新建部署</a></div></div>
+  <div class="ga"><div class="card"><div class="hd"><h2>需要处理</h2></div>${eventList()}</div>
+  <div class="kg">${kpi('推理请求', last(RPS), '次/秒', '<span class="up">↑ 8%</span> 较 1 小时前', spark(RPS, '次/秒', 110, 34))}${kpi('P95 首 token', last(TTFT), 'ms', '对话类汇总', spark(TTFT, 'ms', 110, 34))}${kpi('加速卡在用', usedCards() + '<span class="mut" style="font-weight:inherit"> / ' + totalCards() + '</span>', '', '3 张由小模型共享')}${kpi('实时语音会话', last(SESS), '', '识别 14 · 合成 9', spark(SESS, '个', 110, 34))}</div></div>
+  <div class="card"><div class="hd"><h2>部署</h2><a href="#/deployments" class="more">全部部署 ${icon('arrow')}</a></div>${depTable(DEPS)}</div>
+  <div class="card"><div class="hd"><h2>加速卡</h2><span class="mut small">每格一张卡 · 实心为在用，半格为多个小模型共享</span><a href="#/nodes" class="more">全部节点 ${icon('arrow')}</a></div>${nodeBars()}</div>`;
+}
+function overviewB(){
+  const sd = selDep && dep(selDep);
+  const info = sd ? `<div class="cl info"><div class="row"><i class="sw" style="background:var(--s${sd.slot})"></i><b>${sd.id}</b>${chip(depState(sd))}<span class="mut small">${sd.model} · ${ENG[sd.eng].label} ${sd.ver} · 每副本 ${resText(sd.res)} · ${readyOf(sd.id)}/${sd.want} 运行中</span><span class="sp"></span><a class="btn sm" href="#/deployments/${sd.id}">打开部署</a><button class="btn sm ghost" data-sel="">清除</button></div></div>` : '';
+  return `<div class="ph"><div><h1>${usedCards()} / ${totalCards()} 张加速卡在用</h1><p class="sub">每一格是一张卡，色块是在它上面运行的副本和占用的显存。点击色块或图例，突出显示一个部署。</p></div><div class="acts"><a class="btn" href="#/nodes">${icon('plus')}添加节点</a><a class="btn pri" href="#/deploy-new">${icon('plus')}新建部署</a></div></div>
+  <div class="cl warn" style="padding:12px 18px"><div class="row">${si('warn', 'alert')}<b>${EVENTS.length} 件事需要处理</b>${EVENTS.map(e => `<a href="${e.href}">${e.obj} ${e.lbl}</a>`).join('<span class="mut">·</span>')}</div></div>
+  <div class="legend">${DEPS.map(d => `<button class="lg ${selDep === d.id ? 'on' : ''} ${selDep && selDep !== d.id ? 'dim' : ''}" data-sel="${d.id}"><i class="sw" style="background:var(--s${d.slot})"></i>${d.id}</button>`).join('')}</div>
+  ${info}
+  ${NODES.map(nd => `<div class="card"><div class="nh"><a class="nm" href="#/nodes/${nd.name}">${nd.name}</a>${chip(nd.st)}<span class="mut small">${nd.short} × ${nd.n} · ${nd.ip}</span>${nd.note ? `<span class="tag">${nd.note}</span>` : ''}${nd.st === 'lost' ? `<span class="small">最后心跳 ${nd.hb}</span>` : ''}<span class="sp"></span><span class="small mut">${nd.st === 'lost' ? '' : nodeUsed(nd) + ' / ' + nd.n + ' 张在用'}</span></div><div class="devs">${Array.from({length:nd.n}, (_, i) => devTile(nd, i)).join('')}</div></div>`).join('')}`;
+}
+function devTile(nd, i){
+  const it = devItems(nd, i), lost = nd.st === 'lost', used = sum(it.map(x => x.mem)), u = UTIL[nd.name + i];
+  const segs = it.map(x => { const d = dep(x.dep), dim = selDep && selDep !== x.dep; return `<span class="sg ${lost ? 'hatch' : ''}" data-sel="${x.dep}" data-tip="${esc(`<b>${x.dep}</b><br>副本 ${x.n} · ${d.res.devices ? '整卡' : '显存预算 ' + x.mem + ' GiB'}${x.st !== 'ready' ? ' · ' + ST[x.st][2] : ''}${x.note ? '<br>' + x.note : ''}`)}" style="width:${x.mem / nd.cap * 100}%;background:var(--s${d.slot});opacity:${dim ? .2 : 1}"></span>`; }).join('');
+  return `<div class="dev ${lost ? 'lost' : ''} ${it.length ? '' : 'free'}"><div class="devh"><b>卡 ${i}</b><span class="mut">${lost ? '未知' : it.length ? used + ' / ' + nd.cap + ' GiB' : '空闲'}</span></div><div class="dbar">${segs}</div><div class="dl">${it.map(x => `<div style="opacity:${selDep && selDep !== x.dep ? .4 : 1}"><i class="sw" style="background:var(--s${dep(x.dep).slot})"></i>${x.dep}</div>`).join('') || `<div class="mut">${nd.st === 'cordon' ? '维护中' : '—'}</div>`}${it.length && !lost ? `<div class="mut">${u[0]}% · ${u[1]}°C</div>` : ''}</div></div>`;
+}
+function overviewC(){
+  const bad = SVCS.filter(s => ['degraded','failed'].includes(svcState(s))).length;
+  return `<div class="ph"><div><h1>${SVCS.length} 个服务，${bad} 个部分可用</h1><p class="sub">调用方在请求的 <code>model</code> 字段里填写服务名；一个服务可以按权重分流到多个部署。</p></div><div class="acts"><a class="btn" href="#/deploy-new">${icon('plus')}新建部署</a><button class="btn pri" onclick="toast('原型：新建服务表单未设计')">${icon('plus')}新建服务</button></div></div>
+  <div class="strip">${chip('online').replace('在线', '节点 5 / 6 在线')}<span>加速卡 ${usedCards()} / ${totalCards()} 在用</span><span>${last(RPS)} 次/秒</span><span>实时会话 ${last(SESS)}</span><span class="sp"></span><a href="#" id="ev-open" class="st">${si('warn', 'alert')}${EVENTS.length} 件事需要处理</a></div>
+  <div class="base"><span>推理地址</span><code>http://10.0.0.10:8000/v1</code><button class="btn sm" onclick="copy('http://10.0.0.10:8000/v1')">${icon('copy')}复制</button><span>与 OpenAI SDK 兼容，换 base_url 和 API 密钥即可</span></div>
+  ${SVCS.map(svcRow).join('')}
+  <div class="card" style="margin-top:22px"><div class="hd"><h2>最近变更</h2></div>
+  ${[['14:29','qwen3.8-27b 开始滚动更新：镜像 vllm/vllm-openai v0.34.0 → v0.35.0','admin'],['14:20','chat-default 分流调整：qwen3.8-27b 0% → 10%','zhang'],['14:02','新建部署 glm-5.3-flash（2 副本 × 4 张卡）','admin'],['昨天 18:11','gpu-06 进入维护，不再接收新副本','li']].map(r => `<div class="pl"><span><span class="mut">${r[0]}</span>　${r[1]}</span><span class="mut">${r[2]}</span></div>`).join('')}</div>`;
+}
+function svcRow(s){
+  const d0 = dep(s.targets[0][0]), rps = s.targets.reduce((a, [id, w]) => a.map((v, i) => v + Math.round(dep(id).rps[i] * w / 100)), Array(30).fill(0));
+  const want = sum(s.targets.map(t => dep(t[0]).want)), ok = sum(s.targets.map(t => readyOf(t[0])));
+  return `<div class="svc"><div><div class="nm"><code>${s.name}</code><span class="tag">${svcKind(s)}</span>${chip(svcState(s))}</div><div class="to">→ ${s.targets.map(([id, w]) => `<a href="#/deployments/${id}">${id}</a>${s.targets.length > 1 ? ' ' + w + '%' : ''}`).join('　')}</div></div>
+  <div><div class="lab">请求/秒</div><div class="row" style="gap:10px;flex-wrap:nowrap">${spark(rps, '次/秒', 90, 28)}<span class="fig">${last(rps)}</span></div></div>
+  <div><div class="lab">${d0.lat[0]}</div><span class="fig">${d0.lat[1]}</span></div>
+  <div><div class="lab">副本</div><span class="fig">${ok}/${want}</span></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn sm" data-code="${s.name}">${icon('code')}调用代码</button><a class="btn sm ghost" href="#/playground/${s.name}">体验</a></div></div>`;
+}
+AFTER.overview = () => { const e = $('#ev-open'); if (e) e.onclick = ev => { ev.preventDefault(); $('#tb-bell').click(); }; };
+function codeFor(name){
+  const k = svcKind(SVCS.find(s => s.name === name)), H = 'curl http://10.0.0.10:8000/v1';
+  if (k === '语音识别') return `${H}/audio/transcriptions \\\n  -H "Authorization: Bearer $YAIHUB_KEY" \\\n  -F model=${name} -F file=@meeting.wav`;
+  if (k === '语音合成') return `${H}/audio/speech \\\n  -H "Authorization: Bearer $YAIHUB_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${name}","input":"您好，请问有什么可以帮您？","voice":"vivian"}' \\\n  -o hello.wav`;
+  if (k === '向量') return `${H}/embeddings \\\n  -H "Authorization: Bearer $YAIHUB_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${name}","input":["退货流程是什么"]}'`;
+  return `${H}/chat/completions \\\n  -H "Authorization: Bearer $YAIHUB_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${name}","messages":[{"role":"user","content":"你好"}],"stream":true}'`;
+}
+function pyFor(name){
+  const k = svcKind(SVCS.find(s => s.name === name)), h = 'from openai import OpenAI\nclient = OpenAI(base_url="http://10.0.0.10:8000/v1", api_key="YAIHUB_KEY")\n';
+  if (k === '语音识别') return h + `text = client.audio.transcriptions.create(model="${name}", file=open("meeting.wav", "rb"))`;
+  if (k === '语音合成') return h + `client.audio.speech.create(model="${name}", voice="vivian", input="您好").write_to_file("hello.wav")`;
+  if (k === '向量') return h + `vec = client.embeddings.create(model="${name}", input=["退货流程是什么"])`;
+  return h + `resp = client.chat.completions.create(model="${name}", messages=[{"role": "user", "content": "你好"}])`;
+}
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-sel]');
+  if (s && page === 'overview'){ selDep = s.dataset.sel ? (selDep === s.dataset.sel ? null : s.dataset.sel) : null; render(); return; }
+  const nb = e.target.closest('[data-newbench]'); if (nb){ benchModal(nb.dataset.newbench); return; }
+  const c = e.target.closest('[data-code]');
+  if (c){ const n = c.dataset.code; modal(`<div class="hd"><h2>调用 <code>${n}</code></h2><span class="sp"></span><button class="btn sm ghost" data-close>关闭</button></div><p class="mut small" style="margin-top:-6px">把 YAIHUB_KEY 换成你的 API 密钥。</p><div class="row" style="margin:14px 0 8px"><b>curl</b><span class="sp"></span><button class="btn sm" onclick="copy(${esc(JSON.stringify(codeFor(n)))})">${icon('copy')}复制</button></div><pre>${esc(codeFor(n))}</pre><div class="row" style="margin:18px 0 8px"><b>Python（OpenAI SDK）</b><span class="sp"></span><button class="btn sm" onclick="copy(${esc(JSON.stringify(pyFor(n)))})">${icon('copy')}复制</button></div><pre>${esc(pyFor(n))}</pre>`); }
+});
+
+// ───────── 服务 ─────────
+function viewServices(){
+  return `<div class="ph"><div><h1>服务</h1><p class="sub">调用方在 <code>model</code> 字段里填写服务名。服务可以按权重把请求分给多个部署，用于灰度。</p></div><div class="acts"><button class="btn pri" onclick="toast('原型：新建服务表单未设计')">${icon('plus')}新建服务</button></div></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>服务名</th><th>类型</th><th>分流到</th><th>负载均衡</th><th>状态</th><th class="num">请求/秒</th><th></th></tr></thead><tbody>
+  ${SVCS.map(s => `<tr><td><code class="name">${s.name}</code></td><td><span class="tag">${svcKind(s)}</span></td><td><div class="bars" style="width:170px;margin-bottom:6px">${s.targets.map(([id, w]) => `<span data-tip="${esc(id + ' · ' + w + '%')}" style="width:${w}%;background:var(--s${dep(id).slot})"></span>`).join('')}</div><div class="small">${s.targets.map(([id, w]) => `<a href="#/deployments/${id}">${id}</a> <span class="mut">${w}%</span>`).join('　')}</div></td><td class="small mut">${['语音识别','语音合成'].includes(svcKind(s)) ? '会话最少 · 最少在途' : '最少在途请求'}</td><td>${chip(svcState(s))}</td><td class="num">${s.targets.reduce((a, [id, w]) => a + Math.round(last(dep(id).rps) * w / 100), 0)}</td><td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" data-split="${s.name}">调整分流</button><button class="btn sm ghost" data-code="${s.name}">调用代码</button></div></td></tr>`).join('')}
+  </tbody></table></div></div>`;
+}
+AFTER.services = () => {
+  document.querySelectorAll('[data-split]').forEach(b => b.onclick = () => {
+    const s = SVCS.find(x => x.name === b.dataset.split), opts = DEPS.filter(d => d.kind === svcKind(s));
+    modal(`<h2>调整分流：<code>${s.name}</code></h2><p class="mut small">权重自动换算为百分比。保存后网关几秒内生效，不重启任何副本。</p>
+    ${opts.map(d => { const w = (s.targets.find(t => t[0] === d.id) || [0, 0])[1]; return `<div class="nb" style="grid-template-columns:180px minmax(0,1fr) 52px"><span class="row" style="gap:7px;flex-wrap:nowrap"><i class="sw" style="background:var(--s${d.slot})"></i>${d.id}</span><input type="range" min="0" max="100" value="${w}" data-w="${d.id}" style="padding:0;height:auto;border:0;background:none;accent-color:var(--acc)"><span class="small num" id="wv-${d.id.replace(/\./g, '_')}">${w}%</span></div>`; }).join('')}
+    <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn ghost" data-close>取消</button><button class="btn pri" id="save-split">保存</button></div>`);
+    const upd = () => { const ws = [...document.querySelectorAll('[data-w]')], t = sum(ws.map(x => +x.value)) || 1; ws.forEach(x => $('#wv-' + x.dataset.w.replace(/\./g, '_')).textContent = Math.round(x.value / t * 100) + '%'); };
+    document.querySelectorAll('[data-w]').forEach(x => x.oninput = upd); upd();
+    $('#save-split').onclick = () => { const ws = [...document.querySelectorAll('[data-w]')], t = sum(ws.map(x => +x.value)); if (!t){ toast('至少一个部署的权重要大于 0'); return; } s.targets = ws.filter(x => +x.value > 0).map(x => [x.dataset.w, Math.round(x.value / t * 100)]); closeModal(); render(); toast('分流已更新'); };
+  });
+};
+
+// ───────── 部署 ─────────
+function viewDeployments(){ return `<div class="ph"><div><h1>部署</h1><p class="sub">部署就是用某个引擎版本运行某个模型。修改部署会产生新修订并滚动更新。</p></div><div class="acts"><a class="btn pri" href="#/deploy-new">${icon('plus')}新建部署</a></div></div><div class="card">${depTable(DEPS)}</div>`; }
+const LOGS = {'glm-5.3-flash':[['d','INFO 12-23 14:24:02 [api_server.py] vLLM API server version 0.35.0'],['d','INFO 12-23 14:24:02 [utils.py] args: model=/model, served_model_name=glm-5.3-flash, tensor_parallel_size=4, max_model_len=131072'],['d','INFO 12-23 14:24:41 [gpu_model_runner.py] Model loading took 52.84 GiB and 38.7 seconds'],['d','INFO 12-23 14:24:55 [gpu_worker.py] Memory profiling takes 11.2 seconds'],['w','WARNING 12-23 14:24:55 [kv_cache_utils.py] Available KV cache memory is low for max_model_len=131072'],['e','ERROR 12-23 14:24:57 [core.py] torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 3.50 GiB. GPU 2 has a total capacity of 79.25 GiB of which 1.12 GiB is free.'],['e','ERROR 12-23 14:24:57 [core.py] EngineCore failed to start.']]};
+const logLines = id => LOGS[id] || [['d','INFO 12-23 14:20:11 [api_server.py] Starting server on 0.0.0.0:40017'],['d','INFO 12-23 14:20:58 [launcher.py] Model loaded, server is ready'],['d','INFO 12-23 14:29:02 [loggers.py] Avg prompt throughput: 3120.4 tokens/s, Avg generation throughput: 812.6 tokens/s, Running: 14 reqs, Waiting: 0 reqs'],['d','INFO 12-23 14:29:12 [loggers.py] Avg prompt throughput: 2980.1 tokens/s, Avg generation throughput: 840.2 tokens/s, Running: 16 reqs, Waiting: 1 reqs']];
+const yamlOf = d => `kind: Deployment\nname: ${d.id}\nmodel:\n  source: huggingface\n  id: ${d.model}\n  revision: ${(MODELS.find(m => m.id === d.model) || {rev:'main'}).rev}\nengine: ${d.eng === 'omni' ? 'vllm-omni' : d.eng}\nengineVersion: ${d.ver}\nreplicas: ${d.want}\nresources:\n  ${d.res.devices ? 'layout: { tp: ' + (d.res.tp || d.res.devices) + (d.res.pp > 1 ? ', pp: ' + d.res.pp : '') + ' }' : 'memoryBudget: ' + d.res.budget + 'Gi'}\nargs:${d.args.length ? d.args.map(a => '\n  - ' + a).join('') : ' []'}\n---\nkind: Service\nname: ${d.svc}\ntargets:\n  - deployment: ${d.id}\n    weight: 100`;
+function viewDeployment(id){
+  const d = dep(id); if (!d) return `<h1>找不到部署 ${esc(id)}</h1>`;
+  const tab = parse()[1].split('/')[1] || 'replicas', rs = repsOf(id), failed = rs.find(r => r.st === 'failed');
+  const T = (k, t) => `<a href="#/deployments/${id}/${k}" class="${tab === k ? 'on' : ''}">${t}</a>`;
+  let body = '';
+  if (tab === 'replicas') body = `<div class="card"><div class="tw"><table><thead><tr><th>副本</th><th>节点</th><th>设备</th><th>显存</th><th class="num">修订</th><th>状态</th><th>运行时长</th><th></th></tr></thead><tbody>${rs.map(r => `<tr><td class="name">#${r.n}</td><td><a href="#/nodes/${r.node}">${r.node}</a></td><td>${r.dev.length ? '卡 ' + r.dev.join('、') : '<span class="mut">已释放</span>'}</td><td>${r.dev.length ? (d.res.devices ? r.mem + ' GiB × ' + r.dev.length : '预算 ' + r.mem + ' GiB') : '—'}</td><td class="num">${r.rev}</td><td>${chip(r.st)}${r.note ? `<div class="small mut">${r.note}</div>` : ''}</td><td>${r.up}</td><td><div class="row" style="flex-wrap:nowrap;justify-content:flex-end"><a class="btn sm ghost" href="#/deployments/${id}/logs">日志</a><button class="btn sm ghost" onclick="toast('原型：已请求重启副本 #${r.n}')">重启</button></div></td></tr>`).join('')}</tbody></table></div></div>`;
+  if (tab === 'metrics'){
+    const base = parseFloat(d.lat[1]) > 5 ? parseInt(d.lat[1]) : 300, title = d.kind === '对话' ? '首 token 延迟' : '请求延迟';
+    const p50 = wave(30, Math.round(base * .55), Math.max(4, base * .06)), p95 = wave(30, base, Math.max(6, base * .15), base);
+    body = `<div class="k5">${kpi('请求/秒', last(d.rps), '', '近 30 分钟', spark(d.rps, '次/秒', 110, 34))}${kpi(d.lat[0], d.lat[1].split(' ')[0], d.lat[1].split(' ')[1] || '', '网关测量')}${d.sessions ? kpi('实时会话', d.sessions, '', '每副本上限 16') : kpi('排队请求', 1, '', '引擎上报')}${kpi('错误率', '0.2', '%', '近 30 分钟', spark(ERR, '次/分钟', 110, 34))}</div>
+    <div class="card"><div class="hd"><h2>${title}</h2><span class="sp"></span><button class="btn sm" id="tbl-toggle">以表格查看</button></div>
+    <div class="cleg"><span><i style="background:var(--s1)"></i>P50</span><span><i style="background:var(--s2)"></i>P95</span></div>
+    <div id="chart-wrap">${lineChart([{name:'P50', d:p50, c:'var(--s1)'}, {name:'P95', d:p95, c:'var(--s2)'}], 'ms')}</div>
+    <div id="tbl-wrap" style="display:none" class="tw"><table><thead><tr><th>时间</th><th class="num">P50（ms）</th><th class="num">P95（ms）</th></tr></thead><tbody>${p50.map((v, i) => `<tr><td>${TIMES[i]}</td><td class="num">${v}</td><td class="num">${p95[i]}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+  if (tab === 'capacity') body = capacityTab(d);
+  if (tab === 'logs') body = `<div class="card"><div class="row" style="margin-bottom:12px"><select style="width:auto">${rs.map(r => `<option>副本 #${r.n} · ${r.node}${r.st === 'failed' ? '（失败）' : ''}</option>`).join('')}</select><label class="row small" style="gap:6px"><input type="checkbox" checked style="width:auto;height:auto">跟随最新</label><span class="sp"></span><button class="btn sm" onclick="toast('原型：下载日志')">下载</button></div><pre class="log">${logLines(id).map(([k, t]) => `<span class="${k}">${esc(t)}</span>`).join('\n')}</pre><p class="hint">日志由节点代理实时读取，不在控制面集中存储。示例日志为虚构内容。</p></div>`;
+  if (tab === 'revisions') body = `<div class="card">${Array.from({length:d.rev}, (_, k) => d.rev - k).map(v => `<div class="pl" style="padding:14px 0"><div><b>修订 ${v}</b>${v === d.rev ? ' <span class="tag">当前</span>' : ''}<div class="small mut">${v === d.rev ? (d.rolling ? '镜像 vllm/vllm-openai v0.34.0 → v0.35.0' : '创建部署') : v === 1 ? '创建部署' : '修改启动参数：--max-model-len 16384 → 32768'}</div></div><div class="row"><span class="small mut">${v === d.rev ? '今天 14:29 · admin' : '12-' + (10 + v) + ' · admin'}</span>${v === d.rev ? '' : `<button class="btn sm" onclick="toast('原型：开始回滚到修订 ${v}')">回滚到此</button>`}</div></div>`).join('')}</div>`;
+  if (tab === 'yaml') body = `<div class="card"><div class="row" style="margin-bottom:12px"><span class="mut small">和界面上的配置等价，可以用 <code>yaihub apply -f</code> 提交。</span><span class="sp"></span><button class="btn sm" id="copy-yaml">${icon('copy')}复制</button></div><pre>${esc(yamlOf(d))}</pre></div>`;
+  return `<div class="ph"><div><div class="crumb"><a href="#/deployments">部署</a> /</div><h1><i class="sw" style="background:var(--s${d.slot});width:14px;height:14px;border-radius:4px"></i>${d.id}${chip(depState(d))}</h1>
+    <div class="kv"><div><span>模型</span>${d.model}</div><div><span>引擎</span>${ENG[d.eng].label} ${d.ver}</div><div><span>每副本</span>${resText(d.res)}</div><div><span>副本</span>${readyOf(id)} / ${d.want} 运行中</div><div><span>服务</span><a href="#/services">${d.svc}</a></div><div><span>修订</span>${d.rev}</div></div></div>
+    <div class="acts"><button class="btn" onclick="toast('原型：扩缩副本')">扩缩</button><button class="btn" onclick="toast('原型：编辑部署')">编辑</button><button class="btn danger" onclick="toast('原型：删除前会二次确认')">删除</button></div></div>
+  ${failed ? `<div class="cl crit"><h3>${si('crit', 'x')}副本 #${failed.n} 启动失败：显存不足</h3><div>加载权重后，剩余显存放不下 <code>--max-model-len=131072</code> 所需的 KV 缓存。已按 10 秒、30 秒、60 秒间隔重试 3 次，设备已释放。</div><pre>${esc(LOGS[id] ? LOGS[id][5][1] : '')}</pre><b>可以这样处理</b><div class="nl">1. 把 <code>--max-model-len</code> 从 131072 降到 65536（预计可行）</div><div class="nl">2. 或者把每副本的卡数从 4 张改为 8 张</div><div class="row" style="margin-top:14px"><button class="btn pri" onclick="toast('原型：将以修订 2 重新部署（--max-model-len=65536）')">按第 1 条修改并重试</button><a class="btn" href="#/deployments/${id}/logs">${icon('term')}查看完整日志</a></div></div>` : ''}
+  ${d.rolling ? `<div class="cl info"><h3>${si('mut', 'refresh')}正在滚动更新：修订 ${d.rolling.from} → ${d.rolling.to}</h3><div class="row"><span>新副本 #3 在 gpu-03 上加载权重</span><div style="width:220px">${meter(d.rolling.pct / 100)}</div><span class="num">${d.rolling.pct}%</span></div><p class="hint">新副本就绪并加入网关后，再排空并停掉一个旧副本，直到全部替换。旧副本在此期间照常服务。</p><div class="row" style="margin-top:12px"><button class="btn sm" onclick="toast('原型：暂停更新')">暂停</button><button class="btn sm ghost" onclick="toast('原型：回滚到修订 3')">取消并回滚</button></div></div>` : ''}
+  <div class="tabs">${T('replicas', '副本')}${T('metrics', '指标')}${T('capacity', '容量')}${T('logs', '日志')}${T('revisions', '修订')}${T('yaml', 'YAML')}</div>${body}`;
+}
+AFTER.deployments = arg => {
+  const b = $('#tbl-toggle'); if (b) b.onclick = () => { const t = $('#tbl-wrap'), c = $('#chart-wrap'), on = t.style.display === 'none'; t.style.display = on ? '' : 'none'; c.style.display = on ? 'none' : ''; b.textContent = on ? '以图表查看' : '以表格查看'; };
+  const y = $('#copy-yaml'); if (y) y.onclick = () => copy(yamlOf(dep(arg.split('/')[0])));
+};
+
+// ───────── 新建部署 ─────────
+const F = {src:'huggingface', id:'Qwen/Qwen3-32B', eng:'vllm', ver:'v0.35.0', img:'', mode:'whole', tp:2, pp:1, ep:false, budget:8, replicas:2, place:'auto', label:'', args:'--max-model-len=32768\n--enable-prefix-caching', svc:'', svcTouched:false};
+function detect(id){
+  if (!id.trim()) return null;
+  if (/asr/i.test(id)) return {kind:'语音识别', arch:'Qwen3ASRForConditionalGeneration', size:4};
+  if (/tts/i.test(id)) return {kind:'语音合成', arch:'Qwen3TTSForConditionalGeneration', size:4};
+  if (/embed/i.test(id)) return {kind:'向量', arch:'Qwen3ForCausalLM', size:16};
+  if (/qwen3-32b/i.test(id)) return {kind:'对话', arch:'Qwen3ForCausalLM', size:66};
+  if (/qwen/i.test(id)) return {kind:'对话', arch:'Qwen3ForCausalLM', size:30};
+  return {kind:null};
+}
+const depName = () => (F.id.split('/').pop() || 'model').toLowerCase().replace(/[^a-z0-9.\-]/g, '-');
+function freeDevs(){ return NODES.filter(n => n.st === 'online').map(nd => ({nd, f:Array.from({length:nd.n}, (_, i) => { const it = devItems(nd, i), used = sum(it.map(x => x.mem)); return {i, empty:!it.length, freeMem:!it.length ? nd.cap * .95 : it.some(x => dep(x.dep).res.devices) ? 0 : nd.cap * .95 - used}; })})); }
+const devN = () => F.tp * F.pp;
+function placements(){
+  const res = [], cached = nd => nd.cache.some(c => c[0].toLowerCase() === F.id.toLowerCase());
+  const pool = freeDevs().filter(x => F.place !== 'label' || !F.label || x.nd.labels.includes(F.label.trim()));
+  pool.sort((a, b) => (cached(b.nd) - cached(a.nd)) || (a.f.filter(z => z.empty).length - b.f.filter(z => z.empty).length));
+  const used = new Set();
+  for (let r = 0; r < F.replicas; r++){
+    let pick = null;
+    for (const pass of [0, 1]) for (const x of pool){
+      if (pick || (pass === 0 && used.has(x.nd.name))) continue;
+      if (F.mode === 'whole'){ const e = x.f.filter(z => z.empty && !z.taken); if (e.length >= devN()){ const ds = e.slice(0, devN()); ds.forEach(z => z.taken = true); pick = {nd:x.nd, devs:ds.map(z => z.i)}; } }
+      else { const z = x.f.find(z => !z.taken && z.freeMem >= F.budget); if (z){ z.freeMem -= F.budget; pick = {nd:x.nd, devs:[z.i], cap:x.nd.cap}; } }
+    }
+    if (!pick){ res.push(null); continue; }
+    used.add(pick.nd.name); res.push({...pick, cached:cached(pick.nd)});
+  }
+  return res;
+}
+function cmdPreview(p){
+  const e = ENG[F.eng], name = depName(), img = F.img.trim() || e.img(F.ver), devs = p ? p.devs.join(',') : '?', n = F.mode === 'whole' ? F.tp : 1, host = p ? p.nd.ip : '<数据面地址>', key = '--api-key=<副本密钥，已隐藏>';
+  const extra = F.args.split('\n').map(s => s.trim()).filter(Boolean), mem = F.mode === 'shared' && e.mem && p ? [`${e.mem}=${(F.budget / p.cap).toFixed(2)}`] : [];
+  const tail = F.eng === 'sglang' ? ['python3 -m sglang.launch_server', '--model-path=/model', `--served-model-name=${name}`, `--host=${host}`, '--port=20031', key, `--tp-size=${n}`, ...(F.mode === 'whole' && F.pp > 1 ? [`--pp-size=${F.pp}`] : [])] : F.eng === 'omni' ? ['vllm serve /model --omni', `--served-model-name=${name}`, `--host=${host}`, '--port=20031', key] : F.eng === 'custom' ? ['serve /model --port=20031'] : ['--model=/model', `--served-model-name=${name}`, `--host=${host}`, '--port=20031', key, `--tensor-parallel-size=${n}`, ...(F.mode === 'whole' && F.pp > 1 ? [`--pipeline-parallel-size=${F.pp}`] : []), ...(F.mode === 'whole' && F.ep ? ['--enable-expert-parallel'] : [])];
+  return [`docker run -d --name yaihub-${name}-r1`, `--gpus '"device=${devs}"' --network host --ipc host --shm-size 16g`, `-v /var/lib/yaihub/models/${F.src}/${F.id}/<提交哈希>:/model:ro`, img, ...tail, ...mem, ...extra].join(' \\\n  ');
+}
+function viewNew(){
+  const o = (k, lab, sub) => `<button class="opt ${F.eng === k ? 'on' : ''}" data-eng="${k}"><b>${lab}</b><span>${sub}</span></button>`;
+  return `<div class="ph"><div><div class="crumb"><a href="#/deployments">部署</a> /</div><h1>新建部署</h1><p class="sub">右侧实时显示节点代理将要执行的命令。识别结果只做提示，不会阻止部署。</p></div></div>
+  <div class="fg"><div>
+    <section class="card"><h3><em>1</em>模型</h3><div class="seg">${[['huggingface','Hugging Face'],['modelscope','ModelScope'],['local','本地路径']].map(([k, t]) => `<button data-src="${k}" class="${F.src === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <input id="f-id" value="${esc(F.id)}" placeholder="${F.src === 'local' ? '/mnt/models/my-model' : '组织/模型名，例如 Qwen/Qwen3-32B'}">
+      <p class="hint">试试改成 <a href="#" data-try="Qwen/Qwen3-ASR-1.7B">Qwen/Qwen3-ASR-1.7B</a> 或 <a href="#" data-try="my-org/private-model-v2">my-org/private-model-v2</a></p><div id="detect"></div></section>
+    <section class="card"><h3><em>2</em>引擎</h3><div class="opts">${o('vllm', 'vLLM', '对话 · 向量 · 语音识别')}${o('sglang', 'SGLang', '对话 · 向量')}${o('omni', 'vLLM-Omni', '语音合成 · 全模态')}${o('custom', '自定义', '你自己的镜像')}</div>
+      <div class="g2"><div><label class="f" for="f-ver">版本</label><select id="f-ver">${ENG[F.eng].vers.map(v => `<option ${v === F.ver ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div><label class="f" for="f-img">或直接填镜像（可选）</label><input id="f-img" value="${esc(F.img)}" placeholder="例如 vllm/vllm-openai:v0.36.0"></div></div>
+      <p class="hint">引擎当天发了新版？直接在这里填新镜像标签即可，平台不需要升级。</p></section>
+    <section class="card"><h3><em>3</em>资源</h3><div class="seg"><button data-mode="whole" class="${F.mode === 'whole' ? 'on' : ''}">整卡</button><button data-mode="shared" class="${F.mode === 'shared' ? 'on' : ''}">共享一张卡</button></div>
+      ${F.mode === 'whole' ? `<div class="g2"><div><label class="f" for="f-tp">张量并行（tp）</label><select id="f-tp">${[1, 2, 4, 8].map(v => `<option ${v === F.tp ? 'selected' : ''} value="${v}">${v}</option>`).join('')}</select></div><div><label class="f" for="f-pp">流水线并行（pp）</label><select id="f-pp">${[1, 2, 4].map(v => `<option ${v === F.pp ? 'selected' : ''} value="${v}">${v}</option>`).join('')}</select></div></div>
+      <div class="row" style="margin-top:10px"><label class="row small" style="gap:8px"><input type="checkbox" id="f-ep" ${F.ep ? 'checked' : ''} style="width:auto;height:auto">专家并行（MoE 模型）</label><span class="sp"></span><span class="small">每副本 <b>${devN()}</b> 张卡</span></div>
+      ${devN() > 8 ? `<div class="nl">${si('warn', 'alert')}<span>超过单台节点的卡数，需要跨节点副本，第 2 阶段支持。</span></div>` : ''}` : `<div><label class="f" for="f-budget">每副本显存预算（GiB）</label><input id="f-budget" type="number" min="1" value="${F.budget}"></div>`}
+      <div class="g2"><div><label class="f" for="f-rep">副本数</label><input id="f-rep" type="number" min="1" max="8" value="${F.replicas}"></div><div></div></div>
+      <label class="f" for="f-place">放置</label><div class="row" style="flex-wrap:nowrap"><select id="f-place" style="width:200px"><option value="auto" ${F.place === 'auto' ? 'selected' : ''}>自动（推荐）</option><option value="label" ${F.place === 'label' ? 'selected' : ''}>限定节点标签</option></select>${F.place === 'label' ? `<input id="f-label" value="${esc(F.label)}" placeholder="例如 zone=a">` : ''}</div>
+      ${F.mode === 'shared' ? `<p class="hint">共享没有硬隔离。平台保证同一张卡上的预算之和不超过 95%，并把预算换算成引擎参数${ENG[F.eng].mem ? `（${ENG[F.eng].mem}）` : ''}。</p>` : ''}</section>
+    <section class="card"><h3><em>4</em>启动参数</h3><textarea id="f-args">${esc(F.args)}</textarea><p class="hint">每行一个，原样传给引擎，平台不校验。</p></section>
+    <section class="card"><h3><em>5</em>服务名</h3><input id="f-svc" value="${esc(F.svcTouched ? F.svc : depName())}"><p class="hint">调用方在 <code>model</code> 字段里填这个名字。</p></section>
+  </div>
+  <div class="sticky"><div class="card"><div class="hd"><h2>预计放置</h2></div><div id="place"></div><div class="hd" style="margin-top:18px"><h2>等价命令</h2><span class="sp"></span><button class="btn sm" id="copy-cmd">${icon('copy')}复制</button></div><pre id="cmd" style="max-height:340px"></pre><p class="hint">这就是节点代理将执行的参数，可以复制到节点上手动运行来排查问题。</p>
+    <button class="btn pri" id="create" style="width:100%;justify-content:center;margin-top:16px;height:42px">创建部署</button></div></div></div>`;
+}
+function refreshNew(){
+  const d = detect(F.id), e = ENG[F.eng];
+  let h = '';
+  if (d && !d.kind) h = `<div class="det"><div class="nl" style="margin:0">${si('mut', 'info')}<span>未能识别模型类型（可能是私有格式）。仍可部署，启动后由引擎判断能否运行。</span></div></div>`;
+  else if (d){
+    h = `<div class="det"><div><b>识别为</b>　${d.kind} · 架构 <code>${d.arch}</code> · 权重约 ${d.size} GB</div>`;
+    if (e.kinds.length && !e.kinds.includes(d.kind)) h += `<div class="nl">${si('warn', 'alert')}<span>${e.label} 没有声明“${d.kind}”接口，建议换引擎。仍可尝试部署。</span></div>`;
+    if (F.mode === 'whole' && d.size > 50 && devN() === 1) h += `<div class="nl">${si('warn', 'alert')}<span>单张 80 GB 卡放下权重后，留给 KV 缓存的空间不多，长上下文可能显存不足。建议 2 张卡。</span></div>`;
+    if (d.kind !== '对话' && F.mode === 'whole') h += `<div class="nl">${si('mut', 'info')}<span>这是小模型，可以改用“共享一张卡”节省资源。</span></div>`;
+    h += '</div>';
+  }
+  $('#detect').innerHTML = h;
+  const ps = placements();
+  $('#place').innerHTML = ps.map((p, k) => p ? `<div class="pl"><span>副本 ${k + 1}　<a href="#/nodes/${p.nd.name}">${p.nd.name}</a> · 卡 ${p.devs.join('、')}</span><span class="mut">${p.cached ? '已缓存模型' : '需下载' + (d && d.size ? '约 ' + d.size + ' GB' : '')}</span></div>` : `<div class="pl"><span class="st">${si('warn', 'alert')}副本 ${k + 1} 资源不足</span><span class="mut">${F.mode === 'whole' ? (devN() > 8 ? '需要跨节点副本（第 2 阶段）' : '没有节点同时空闲 ' + devN() + ' 张卡') : '没有卡剩余 ' + F.budget + ' GiB'}</span></div>`).join('');
+  $('#cmd').textContent = cmdPreview(ps[0]);
+}
+AFTER['deploy-new'] = () => {
+  const m = $('#main');
+  m.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { F.src = b.dataset.src; render(); });
+  m.querySelectorAll('[data-eng]').forEach(b => b.onclick = () => { F.eng = b.dataset.eng; F.ver = ENG[F.eng].vers[0]; render(); });
+  m.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { F.mode = b.dataset.mode; render(); });
+  m.querySelectorAll('[data-try]').forEach(a => a.onclick = ev => { ev.preventDefault(); F.id = a.dataset.try; if (/asr/i.test(F.id)) F.mode = 'shared'; render(); });
+  const bind = (id, k, num, re) => { const el = $(id); if (!el) return; el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { F[k] = num ? Math.max(1, +el.value || 1) : el.value; if (re) render(); else { if (k === 'id' && !F.svcTouched) $('#f-svc').value = depName(); refreshNew(); } }); };
+  bind('#f-id', 'id'); bind('#f-ver', 'ver'); bind('#f-img', 'img'); bind('#f-tp', 'tp', true, true); bind('#f-pp', 'pp', true, true); const ep = $('#f-ep'); if (ep) ep.onchange = () => { F.ep = ep.checked; refreshNew(); }; bind('#f-budget', 'budget', true); bind('#f-rep', 'replicas', true); bind('#f-place', 'place', false, true); bind('#f-label', 'label'); bind('#f-args', 'args');
+  $('#f-svc').addEventListener('input', ev => { F.svc = ev.target.value; F.svcTouched = true; });
+  $('#copy-cmd').onclick = () => copy($('#cmd').textContent);
+  $('#create').onclick = () => {
+    const name = depName(); if (dep(name)){ toast('已存在同名部署：' + name); return; }
+    const d = detect(F.id) || {}, ps = placements();
+    DEPS.push({id:name, slot:7, model:F.id, kind:d.kind || '未识别', eng:F.eng, ver:F.img ? '自定义镜像' : F.ver, want:F.replicas, res:F.mode === 'whole' ? {devices:devN(), tp:F.tp, pp:F.pp} : {budget:F.budget}, args:F.args.split('\n').filter(Boolean), rev:1, svc:F.svcTouched ? F.svc : name, lat:['P95 首 token','—'], rps:Array(30).fill(0)});
+    ps.forEach((p, k) => REPS.push({dep:name, n:k + 1, node:p ? p.nd.name : '—', dev:p ? p.devs : [], mem:F.mode === 'whole' ? (p ? Math.round(p.nd.cap * .9) : 0) : F.budget, st:p ? 'starting' : 'waiting', rev:1, up:'—', note:p ? (p.cached ? '拉取镜像' : '下载模型 0%') : '等待资源'}));
+    SVCS.push({name:F.svcTouched ? F.svc : name, targets:[[name, 100]]});
+    location.hash = '#/deployments/' + name; toast('已创建部署 ' + name);
+  };
+  refreshNew();
+};
+
+// ───────── 节点 ─────────
+function viewNodes(){
+  return `<div class="ph"><div><h1>节点</h1><p class="sub">${NODES.length} 台 · ${totalCards()} 张加速卡。节点代理主动连接控制面，节点不需要开放管理端口。</p></div><div class="acts"><button class="btn pri" id="add-node">${icon('plus')}添加节点</button></div></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>节点</th><th>状态</th><th>加速卡</th><th>每张卡的显存</th><th class="num">副本</th><th>标签</th><th>心跳</th></tr></thead><tbody>
+  ${NODES.map(nd => `<tr class="click" onclick="location.hash='#/nodes/${nd.name}'"><td><a class="name" href="#/nodes/${nd.name}">${nd.name}</a><div class="small mut">${nd.ip}</div></td><td>${chip(nd.st)}${nd.note ? `<div class="small mut">${nd.note}</div>` : ''}</td><td>${nd.short} × ${nd.n}<div class="small mut">驱动 ${nd.drv} · CUDA ${nd.cuda}</div></td>
+    <td>${nd.st === 'lost' ? '<span class="mut small">状态未知</span>' : `<div class="row" style="gap:3px;flex-wrap:nowrap">${Array.from({length:nd.n}, (_, i) => { const u = sum(devItems(nd, i).map(x => x.mem)); return `<span data-tip="${esc('卡 ' + i + ' · ' + u + ' / ' + nd.cap + ' GiB')}" style="display:inline-block;width:12px;height:24px;border-radius:3px;background:var(--track);position:relative;overflow:hidden"><i style="position:absolute;left:0;right:0;bottom:0;height:${u / nd.cap * 100}%;background:var(--fill)"></i></span>`; }).join('')}</div>`}</td>
+    <td class="num">${REPS.filter(r => r.node === nd.name && r.st !== 'failed').length}</td><td>${nd.labels.map(l => `<span class="tag">${l}</span>`).join(' ')}</td><td class="small ${nd.st === 'lost' ? '' : 'mut'}">${nd.hb}</td></tr>`).join('')}
+  </tbody></table></div></div>`;
+}
+AFTER.nodes = () => {
+  const b = $('#add-node'); if (!b) return;
+  b.onclick = () => {
+    const cmd = 'docker run -d --name yaihub-node --restart unless-stopped \\\n  --network host --gpus all \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v /var/lib/yaihub:/var/lib/yaihub \\\n  ghcr.io/yaibest/yaihub-node:0.1.0 \\\n  --server https://10.0.0.10:8080 --token ynt_8f3k2q9x7m4w';
+    modal(`<h2>添加节点</h2><p class="mut" style="margin:8px 0 14px">在要加入的机器上执行下面这条命令。机器上需要已安装 Docker、NVIDIA 驱动和 Container Toolkit。</p>
+    <div class="seg"><button class="on">NVIDIA</button><button onclick="toast('国产卡：架构已预留，未经真机测试，暂不提供')">其他加速卡（实验性）</button></div>
+    <pre>${esc(cmd)}</pre><div class="row" style="margin:12px 0 4px"><button class="btn" onclick="copy(${esc(JSON.stringify(cmd))})">${icon('copy')}复制命令</button><span class="small mut">令牌 30 分钟内有效，只能使用一次。</span></div>
+    <p class="hint">节点代理需要访问 Docker socket 来启动引擎容器，这相当于该机器的 root 权限。引擎容器本身不使用特权模式。</p>
+    <div class="det" id="join-st" style="margin-top:16px"><span class="spin"></span>　等待节点连接…</div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>关闭</button><button class="btn pri" id="join-done" disabled>完成</button></div>`);
+    modal.h = setTimeout(() => {
+      const s = $('#join-st'); if (!s) return;
+      s.innerHTML = `<div class="st">${si('good', 'check')}gpu-07 已连接　<span class="mut" style="font-weight:400">10.0.1.17 · 用时 41 秒</span></div><div class="small" style="margin-top:6px">检测到 8 × NVIDIA H100 80GB HBM3 · 驱动 580.65.06 · CUDA 13.0 · Docker 28.3 · 磁盘剩余 3.1 TB</div>`;
+      const d = $('#join-done'); d.disabled = false; d.onclick = () => { if (!node('gpu-07')) NODES.push({name:'gpu-07', ip:'10.0.1.17', st:'online', model:'NVIDIA H100 80GB HBM3', short:'H100 80GB', cap:80, n:8, drv:'580.65.06', cuda:'13.0', labels:[], hb:'刚刚', cache:[]}); for (let i = 0; i < 8; i++) UTIL['gpu-07' + i] = [0, 32]; closeModal(); render(); toast('gpu-07 已加入'); };
+    }, 2600);
+  };
+};
+function viewNode(name){
+  const nd = node(name); if (!nd) return `<h1>找不到节点 ${esc(name)}</h1>`;
+  const rs = REPS.filter(r => r.node === name && r.st !== 'failed');
+  return `<div class="ph"><div><div class="crumb"><a href="#/nodes">节点</a> /</div><h1>${nd.name}${chip(nd.st)}</h1>
+    <div class="kv"><div><span>地址</span>${nd.ip}</div><div><span>加速卡</span>${nd.model} × ${nd.n}</div><div><span>驱动</span>${nd.drv} · CUDA ${nd.cuda}</div><div><span>节点代理</span>0.1.0</div><div><span>心跳</span>${nd.hb}</div><div><span>标签</span>${nd.labels.join('、') || '无'}</div></div></div>
+    <div class="acts">${nd.st === 'cordon' ? `<button class="btn" onclick="toast('原型：恢复调度')">结束维护</button>` : `<button class="btn" onclick="toast('原型：已封锁，不再接收新副本')">封锁</button>`}<button class="btn" onclick="toast('原型：开始排空，副本会逐个迁到其他节点')">排空</button><button class="btn danger" onclick="toast('原型：移除前需先排空')">移除</button></div></div>
+  ${nd.st === 'lost' ? `<div class="cl warn"><h3>${si('serious', 'off')}节点失联 1 分 40 秒</h3><div>最后心跳 14:27:40。网关已停止向它转发请求。如果其他节点有空闲资源，它上面的副本将在 <b>20 秒</b>后迁移。节点恢复后，未完成迁移的副本会保留原位。</div><div class="row" style="margin-top:12px"><button class="btn sm" onclick="toast('原型：立即迁移')">立即迁移</button><button class="btn sm ghost" onclick="toast('原型：迁移等待延长 10 分钟')">再等 10 分钟</button></div></div>` : ''}
+  <div class="card"><div class="hd"><h2>加速卡</h2></div><div class="tw"><table><thead><tr><th>卡</th><th>显存</th><th class="num">利用率</th><th class="num">温度</th><th>副本</th></tr></thead><tbody>
+  ${Array.from({length:nd.n}, (_, i) => { const it = devItems(nd, i), u = sum(it.map(x => x.mem)), ut = UTIL[nd.name + i]; return `<tr><td class="name">卡 ${i}</td><td>${nd.st === 'lost' ? '<span class="mut">未知</span>' : `<div class="row" style="flex-wrap:nowrap">${meter(u / nd.cap, 150)}<span class="small num">${u} / ${nd.cap} GiB</span></div>`}</td><td class="num">${nd.st === 'lost' ? '—' : ut[0] + '%'}</td><td class="num">${nd.st === 'lost' ? '—' : ut[1] + '°C'}</td><td>${it.map(x => `<a href="#/deployments/${x.dep}" class="row" style="gap:7px;display:inline-flex;margin-right:12px"><i class="sw" style="background:var(--s${dep(x.dep).slot})"></i>${x.dep} #${x.n}</a>`).join('') || '<span class="mut">空闲</span>'}</td></tr>`; }).join('')}
+  </tbody></table></div></div>
+  <div class="ga"><div class="card"><div class="hd"><h2>模型缓存</h2><span class="sp"></span><span class="small mut">${fmtGB(diskUsed(nd))} / ${fmtGB(nd.disk)}</span></div><div style="margin-bottom:10px">${meter(diskUsed(nd) / nd.disk)}</div>${MODELS.map((m, i) => [m, i, m.cache.find(c => c[0] === nd.name)]).filter(x => x[2]).map(([m, i, c]) => `<div class="pl"><a class="mono small" href="#/models/${i}">${m.id}</a><span class="row" style="gap:10px;flex-wrap:nowrap"><span class="st small">${si(ROLE[c[1]][0], ROLE[c[1]][1])}${ROLE[c[1]][2]}</span><span class="mut small">${fmtGB(m.size)}</span></span></div>`).join('') || '<p class="mut">无</p>'}<p class="hint">超过 85% 时按最久未使用的顺序清理“未使用”的缓存；使用中、热备和固定的不会被清理。</p></div>
+  <div class="card"><div class="hd"><h2>最近事件</h2></div>${rs.length ? rs.slice(0, 4).map(r => `<div class="pl"><span>${r.dep} 副本 #${r.n} ${ST[r.st][2]}</span><span class="mut">${r.st === 'starting' ? '14:29' : '12-2' + r.n}</span></div>`).join('') : '<p class="mut">无</p>'}</div></div>`;
+}
+
+// ───────── 引擎 ─────────
+let selEng = 'vllm', selVer = 'v0.35.0';
+function engYaml(k, v){
+  if (k === 'sglang') return `kind: EngineVersion\nengine: sglang\nname: ${v}\nimage: lmsysorg/sglang:${v}\ncommand: [python3, -m, sglang.launch_server]\nrequires:\n  cuda: "12.9"                 # 示例值\nargs:\n  - --model-path={{model_path}}\n  - --served-model-name={{served_name}}\n  - --host={{bind_addr}}\n  - --port={{port}}\n  - --api-key={{api_key}}\nlayout_args:\n  tp: --tp-size={{tp}}\n  pp: --pp-size={{pp}}\n  dp: --dp-size={{dp}}\nmulti_node:                    # 第 2 阶段\n  all: [--nnodes={{nnodes}}, --node-rank={{node_rank}}, --dist-init-addr={{master_addr}}:{{dist_port}}]\n  serve_from: leader\naliases:\n  --tp-size: [--tensor-parallel-size]\nmemory_budget_args:\n  - --mem-fraction-static={{memory_fraction}}\nready:\n  http: /health\nmetrics:\n  path: /metrics\n  map:\n    waiting: sglang:num_queue_reqs\n    running: sglang:num_running_reqs\n    kv_usage: sglang:token_usage\nendpoints: [chat, completions, embeddings]\ndevices: [nvidia]`;
+  if (k === 'omni') return `kind: EngineVersion\nengine: vllm-omni\nname: ${v}\nimage: vllm-omni:${v}        # 官方镜像待确认\ncommand: [vllm, serve]\nargs:\n  - "{{model_path}}"\n  - --omni\n  - --served-model-name={{served_name}}\n  - --host={{bind_addr}}\n  - --port={{port}}\n  - --api-key={{api_key}}\nready:\n  http: /health\nendpoints: [speech, chat, realtime]\ndevices: [nvidia]`;
+  if (k === 'custom') return `kind: EngineVersion\nengine: custom\nname: ${v}\nimage: registry.local/whisper-server:1.2\ncommand: [serve]\nargs:\n  - /model\n  - --port={{port}}\nready:\n  http: /healthz\nendpoints: [transcriptions]\ndevices: [nvidia]`;
+  return `kind: EngineVersion\nengine: vllm\nname: ${v}\nimage: ${ENG.vllm.img(v)}\nrequires:\n  cuda: "12.9"                 # 示例值\n  compute_capabilities: ["8.0", "8.9", "9.0"]\nargs:\n  - --model={{model_path}}\n  - --served-model-name={{served_name}}\n  - --host={{bind_addr}}\n  - --port={{port}}\n  - --api-key={{api_key}}\nlayout_args:\n  tp: --tensor-parallel-size={{tp}}\n  pp: --pipeline-parallel-size={{pp}}\n  dp: --data-parallel-size={{dp}}\n  ep: --enable-expert-parallel\nmulti_node:                    # 第 2 阶段\n  all: [--nnodes={{nnodes}}, --node-rank={{node_rank}}, --master-addr={{master_addr}}, --master-port={{dist_port}}]\n  non_leader: [--headless]\n  serve_from: leader\nmemory_budget_args:\n  - --gpu-memory-utilization={{memory_fraction}}\nshm_size: 16Gi\nready:\n  http: /health\n  timeout: 10m\nmetrics:\n  path: /metrics\n  map:\n    waiting: vllm:num_requests_waiting\n    running: vllm:num_requests_running\n    kv_usage: vllm:kv_cache_usage_perc\n    generated_tokens: vllm:generation_tokens_total\nendpoints: [chat, completions, embeddings, rerank, transcriptions, realtime]\ndevices: [nvidia]`;
+}
+function viewEngines(){
+  const e = ENG[selEng], using = v => DEPS.filter(d => d.eng === selEng && d.ver === v).length;
+  return `<div class="ph"><div><h1>引擎</h1><p class="sub">引擎版本只是一份配置：镜像加启动方式。引擎发新版时新增一个版本即可，平台不需要升级。</p></div><div class="acts"><button class="btn" onclick="toast('原型：已从目录刷新，新增 0 个版本')">${icon('refresh')}从目录刷新</button></div></div>
+  <div class="opts" style="margin-bottom:var(--gap)">${Object.keys(ENG).map(k => `<button class="opt ${k === selEng ? 'on' : ''}" data-eng-sel="${k}"><b>${ENG[k].label}</b><span>${ENG[k].desc} · ${ENG[k].vers.length} 个版本</span></button>`).join('')}</div>
+  <div class="ga" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div class="card"><div class="hd"><h2>${e.label} 的版本</h2><span class="sp"></span><button class="btn sm pri" id="new-ver">${icon('plus')}新增版本</button></div>
+  <div class="tw"><table><thead><tr><th>版本</th><th>镜像</th><th class="num">在用</th></tr></thead><tbody>${e.vers.map(v => `<tr class="click" data-ver="${v}"><td><b>${v}</b>${v === e.vers[0] ? ' <span class="tag">默认</span>' : ''}${v === selVer ? ' <span class="tag">查看中</span>' : ''}</td><td class="mono small">${esc(e.img(v))}</td><td class="num">${using(v)}</td></tr>`).join('')}</tbody></table></div><div id="nv"></div></div>
+  <div class="card"><div class="hd"><h2>${selVer} 的配置</h2><span class="mut small">占位符在启动时替换</span></div><pre>${esc(engYaml(selEng, selVer))}</pre></div></div>`;
+}
+AFTER.engines = () => {
+  document.querySelectorAll('[data-eng-sel]').forEach(a => a.onclick = () => { selEng = a.dataset.engSel; selVer = ENG[selEng].vers[0]; render(); });
+  document.querySelectorAll('[data-ver]').forEach(r => r.onclick = () => { selVer = r.dataset.ver; render(); });
+  $('#new-ver').onclick = () => {
+    $('#nv').innerHTML = `<div class="det" style="margin-top:14px"><b>复制 ${selVer} 新建版本</b><div class="g2"><div><label class="f" for="nv-name">版本名</label><input id="nv-name" value="${selEng === 'vllm' ? 'v0.36.0' : 'new'}"></div><div><label class="f" for="nv-img">镜像</label><input id="nv-img" value="${selEng === 'vllm' ? 'vllm/vllm-openai:v0.36.0' : ''}"></div></div><p class="hint">其余配置沿用 ${selVer}。通常只需要改镜像标签。</p><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm pri" id="nv-ok">保存</button></div></div>`;
+    $('#nv-ok').onclick = () => { const n = $('#nv-name').value.trim(), im = $('#nv-img').value.trim(); if (!n){ toast('请填写版本名'); return; } if (!ENG[selEng].vers.includes(n)){ const old = ENG[selEng].img; ENG[selEng].vers = [n, ...ENG[selEng].vers]; ENG[selEng].img = v => v === n && im ? im : old(v); } selVer = n; render(); toast('已新增版本 ' + n); };
+  };
+};
+
+// ───────── 体验 ─────────
+let pgTab = '对话'; const pgSvc = {};
+function viewPlayground(arg){
+  if (arg){ const s = SVCS.find(x => x.name === arg); if (s){ pgTab = ['语音识别','语音合成'].includes(svcKind(s)) ? svcKind(s) : '对话'; pgSvc[pgTab] = arg; } }
+  const list = SVCS.filter(s => (pgTab === '对话' ? ['对话'] : [pgTab]).includes(svcKind(s))), cur = pgSvc[pgTab] || (list[0] && list[0].name);
+  let body = '';
+  if (pgTab === '对话') body = `<div class="chat" id="chat"><div class="msg a">选择一个对话服务，发一条消息试试。</div></div><div class="row" style="flex-wrap:nowrap"><input id="pg-in" placeholder="输入消息，回车发送" value="用三句话介绍一下长城"><button class="btn pri" id="pg-send">发送</button></div><p class="hint" id="pg-meta"></p>`;
+  if (pgTab === '语音识别') body = `<div class="drop">${'<span style="display:inline-flex;color:var(--mut);margin-bottom:8px">' + icon('upload') + '</span>'}<div>把音频文件拖到这里，或 <a href="#" id="pg-file">选择文件</a></div><div class="small" style="margin-top:6px">支持 wav、mp3、flac、m4a</div></div><div class="row" style="margin:14px 0"><button class="btn" id="pg-rt">${icon('mic')}实时识别</button><span class="small mut">实时识别使用 WebSocket <code>/v1/realtime</code>，整条连接固定在一个副本上。</span></div><div class="det" id="pg-out" style="display:none"></div>`;
+  if (pgTab === '语音合成') body = `<textarea id="pg-text" style="font-family:var(--font);font-size:14.5px">您好，这里是智能客服。请问有什么可以帮您？</textarea><div class="g2"><div><label class="f" for="pg-voice">音色</label><select id="pg-voice"><option>预置 · vivian</option><option>预置 · ryan</option><option>我的音色 · 客服小林（克隆）</option></select></div><div><label class="f" for="pg-fmt">格式</label><select id="pg-fmt"><option>wav</option><option>mp3</option><option>pcm（流式）</option></select></div></div><div class="row" style="margin-top:14px"><button class="btn pri" id="pg-tts">合成</button><a class="small" href="#" onclick="toast('原型：音色管理未设计');return false">管理音色</a></div><div class="det" id="pg-out" style="display:none;margin-top:14px"></div>`;
+  return `<div class="ph"><div><h1>体验</h1><p class="sub">直接调用已部署的服务，确认它能用。这里的请求和外部调用走同一个网关。</p></div></div>
+  <div class="tabs">${['对话','语音识别','语音合成'].map(k => `<a href="#/playground" data-pg="${k}" class="${pgTab === k ? 'on' : ''}">${k}</a>`).join('')}</div>
+  <div class="ga"><div class="card"><div class="row" style="margin-bottom:14px"><label class="mut small" for="pg-svc">服务</label><select id="pg-svc" style="width:auto">${list.map(s => `<option ${s.name === cur ? 'selected' : ''}>${s.name}</option>`).join('')}</select></div>${body}</div>
+  <div class="card"><div class="hd"><h2>同样的请求，用代码调用</h2></div><pre>${esc(cur ? codeFor(cur) : '')}</pre><div class="row" style="margin-top:10px"><button class="btn sm" data-code="${cur}">${icon('code')}更多语言</button></div></div></div>`;
+}
+AFTER.playground = () => {
+  document.querySelectorAll('[data-pg]').forEach(a => a.onclick = ev => { ev.preventDefault(); pgTab = a.dataset.pg; if (location.hash !== '#/playground') location.hash = '#/playground'; else render(); });
+  const sel = $('#pg-svc'); if (sel) sel.onchange = () => { pgSvc[pgTab] = sel.value; render(); };
+  const send = $('#pg-send');
+  if (send){ const go = () => { const v = $('#pg-in').value.trim(); if (!v) return; const c = $('#chat'); c.insertAdjacentHTML('beforeend', `<div class="msg u">${esc(v)}</div><div class="msg a" id="ans"><span class="spin"></span></div>`); $('#pg-in').value = ''; const ans = '长城是中国古代修建的大型军事防御工程，东起山海关，西至嘉峪关。\n它最早的部分始建于春秋战国时期，明代进行了大规模修筑。\n如今它是世界文化遗产，也是中国最具代表性的名胜之一。'; const el = $('#ans'); el.removeAttribute('id'); const t0 = 300 + Math.round(rnd() * 120); let i = 0; setTimeout(function step(){ i += 3; el.textContent = ans.slice(0, i); c.scrollTop = c.scrollHeight; if (i < ans.length) setTimeout(step, 30); else $('#pg-meta').textContent = `首 token ${t0} ms · 46 token/秒 · 由 ${sel.value} → qwen4-35b-a3b 副本 #1（gpu-01）处理`; }, t0); }; send.onclick = go; $('#pg-in').onkeydown = e => { if (e.key === 'Enter') go(); }; }
+  const showAsr = () => { const o = $('#pg-out'); o.style.display = ''; o.innerHTML = '<span class="spin"></span>　识别中…'; setTimeout(() => o.innerHTML = '<b>识别结果</b><div style="margin:6px 0">各位同事下午好，今天我们主要讨论下季度的推理集群扩容计划，先请运维同学介绍一下现状。</div><div class="small mut">音频 12.4 秒 · 处理 1.5 秒 · 实时率 0.12 · 由 asr → qwen3-asr-1.7b 副本 #2（gpu-04）处理</div>', 900); };
+  const f = $('#pg-file'); if (f) f.onclick = ev => { ev.preventDefault(); showAsr(); };
+  const rt = $('#pg-rt'); if (rt) rt.onclick = () => { toast('原型：会请求麦克风权限并建立实时会话'); showAsr(); };
+  const tts = $('#pg-tts'); if (tts) tts.onclick = () => { const o = $('#pg-out'); o.style.display = ''; o.innerHTML = '<span class="spin"></span>　合成中…'; setTimeout(() => { const bars = Array.from({length:72}, () => 4 + Math.round(rnd() * 22)); o.innerHTML = `<div class="row" style="flex-wrap:nowrap"><button class="btn sm pri" onclick="toast('原型：没有真实音频')">播放</button><svg viewBox="0 0 360 30" width="100%" height="30" aria-label="音频波形示意">${bars.map((h, i) => `<rect x="${i * 5}" y="${15 - h / 2}" width="3" height="${h}" rx="1.5" fill="var(--spark)"/>`).join('')}</svg></div><div class="small mut" style="margin-top:8px">音频 3.1 秒 · 首段音频 180 ms · 由 tts → qwen3-tts-1.7b 副本 #1（gpu-04）处理</div>`; }, 700); };
+};
+
+// ───────── 模型 ─────────
+const SRC = {huggingface:'Hugging Face', modelscope:'ModelScope', imported:'本地导入'};
+const ROLE = {use:['good','check','使用中'], standby:['mut','info','热备'], downloading:['mut','refresh','下载中'], verifying:['mut','refresh','校验中'], queued:['mut','clock','排队中'], idle:['mut','pause','未使用'], pinned:['mut','pin','固定'], unknown:['serious','off','状态未知']};
+const complete = r => ['use','standby','idle','pinned','unknown'].includes(r);
+const fmtGB = g => g >= 1000 ? (g / 1000).toFixed(2) + ' TB' : (g % 1 ? g.toFixed(1) : g) + ' GB';
+const usersOf = m => DEPS.filter(d => d.model === m.id);
+NODES.forEach(nd => { nd.disk = nd.cap >= 80 ? 3840 : 1920; nd.cache = MODELS.filter(m => m.cache.some(c => c[0] === nd.name && complete(c[1]))).map(m => [m.id, fmtGB(m.size)]); });
+function standbyState(m){
+  if (!usersOf(m).length) return null;
+  const r = m.cache.map(c => c[1]);
+  if (r.includes('standby')) return ['good', 'check', '满足'];
+  if (r.includes('downloading')) return ['mut', 'refresh', '补齐中'];
+  if (r.includes('queued')) return ['mut', 'clock', '排队补齐'];
+  return ['warn', 'alert', '不足'];
+}
+const cchip = (m, c) => { const [col, ic, lab] = ROLE[c[1]]; return `<span class="cchip" data-tip="${esc(c[0] + ' · ' + lab + (c[1] === 'downloading' ? ' · ' + (m.prog || 0) + '%' : ''))}">${si(col, ic)}${c[0]}<span class="mut">${lab}</span></span>`; };
+function viewModels(){
+  const total = sum(MODELS.map(m => m.size * m.cache.filter(c => complete(c[1])).length));
+  const tasks = MODELS.flatMap((m, i) => m.cache.filter(c => ['downloading','queued','verifying'].includes(c[1])).map(c => ({m, i, node:c[0], st:c[1]})));
+  return `<div class="ph"><div><h1>${MODELS.length} 个模型版本，缓存共 ${fmtGB(total)}</h1><p class="sub">模型按提交版本缓存在各节点，文件逐个校验过。每个部署在运行节点之外默认再保留 1 份热备缓存，节点故障时替代副本可以跳过下载。</p></div><div class="acts"><button class="btn" data-mimport="1">${icon('upload')}导入本地模型</button><button class="btn pri" data-madd="1">${icon('plus')}添加模型</button></div></div>
+  ${tasks.length ? `<div class="card"><div class="hd"><h2>下载任务（${tasks.length}）</h2><span class="mut small">多个节点下载时错峰排队，避免同时占满出口带宽</span></div>${tasks.map(t => `<div class="nb" style="grid-template-columns:minmax(0,1.4fr) 90px minmax(0,1fr) 150px"><a class="name" href="#/models/${t.i}">${t.m.id}</a><span class="mut small">${t.node}</span>${t.st === 'downloading' ? `<div class="row" style="flex-wrap:nowrap">${meter((t.m.prog || 0) / 100, 160)}<span class="small num">${t.m.prog || 0}%</span></div>` : `<span class="small mut">${t.st === 'verifying' ? '计算 sha256 中' : '排队中：等前一个下载完成'}</span>`}<span class="small mut" style="text-align:right">${t.st === 'downloading' ? (t.m.speed || '') + ' · ' + (t.m.eta || '') : t.m.why || '补齐热备'}</span></div>`).join('')}</div>` : ''}
+  <div class="card"><div class="tw"><table><thead><tr><th>模型</th><th class="num">大小</th><th>缓存位置</th><th>热备</th><th>被使用</th><th>最近校验</th></tr></thead><tbody>
+  ${MODELS.map((m, i) => { const sb = standbyState(m), us = usersOf(m); return `<tr class="click" onclick="location.hash='#/models/${i}'"><td><a class="name" href="#/models/${i}">${m.id}</a><div class="small mut"><span class="tag">${SRC[m.src]}</span> <span class="mono">${m.rev.slice(0, 10)}</span></div></td><td class="num">${fmtGB(m.size)}</td><td>${m.cache.map(c => cchip(m, c)).join('')}</td><td>${sb ? `<span class="st">${si(sb[0], sb[1])}${sb[2]}</span>` : '<span class="mut small">—</span>'}</td><td class="small">${us.length ? us.map(d => `<a href="#/deployments/${d.id}">${d.id}</a>`).join('<br>') : `<span class="mut">${m.note || '无'}</span>`}</td><td class="small mut" style="white-space:nowrap">${m.verified}</td></tr>`; }).join('')}
+  </tbody></table></div><p class="hint">磁盘使用超过 85% 时，按最久未使用的顺序清理“未使用”的缓存；使用中、热备和固定的缓存不会被清理。</p></div>`;
+}
+function fileList(m){
+  const n = Math.max(1, m.files - 5), per = m.size / n, w = String(n).padStart(5, '0');
+  const h = s => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16).padStart(8, '0');
+  const rows = [['config.json', '6 KB'], ['tokenizer.json', '11 MB'], ['generation_config.json', '1 KB'], ...Array.from({length:Math.min(3, n)}, (_, k) => [`model-${String(k + 1).padStart(5, '0')}-of-${w}.safetensors`, fmtGB(per)])];
+  return rows.map(([f, sz]) => `<div class="pl"><span class="mono small">${f}</span><span class="small"><span class="mut mono">${h(m.id + f)}…</span>　${sz}　${si('good', 'check')}</span></div>`).join('') + `<div class="pl"><span class="mut small">… 共 ${m.files} 个文件，全部通过 sha256 校验</span><span></span></div>`;
+}
+function viewModel(i){
+  const m = MODELS[+i]; if (!m) return `<h1>找不到模型</h1>`;
+  const us = usersOf(m), sb = standbyState(m);
+  return `<div class="ph"><div><div class="crumb"><a href="#/models">模型</a> /</div><h1>${m.id}</h1>
+    <div class="kv"><div><span>来源</span>${SRC[m.src]}</div><div><span>提交版本</span><span class="mono">${m.rev}</span></div><div><span>大小</span>${fmtGB(m.size)}</div><div><span>文件</span>${m.files} 个</div><div><span>最近校验</span>${m.verified}</div><div><span>热备</span>${sb ? sb[2] : '不需要'}</div></div></div>
+    <div class="acts"><button class="btn" data-mwarm="${i}">${icon('server')}预热到节点</button><button class="btn" onclick="toast('原型：已在 ${m.cache.filter(c => complete(c[1])).length} 个节点上重新校验，全部通过')">重新校验</button></div></div>
+  ${m.note ? `<div class="cl info" style="padding:12px 18px"><div class="row">${si('mut', 'info')}<span>${m.note}</span></div></div>` : ''}
+  <div class="card"><div class="hd"><h2>缓存分布</h2></div><div class="tw"><table><thead><tr><th>节点</th><th>用途</th><th>状态</th><th>最近使用</th><th></th></tr></thead><tbody>${m.cache.map((c, k) => { const [col, ic, lab] = ROLE[c[1]], locked = ['use','standby'].includes(c[1]); return `<tr><td><a class="name" href="#/nodes/${c[0]}">${c[0]}</a></td><td><span class="st">${si(col, ic)}${lab}</span></td><td class="small">${c[1] === 'downloading' ? `<div class="row" style="flex-wrap:nowrap">${meter((m.prog || 0) / 100, 120)}<span class="num">${m.prog || 0}%</span></div>` : c[1] === 'queued' ? '<span class="mut">等待下载</span>' : c[1] === 'unknown' ? '<span class="mut">节点失联</span>' : '完整，已校验'}</td><td class="small mut">${c[1] === 'use' ? '现在' : c[1] === 'idle' ? (m.lastUsed || '—') : '—'}</td><td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">${complete(c[1]) && c[1] !== 'unknown' ? `<button class="btn sm ghost" data-mpin="${i}:${k}">${c[1] === 'pinned' ? '取消固定' : '固定'}</button>` : ''}<button class="btn sm ghost danger" ${locked ? 'disabled title="使用中或热备的缓存不能删除" style="opacity:.4;cursor:not-allowed"' : `data-mdel="${i}:${k}"`}>删除</button></div></td></tr>`; }).join('')}</tbody></table></div>
+    <p class="hint">“热备”是为故障迁移保留的完整缓存，放在运行副本的节点之外；“固定”的缓存不会被自动清理。</p></div>
+  <div class="ga"><div class="card"><div class="hd"><h2>文件</h2><span class="mut small">按默认规则只下载引擎需要的文件，跳过了重复的原始权重</span></div>${fileList(m)}</div>
+  <div class="card"><div class="hd"><h2>被哪些部署使用</h2></div>${us.length ? us.map(d => `<div class="pl"><a href="#/deployments/${d.id}">${d.id}</a><span class="mut">${ENG[d.eng].label} ${d.ver} · ${d.want} 个副本</span></div>`).join('') : `<p class="mut" style="margin:0">没有部署在使用。${m.cache.some(c => c[1] === 'idle') ? '磁盘紧张时会被优先清理。' : ''}</p>`}</div></div>`;
+}
+function nodeChecks(list){ return list.map(n => `<label class="row small" style="gap:8px;margin:6px 0;flex-wrap:nowrap"><input type="checkbox" value="${n.name}" style="width:auto;height:auto">${n.name}<span class="mut">${n.short} · 剩余 ${fmtGB(n.disk - diskUsed(n))}</span></label>`).join(''); }
+function diskUsed(nd){ return Math.round(sum(MODELS.filter(m => m.cache.some(c => c[0] === nd.name)).map(m => m.size)) + 140); }
+function addModelModal(){
+  modal(`<h2>添加模型</h2><p class="mut small" style="margin:6px 0 0">提前把模型下载到指定节点，之后部署时可以跳过下载。</p>
+  <label class="f">来源</label><div class="seg" id="am-src"><button class="on" data-v="huggingface">Hugging Face</button><button data-v="modelscope">ModelScope</button></div>
+  <label class="f" for="am-id">模型</label><input id="am-id" value="Qwen/Qwen3.8-27B-FP8" placeholder="组织/模型名">
+  <div class="g2"><div><label class="f" for="am-rev">版本</label><input id="am-rev" value="main"></div><div><label class="f">解析为提交</label><div class="det mono" style="margin:0;height:38px;display:flex;align-items:center" id="am-sha">8c4e1f07d2…</div></div></div>
+  <label class="f">下载到</label>${nodeChecks(NODES.filter(n => n.st === 'online'))}
+  <label class="row small" style="gap:8px;margin-top:10px"><input type="checkbox" checked style="width:auto;height:auto">只下载引擎需要的文件（推荐）</label>
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>取消</button><button class="btn pri" id="am-go">开始下载</button></div>`);
+  segs();
+  $('#am-go').onclick = () => { const nodes = [...document.querySelectorAll('#mbox input[type=checkbox][value]:checked')].map(x => x.value); if (!nodes.length){ toast('请至少选择一个节点'); return; } MODELS.unshift({id:$('#am-id').value.trim(), src:$('#am-src .on').dataset.v, rev:'8c4e1f07d2a9', size:31, files:12, verified:'—', prog:3, speed:'380 MB/s', eta:'约 1 分钟', cache:nodes.map((n, k) => [n, k ? 'queued' : 'downloading'])}); closeModal(); location.hash = '#/models'; render(); toast('已创建下载任务'); };
+}
+function importModal(){
+  modal(`<h2>导入本地模型</h2><p class="mut small" style="margin:6px 0 0">用于无法访问外网的环境。导入时会计算每个文件的 sha256，生成清单。</p>
+  <label class="f" for="im-path">节点上的目录</label><input id="im-path" value="/mnt/nfs/models/DeepSeek-V4-Flash">
+  <div class="g2"><div><label class="f" for="im-name">模型名</label><input id="im-name" value="deepseek-ai/DeepSeek-V4-Flash"></div><div><label class="f" for="im-rev">版本号</label><input id="im-rev" value="import-20261223"></div></div>
+  <label class="f" for="im-node">导入到</label><select id="im-node">${NODES.filter(n => n.st === 'online').map(n => `<option>${n.name}</option>`).join('')}</select>
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>取消</button><button class="btn pri" id="im-go">导入</button></div>`);
+  $('#im-go').onclick = () => { MODELS.unshift({id:$('#im-name').value.trim(), src:'imported', rev:$('#im-rev').value.trim(), size:298, files:83, verified:'—', cache:[[$('#im-node').value, 'verifying']]}); closeModal(); location.hash = '#/models'; render(); toast('正在导入并校验'); };
+}
+function warmModal(i){
+  const m = MODELS[+i], have = m.cache.map(c => c[0]);
+  modal(`<h2>预热 <code>${m.id}</code></h2><p class="mut small" style="margin:6px 0 0">把这个模型版本提前下载到下面选中的节点。</p>${nodeChecks(NODES.filter(n => n.st === 'online' && !have.includes(n.name))) || '<p class="mut">所有在线节点都已有缓存。</p>'}
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>取消</button><button class="btn pri" id="mw-go">开始预热</button></div>`);
+  $('#mw-go').onclick = () => { [...document.querySelectorAll('#mbox input[type=checkbox]:checked')].forEach(x => m.cache.push([x.value, 'queued'])); closeModal(); render(); toast('已加入下载队列'); };
+}
+function segs(){ document.querySelectorAll('#mbox .seg').forEach(g => g.querySelectorAll('button').forEach(b => b.onclick = () => { g.querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on'); })); }
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-madd],[data-mimport],[data-mwarm],[data-mpin],[data-mdel]'); if (!t) return;
+  if (t.dataset.madd) addModelModal();
+  else if (t.dataset.mimport) importModal();
+  else if (t.dataset.mwarm != null) warmModal(t.dataset.mwarm);
+  else if (t.dataset.mpin){ const [i, k] = t.dataset.mpin.split(':').map(Number), c = MODELS[i].cache[k]; c[1] = c[1] === 'pinned' ? 'idle' : 'pinned'; render(); toast(c[1] === 'pinned' ? '已固定，不会被自动清理' : '已取消固定'); }
+  else if (t.dataset.mdel){ const [i, k] = t.dataset.mdel.split(':').map(Number); const c = MODELS[i].cache.splice(k, 1)[0]; render(); toast('已删除 ' + c[0] + ' 上的缓存'); }
+});
+
+// ───────── 容量与压测 ─────────
+const fmtN = v => Number(v).toLocaleString('zh-CN');
+function headroom(id){ const c = CAP[id], ready = readyOf(id); if (!c || !ready) return null; return Math.max(0, 1 - c.cur / (c.safe * ready)); }
+function hrCell(id){
+  const c = CAP[id]; if (!c) return '<a class="small mut" href="#/bench">未压测</a>';
+  const h = headroom(id); if (h === null) return '<span class="small mut">—</span>';
+  const low = h < .2;
+  return `<span class="hr" data-tip="${esc(`余量 ${Math.round(h * 100)}%<br>当前 ${fmtN(c.cur)} / 安全容量 ${fmtN(c.safe * readyOf(id))} ${c.unit}${c.state === 'stale' ? '<br>容量档案已过期' : ''}`)}">${meter(h, 56)}<span class="num">${Math.round(h * 100)}%</span>${low ? si('warn', 'alert') + '<span class="small">接近上限</span>' : ''}${c.state === 'stale' ? '<span class="tag">档案过期</span>' : ''}</span>`;
+}
+function suggestPlace(d){
+  for (const nd of NODES.filter(n => n.st === 'online')){
+    const free = []; for (let i = 0; i < nd.n; i++) if (!devItems(nd, i).length) free.push(i);
+    if (d.res.devices && free.length >= d.res.devices) return `可以放在 ${nd.name} 的卡 ${free.slice(0, d.res.devices).join('、')}（空闲）。`;
+    if (d.res.budget) for (let i = 0; i < nd.n; i++){ const it = devItems(nd, i), u = sum(it.map(x => x.mem)); if (!it.some(x => dep(x.dep).res.devices) && nd.cap * .95 - u >= d.res.budget) return `可以放在 ${nd.name} 的卡 ${i}（剩余 ${Math.round(nd.cap * .95 - u)} GiB）。`; }
+  }
+  return '当前没有足够的空闲卡，需要先加节点。';
+}
+function capacityTab(d){
+  const c = CAP[d.id], ready = readyOf(d.id);
+  if (!c) return `<div class="card"><div class="hd"><h2>还没有容量档案</h2></div><p class="mut" style="margin-top:0">这个部署还没有压测过，所以给不出安全容量和余量。下面是根据引擎实时信号的判断。</p>
+    <div class="nl">${si('good', 'check')}<span>当前没有接近上限：排队请求 0，KV 缓存使用率 41%，近 1 小时没有抢占。</span></div>
+    <div class="row" style="margin-top:18px"><button class="btn pri" data-newbench="${d.id}">${icon('gauge')}开始压测</button><span class="small mut">默认只压一个副本，压测期间把它从网关摘出，线上流量不受影响。</span></div></div>`;
+  const h = headroom(d.id), total = c.safe * ready;
+  const days = ready && c.cur < total ? Math.round(Math.log(total / c.cur) / Math.log(1 + c.growth)) : 0;
+  const need = Math.ceil(c.cur / (c.safe * .8)), add = Math.max(0, need - ready), failed = repsOf(d.id).filter(r => r.st === 'failed');
+  const lab = [], cur = [];
+  for (let i = 0; i < 28; i++){ lab.push('12-' + (17 + Math.floor(i / 4))); cur.push(Math.round(c.cur / Math.pow(1 + c.growth, (27 - i) / 4) * (.9 + .12 * Math.sin(i * Math.PI / 2) + (rnd() - .5) * .06))); }
+  cur[27] = c.cur;
+  let advice;
+  if (add && failed.length >= add) advice = `按当前负载需要 ${need} 个可用副本，现在只有 ${ready} 个，因为副本 #${failed[0].n} 启动失败。<b>先修复失败的副本</b>（见上方诊断），修复后容量就够了。`;
+  else if (add) advice = `按当前负载需要 ${need} 个可用副本，现在有 ${ready} 个。<b>建议再加 ${add} 个副本</b>，${suggestPlace(d)}`;
+  else if (days && days < 90) advice = `现有 ${ready} 个副本够用。按近 7 天每天 ${(c.growth * 100).toFixed(1)}% 的增长，约 <b>${days} 天</b>后达到安全容量，届时需要第 ${ready + 1} 个副本，${suggestPlace(d)}`;
+  else advice = `现有 ${ready} 个副本够用，近期不需要扩容。`;
+  const nd = node(repsOf(d.id)[0].node);
+  return `${c.state === 'stale' ? `<div class="cl warn" style="padding:14px 18px"><div class="row">${si('warn', 'alert')}<b>容量档案已过期</b><span>${c.staleWhy}，下面的余量仍按旧档案计算，仅供参考。</span><span class="sp"></span><button class="btn sm pri" data-newbench="${d.id}">重新压测</button></div></div>` : ''}
+  <div class="k5">${kpi('余量', Math.round(h * 100), '%', h < .2 ? si('warn', 'alert') + ' 接近上限' : '当前负载 ÷ 安全容量')}${kpi('当前负载', fmtN(c.cur), c.unit, '近 5 分钟平均')}${kpi('安全容量', fmtN(total), c.unit, `${ready} 个可用副本 × 每副本 ${fmtN(c.safe)}`)}${kpi('预计到达上限', days && days < 90 ? days : '—', days && days < 90 ? '天' : '', '按近 7 天的增长')}</div>
+  <div class="card"><div class="hd"><h2>近 7 天负载与安全容量</h2><span class="mut small">按 ${c.unit === 'token/秒' ? '输出 token 吞吐' : c.unit === '个会话' ? '并发会话' : '请求率'}比较，线上请求变长时不会高估余量</span></div>${lineChart([{name:'当前负载', d:cur, c:'var(--s1)'}], c.unit, {labels:lab, tick:4, ref:{v:total, label:`安全容量 ${fmtN(total)} ${c.unit}`}, aria:'近 7 天负载与安全容量'})}</div>
+  <div class="ga"><div class="card"><div class="hd"><h2>扩容建议</h2></div><p style="margin:0">${advice}</p>${add && !(failed.length >= add) ? `<div class="row" style="margin-top:14px"><button class="btn pri" onclick="toast('原型：将副本数从 ${d.want} 改为 ${d.want + add}')">按建议扩容</button></div>` : ''}<p class="hint">按安全系数 0.8 计算：每个副本只计入安全容量的 80%。</p></div>
+  <div class="card"><div class="hd"><h2>容量档案</h2>${c.state === 'stale' ? chip('stale') : `<span class="st">${si('good', 'check')}有效</span>`}<a class="more" href="#/bench/${c.run}">查看压测报告 ${icon('arrow')}</a></div>
+    <div class="pl"><span class="mut">每副本安全容量</span><span>${c.conc} 并发 · ${fmtN(c.safe)} ${c.unit}</span></div>
+    <div class="pl"><span class="mut">压测时间</span><span>${c.date}</span></div>
+    <div class="pl"><span class="mut">绑定的配置</span><span style="text-align:right">${d.model} · ${ENG[d.eng].label} ${c.state === 'stale' ? 'v0.34.0' : d.ver} · ${nd ? nd.short : ''} × ${d.res.devices || 1}</span></div>
+    <p class="hint">模型、引擎版本、关键启动参数、卡型号或卡数任何一项变化，档案都会过期。</p></div></div>`;
+}
+function viewBench(){
+  return `<div class="ph"><div><h1>压测</h1><p class="sub">测出一个部署在 SLO 目标内能稳定承载多少负载。通过的结果成为它的容量档案，用来计算线上余量和扩容建议。</p></div><div class="acts"><button class="btn pri" data-newbench="">${icon('plus')}新建压测</button></div></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>对象</th><th>方式</th><th>负载</th><th>SLO 目标</th><th>结果（安全容量）</th><th>状态</th><th>时间</th></tr></thead><tbody>${BENCH.map(b => `<tr class="click" onclick="location.hash='#/bench/${b.id}'"><td><span class="row" style="gap:9px;flex-wrap:nowrap"><i class="sw" style="background:var(--s${dep(b.dep).slot})"></i><a class="name" href="#/bench/${b.id}">${b.dep}</a></span><div class="small mut">${b.target}</div></td><td>${b.mode}</td><td class="small">${b.load}</td><td class="small">${b.slo}</td><td>${b.st === 'running' ? `<div class="row" style="flex-wrap:nowrap">${meter(b.prog[0] / b.prog[1], 90)}<span class="small mut">第 ${b.prog[0]} / ${b.prog[1]} 档</span></div>` : b.result}</td><td>${chip(b.st)}</td><td class="small mut">${b.t}<div>${b.dur}</div></td></tr>`).join('')}</tbody></table></div></div>`;
+}
+function viewBenchRun(id){
+  const b = BENCH.find(x => x.id === id); if (!b) return `<h1>找不到压测 ${esc(id)}</h1>`;
+  const head = (title) => `<div class="ph"><div><div class="crumb"><a href="#/bench">压测</a> /</div><h1>${title}</h1><p class="sub">SLO：${b.slo} · ${b.load} · ${b.target} · ${b.t} · ${b.st === 'running' ? b.dur : '用时 ' + b.dur}</p></div><div class="acts">${b.st === 'running' ? `<button class="btn danger" onclick="toast('原型：已停止压测，副本已放回网关')">停止</button>` : `<button class="btn" onclick="toast('原型：导出 HTML 和 JSON 报告')">导出报告</button><button class="btn" data-newbench="${b.dep}">再跑一次</button>`}</div></div>`;
+  if (b.st === 'running') return head(`${b.dep} 压测进行中`) + `<div class="card"><div class="hd"><h2>进度</h2></div><div class="row" style="flex-wrap:nowrap"><div style="flex:1;max-width:420px">${meter(b.prog[0] / b.prog[1])}</div><span class="num">第 ${b.prog[0]} / ${b.prog[1]} 档：${b.prog[2]}</span></div><p class="hint">${b.prog[3]}。被测副本已从网关摘出，结束后自动放回。</p></div>`;
+  if (!b.steps) return head(`${b.dep}：${b.result}`) + `<div class="card"><p style="margin:0">原型只为 <a href="#/bench/b1">qwen4-35b-a3b</a> 做了完整报告，结构相同。</p></div>`;
+  const s = b.steps, k = b.safe;
+  const tl = {kv:[], util:[], lab:[]};
+  for (let i = 0; i < 28; i++){ const st = Math.min(9, Math.floor(i / 2.8)); tl.kv.push(Math.min(100, Math.round(s.kv[st] + (rnd() - .5) * 4))); tl.util.push(Math.min(100, Math.round(s.util[st] + (rnd() - .5) * 4))); const m = 10 + Math.floor(i / 2); tl.lab.push('15:' + String(m).padStart(2, '0')); }
+  return head(`${b.dep} 能稳定承载 ${s.conc[k]} 并发`) + `
+  <div class="k5">${kpi('安全并发', s.conc[k], '', '每个副本')}${kpi('请求吞吐', s.rps[k], '次/秒', '安全并发下')}${kpi('输出吞吐', fmtN(s.tok[k]), 'token/秒', '安全并发下')}${kpi('满足 SLO 的比例', s.ok[k], '%', '出错的请求计入分母')}</div>
+  <div class="cl info"><h3>${si('mut', 'info')}瓶颈：显存（KV 缓存）</h3><div>并发从 ${s.conc[k]} 加到 ${s.conc[k + 1]} 时，KV 缓存使用率达到 ${s.kv[k + 1]}%，引擎开始排队和抢占，首 token 延迟 p95 从 ${s.ttft[k]} ms 升到 ${s.ttft[k + 1]} ms，超出 800 ms 的目标；算力利用率只从 ${s.util[k]}% 升到 ${s.util[k + 1]}%。</div>
+    <b style="display:block;margin-top:12px">可以这样提高容量</b><div class="nl">1. 把 <code>--context-length</code> 从 65536 降到 32768。线上 99% 的请求输入不超过 7,900 token</div><div class="nl">2. 或者换 FP8 量化版本，为 KV 缓存腾出显存</div><div class="nl">3. 或者直接加副本：每加 1 个副本约增加 ${s.conc[k]} 并发</div></div>
+  <div class="card"><div class="hd"><h2>首 token 延迟 p95 随并发变化</h2><span class="mut small">虚线为 SLO 目标</span></div>${lineChart([{name:'p95', d:s.ttft, c:'var(--s1)'}], 'ms', {labels:s.conc.map(String), xTitle:'并发', ref:{v:800, label:'SLO 800 ms'}, mark:{i:k, label:'安全容量 ' + s.conc[k]}, aria:'首 token 延迟随并发变化'})}</div>
+  <div class="card"><div class="hd"><h2>输出吞吐随并发变化</h2><span class="mut small">超过安全容量后吞吐几乎不再上升</span></div>${lineChart([{name:'吞吐', d:s.tok, c:'var(--s1)'}], 'token/秒', {labels:s.conc.map(String), xTitle:'并发', mark:{i:k, label:'安全容量 ' + s.conc[k]}, aria:'输出吞吐随并发变化'})}</div>
+  <div class="card"><div class="hd"><h2>压测期间的引擎和显卡</h2><span class="mut small">与压测结果对齐在同一条时间轴上</span></div><div class="cleg"><span><i style="background:var(--s1)"></i>KV 缓存使用率</span><span><i style="background:var(--s2)"></i>算力利用率</span></div>${lineChart([{name:'KV 缓存', d:tl.kv, c:'var(--s1)'}, {name:'算力利用率', d:tl.util, c:'var(--s2)'}], '%', {labels:tl.lab, max:100, aria:'压测期间的 KV 缓存和算力利用率'})}</div>
+  <div class="card"><div class="hd"><h2>每档结果</h2></div><div class="tw"><table><thead><tr><th class="num">并发</th><th class="num">请求/秒</th><th class="num">输出 token/秒</th><th class="num">首 token p95</th><th class="num">token 间隔 p95</th><th class="num">满足 SLO</th><th class="num">峰值 KV</th><th class="num">算力利用率</th><th></th></tr></thead><tbody>${s.conc.map((c, i) => `<tr class="${i === k ? 'safe' : ''}"><td class="num"><b>${c}</b></td><td class="num">${s.rps[i]}</td><td class="num">${fmtN(s.tok[i])}</td><td class="num">${s.ttft[i]} ms</td><td class="num">${s.tpot[i]} ms</td><td class="num">${s.ok[i]}%</td><td class="num">${s.kv[i]}%</td><td class="num">${s.util[i]}%</td><td>${i === k ? '<span class="tag">安全容量</span>' : s.ttft[i] > 800 || s.tpot[i] > 60 ? '<span class="st">' + si('crit', 'x') + '超出 SLO</span>' : ''}</td></tr>`).join('')}</tbody></table></div></div>
+  <div class="card"><div class="hd"><h2>测试条件</h2></div>
+    <div class="pl"><span class="mut">工具</span><span>GuideLLM，镜像版本已固定</span></div>
+    <div class="pl"><span class="mut">压测客户端</span><span>运行在 gpu-04，不承载被测副本；期间 CPU 峰值 31%</span></div>
+    <div class="pl"><span class="mut">被测副本</span><span>副本 #2（gpu-02 · 卡 0、1），压测期间已从网关摘出</span></div>
+    <div class="pl"><span class="mut">负载</span><span>按 qwen4 近 7 天的流量形状：输入中位 1,840 token（p99 7,900），输出中位 310 token（p99 1,200）</span></div>
+    <div class="pl"><span class="mut">预热与时长</span><span>预热 30 秒，每档 60 秒</span></div>
+    <div class="pl"><span class="mut">前缀缓存</span><span>每个请求加随机前缀，避免缓存命中让结果虚高</span></div>
+    <div class="pl"><span class="mut">复测</span><span>安全容量档复测一次，差距 3%，结果稳定</span></div></div>`;
+}
+function sloFields(d){
+  if (d.kind === '语音识别') return '<div><label class="f" for="nb-s1">实时率 p95 ≤</label><input id="nb-s1" value="0.5"></div>';
+  if (d.kind === '语音合成') return '<div><label class="f" for="nb-s1">首段音频延迟 p95 ≤（ms）</label><input id="nb-s1" value="500"></div>';
+  if (d.kind === '向量') return '<div><label class="f" for="nb-s1">请求延迟 p95 ≤（ms）</label><input id="nb-s1" value="200"></div>';
+  return '<div><label class="f" for="nb-s1">首 token 延迟 p95 ≤（ms）</label><input id="nb-s1" value="800"></div><div><label class="f" for="nb-s2">输出 token 间隔 p95 ≤（ms）</label><input id="nb-s2" value="60"></div>';
+}
+function benchModal(depId){
+  const d = dep(depId) || DEPS[0];
+  modal(`<h2>新建压测</h2>
+  <label class="f" for="nb-dep">对象</label><select id="nb-dep">${DEPS.map(x => `<option ${x.id === d.id ? 'selected' : ''}>${x.id}</option>`).join('')}</select>
+  <label class="f">范围</label><div class="seg"><button class="on" data-v="单个副本">单个副本（从网关摘出）</button><button data-v="整个服务">整个服务（经网关）</button></div>
+  <label class="f">负载</label><div class="seg" id="nb-load"><button class="on" data-v="按线上流量形状">按线上流量形状</button><button data-v="内置数据集">内置数据集</button><button data-v="合成长度">合成长度</button></div>
+  <div class="det" style="margin-top:0">近 7 天 ${d.svc} 的请求：输入中位 1,840 token（p99 7,900），输出中位 310 token（p99 1,200），96% 为流式。只用长度和时间，不含请求内容。</div>
+  <label class="f">方式</label><div class="seg"><button class="on">自动找上限</button><button>固定并发</button><button>固定请求率</button></div>
+  <div class="g2">${sloFields(d)}</div>
+  <p class="hint">预计用时约 15 分钟。压测容器运行在不承载该部署副本的节点上。</p>
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>取消</button><button class="btn pri" id="nb-go">开始压测</button></div>`);
+  document.querySelectorAll('#mbox .seg').forEach(g => g.querySelectorAll('button').forEach(b => b.onclick = () => { g.querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on'); }));
+  $('#nb-dep').onchange = ev => benchModal(ev.target.value);
+  $('#nb-go').onclick = () => {
+    const load = $('#nb-load .on').dataset.v, s1 = $('#nb-s1').value, s2 = $('#nb-s2');
+    const slo = d.kind === '对话' ? `首 token p95 ≤ ${s1} ms · token 间隔 p95 ≤ ${s2 ? s2.value : 60} ms` : d.kind === '语音识别' ? `实时率 p95 ≤ ${s1}` : d.kind === '语音合成' ? `首段音频 p95 ≤ ${s1} ms` : `请求延迟 p95 ≤ ${s1} ms`;
+    const id = 'b' + (BENCH.length + 10);
+    BENCH.unshift({id, dep:d.id, target:'副本 #1', mode:'自动找上限', load:load === '按线上流量形状' ? `按线上流量形状（${d.svc} 近 7 天）` : load, slo, result:'—', st:'running', t:'刚刚', dur:'已运行 0 分钟', prog:[1, 9, '并发 1', '正在预热']});
+    closeModal(); location.hash = '#/bench/' + id; toast('压测已开始');
+  };
+}
+
+// ───────── API 密钥 ─────────
+function viewKeys(){
+  return `<div class="ph"><div><h1>API 密钥</h1><p class="sub">调用方用 <code>Authorization: Bearer &lt;密钥&gt;</code> 访问服务。密钥只在创建时显示一次。</p></div><div class="acts"><button class="btn pri" id="new-key">${icon('plus')}新建密钥</button></div></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>名称</th><th>密钥</th><th>可访问的服务</th><th>创建</th><th>最近使用</th><th class="num">今日请求</th><th></th></tr></thead><tbody>${KEYS.map(k => `<tr><td class="name">${k.name}</td><td class="mono small">${k.pre}</td><td class="small">${k.svcs}</td><td class="small mut">${k.made}</td><td class="small">${k.used}</td><td class="num">${k.today}</td><td><button class="btn sm ghost danger" onclick="toast('原型：吊销前会二次确认')">吊销</button></td></tr>`).join('')}</tbody></table></div></div>`;
+}
+AFTER.keys = () => { $('#new-key').onclick = () => modal(`<h2>新建 API 密钥</h2><label class="f" for="k-name">名称</label><input id="k-name" value="新的调用方"><label class="f" for="k-svc">可访问的服务</label><select id="k-svc"><option>全部服务</option><option>指定服务…</option></select><div class="det" style="margin-top:16px">创建后显示：<code>yk_7e2b9f0c4d1a8e6f3b5c</code><div class="hint">只显示这一次，请立即保存。</div></div><div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn pri" data-close>完成</button></div>`); };
+
+render();
+}
+</script>
+</body>
+</html>

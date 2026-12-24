@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+// 体验页的三种调用和示例代码，以及 API 密钥的创建、吊销、最近使用（1A-K9）。
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { choose, confirmBox, openApp, panel, rowAction, useMockServer } from './helpers.tsx'
+
+let server: ReturnType<typeof useMockServer>
+beforeEach(() => {
+  server = useMockServer()
+})
+const writes = () => server.calls.filter((c) => c.method !== 'GET')
+const code = async () => (await panel('同样的请求，用代码调用')).getByText(/YAIHUB_KEY/, { selector: 'pre, pre *' }).textContent
+
+describe('体验', () => {
+  it('对话：代码里是刚发的内容，能切换 Python', async () => {
+    const user = userEvent.setup()
+    openApp('admin', '#/playground?service=qwen4')
+    await user.type(await screen.findByLabelText('消息'), "it's ok")
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    await screen.findByTestId('handled-by')
+    await waitFor(async () => expect(await code()).toContain('https://ai.corp:8000/v1/chat/completions'))
+    // 单引号要转义，复制出去才能执行
+    expect(await code()).toContain(`{"model":"qwen4","messages":[{"role":"user","content":"it'\\''s ok"}],"stream":true}`)
+    await user.click(screen.getByRole('button', { name: 'Python' }))
+    expect(await code()).toContain(`messages=[{"role": "user", "content": "it's ok"}]`)
+  })
+  it('语音识别：上传文件，显示文字、处理它的副本和代码', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/playground')
+    await user.click(await screen.findByRole('button', { name: '语音识别' }))
+    await user.upload(screen.getByLabelText('音频文件'), new File(['RIFF0000'], 'meeting.wav', { type: 'audio/wav' }))
+    expect(await screen.findByText(/各位同事下午好/)).toBeTruthy()
+    expect(screen.getByText('meeting.wav · 8 B')).toBeTruthy()
+    expect(screen.getByTestId('handled-by').textContent).toMatch(/处理 [\d,]+ ms · 由 asr → qwen3-asr-1\.7b 的副本 #1 处理/)
+    const [call] = writes()
+    expect(call?.path).toBe('/playground/v1/audio/transcriptions')
+    expect((call?.body as FormData).get('model')).toBe('asr')
+    expect(((call?.body as FormData).get('file') as File).name).toBe('meeting.wav')
+    expect(await code()).toContain('/v1/audio/transcriptions')
+    expect(await code()).toContain('-F model=asr -F file=@meeting.wav')
+  })
+  it('语音合成：按所选音色和格式合成，可以播放，代码跟着变', async () => {
+    const user = userEvent.setup()
+    const create = vi.fn((_: Blob) => 'blob:tts')
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }))
+    openApp('zhang', '#/playground?service=tts')
+    const text = await screen.findByLabelText('要合成的文字')
+    await user.clear(text)
+    await user.type(text, '你好')
+    const voice = screen.getByRole('combobox', { name: /^音色/ })
+    await user.clear(voice)
+    await user.type(voice, 'xiaoming')
+    await choose(user, screen.getByRole('combobox', { name: '格式' }), 'mp3')
+    await user.click(screen.getByRole('button', { name: '合成' }))
+    expect((await screen.findByTestId('handled-by')).textContent).toContain('由 tts → qwen3-tts-1.7b 的副本 #1 处理')
+    expect(document.querySelector('audio')?.getAttribute('src')).toBe('blob:tts')
+    expect(create.mock.calls[0]?.[0].size).toBeGreaterThan(1000)
+    expect(writes().map((c) => [c.path, c.body])).toEqual([['/playground/v1/audio/speech', { model: 'tts', input: '你好', voice: 'xiaoming', response_format: 'mp3' }]])
+    expect(await code()).toContain('{"model":"tts","input":"你好","voice":"xiaoming","response_format":"mp3"}')
+    expect(await code()).toContain('-o hello.mp3')
+    location.hash = '#/keys'
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:tts'))
+  })
+  it('没有可用副本时说明原因；只读用户不能调用', async () => {
+    const user = userEvent.setup()
+    const { unmount } = openApp('zhang', '#/playground?service=deepseek')
+    await user.type(await screen.findByLabelText('消息'), '在吗')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('没有可用的副本')
+    unmount()
+    openApp('viewer', '#/playground')
+    expect(await screen.findByText(/需要运维或管理员角色/)).toBeTruthy()
+    expect(screen.queryByLabelText('消息')).toBeNull()
+  })
+})
+
+describe('API 密钥', () => {
+  const line = (name: string) => within(screen.getByText(name, { selector: 'td' }).closest('tr') as HTMLElement)
+  it('显示最近使用和状态', async () => {
+    openApp('admin', '#/keys')
+    await screen.findByText('客服系统')
+    expect(line('客服系统').getByText(/^(刚刚|\d+ 秒前)$/)).toBeTruthy()
+    expect(line('客服系统').getByText('18,432')).toBeTruthy()
+    expect(line('旧版脚本').getByText(/^[89] 天前$/)).toBeTruthy()
+    expect(line('旧版脚本').getByText('已过期')).toBeTruthy()
+    expect(line('测试').getByText('从未使用')).toBeTruthy()
+    expect(line('测试').getByText('已吊销')).toBeTruthy()
+    expect(line('测试').queryByRole('button')).toBeNull()
+  })
+  it('创建时可以限定服务和有效期，列表里只有前缀', async () => {
+    const user = userEvent.setup()
+    openApp('admin', '#/keys')
+    await user.click(await screen.findByRole('button', { name: '新建密钥' }))
+    await user.type(screen.getByLabelText('名称'), '门户')
+    await user.type(screen.getByLabelText(/^有效期至/), '2027-06-30')
+    await user.click(screen.getByRole('checkbox', { name: '只允许访问指定的服务' }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '创建' }).disabled).toBe(true)
+    await user.click(await screen.findByRole('checkbox', { name: 'qwen4' }))
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    await user.click(await screen.findByRole('button', { name: '已保存，关闭' }))
+    expect(writes()[0]).toMatchObject({ method: 'POST', path: '/api-keys', body: { name: '门户', owner: 'admin', services: ['qwen4'], expiresAt: new Date('2027-06-30T23:59:59').toISOString() } })
+    expect((await screen.findByText('门户')).closest('tr')?.textContent).toContain('yk_5d1c…')
+  })
+  it('吊销要确认，之后不能再改', async () => {
+    const user = userEvent.setup()
+    openApp('admin', '#/keys')
+    await screen.findByText('客服系统')
+    const ask = async () => {
+      await rowAction(user, '客服系统', '吊销')
+      return confirmBox('吊销密钥 客服系统？')
+    }
+    let dialog = await ask()
+    expect(dialog.getByText(/立刻收到 401.*今天它已经发了 18,432 个请求/)).toBeTruthy()
+    await user.click(dialog.getByRole('button', { name: '取消' }))
+    expect(writes()).toHaveLength(0)
+    dialog = await ask()
+    await user.click(dialog.getByRole('button', { name: '吊销' }))
+    expect(await line('客服系统').findByText('已吊销')).toBeTruthy()
+    expect(line('客服系统').queryByRole('button')).toBeNull()
+    expect(writes().map((c) => [c.method, c.path])).toEqual([['DELETE', '/api-keys/k1']])
+  })
+})

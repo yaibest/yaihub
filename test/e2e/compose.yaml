@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# 开发和端到端测试用的整套环境：PostgreSQL、控制面、网关、两个节点。由 env.sh 起停。
+# 每个节点是一个 docker:dind 容器，节点代理和引擎容器都在里面，碰不到本机的 Docker 和防火墙。
+x-node: &node
+  image: ${DIND_IMAGE:-docker:29-dind}
+  privileged: true
+  command: [--log-level, warn]
+  environment: { DOCKER_TLS_CERTDIR: "" }
+  extra_hosts: &hosts ["host.docker.internal:host-gateway"] # 磁盘写满的测试要访问本机上的假模型站
+
+services:
+  postgres:
+    image: postgres:18
+    environment: { POSTGRES_USER: yaihub, POSTGRES_DB: yaihub, POSTGRES_PASSWORD: dev }
+    volumes: ["postgres:/var/lib/postgresql"]
+    healthcheck: { test: [CMD-SHELL, "pg_isready -q -U yaihub -h 127.0.0.1"], interval: 1s, timeout: 3s, retries: 60 }
+
+  server:
+    image: ${SERVER_IMAGE:-ghcr.io/yaibest/yaihub-server:dev}
+    command: [server]
+    extra_hosts: *hosts
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      YAIHUB_DATABASE: postgres://yaihub:dev@postgres/yaihub
+      YAIHUB_PUBLIC_URL: https://server:8080
+      YAIHUB_GATEWAY_URL: http://gateway:8000
+      YAIHUB_GATEWAY_PUBLIC_URL: http://127.0.0.1:${GATEWAY_PORT:-28000}
+      YAIHUB_NODE_IMAGE: ${NODE_IMAGE:-ghcr.io/yaibest/yaihub-node-dev:dev}
+    ports: ["127.0.0.1:${SERVER_PORT:-28080}:8080"]
+    volumes: ["server:/var/lib/yaihub-server"]
+    healthcheck: { test: [CMD, /yaihub, health, "https://127.0.0.1:8080"], interval: 1s, timeout: 6s, retries: 60 }
+
+  gateway:
+    image: ${GATEWAY_IMAGE:-ghcr.io/yaibest/yaihub-server:dev}
+    command: [gateway]
+    depends_on: { server: { condition: service_healthy } }
+    environment:
+      YAIHUB_GATEWAY_ID: gateway
+      YAIHUB_SERVER: https://server:8080
+      YAIHUB_CA_FILE: /server/gateway/ca.crt
+      YAIHUB_TOKEN_FILE: /server/gateway/token
+    ports: ["127.0.0.1:${GATEWAY_PORT:-28000}:8000"]
+    # 固定地址：节点按网关地址放行副本端口。真实部署用主机网络，地址本来就不变
+    networks: { default: { ipv4_address: "${SUBNET:-10.213.77}.200" } }
+    volumes: ["server:/server:ro", "gateway:/var/lib/yaihub-gateway"]
+    healthcheck: { test: [CMD, /yaihub, health, "http://127.0.0.1:8000"], interval: 1s, timeout: 6s, retries: 30 }
+
+  node1:
+    <<: *node
+    hostname: node1
+  node2:
+    <<: *node
+    hostname: node2
+
+volumes: { postgres: {}, server: {}, gateway: {} }
+
+networks: { default: { ipam: { config: [{ subnet: "${SUBNET:-10.213.77}.0/24" }] } } }

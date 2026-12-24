@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controlplane
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+
+	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/catalog"
+	"github.com/yaibest/yaihub/internal/wire"
+)
+
+const (
+	defaultHF = "https://huggingface.co"
+	defaultMS = "https://modelscope.cn"
+)
+
+var commitRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// source 是访问某个模型源所需的信息。
+type source struct {
+	kind            api.ModelSource
+	endpoint, token string
+}
+
+// modelSource 按环境配置得到模型源的地址和令牌。
+func (s *Server) modelSource(ctx context.Context, ref api.ModelRef, env api.EnvSettings) (source, error) {
+	src := source{kind: ref.Source, endpoint: defaultHF}
+	set := env.Huggingface
+	if ref.Source == api.SourceModelScope {
+		src.endpoint, set = defaultMS, env.Modelscope
+	}
+	if set.Endpoint != "" {
+		src.endpoint = strings.TrimRight(set.Endpoint, "/")
+	}
+	sec := ref.TokenSecret
+	if sec == "" {
+		sec = set.TokenSecret
+	}
+	if sec != "" {
+		_, v, err := s.openSecret(ctx, s.db, sec)
+		if err != nil {
+			return src, err
+		}
+		src.token = v
+	}
+	return src, nil
+}
+
+type sourceError struct {
+	status int
+	url    string
+	err    error
+}
+
+func (e *sourceError) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return fmt.Sprintf("%s 返回 HTTP %d", e.url, e.status)
+}
+
+func (s *Server) fetch(ctx context.Context, src source, path string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.endpoint+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "model-deployer")
+	if src.token != "" {
+		req.Header.Set("Authorization", "Bearer "+src.token)
+	}
+	resp, err := s.hub.Do(req)
+	if err != nil {
+		return &sourceError{err: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return &sourceError{status: resp.StatusCode, url: src.endpoint}
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(v)
+}
+
+// modelInfo 是从模型源读到的信息。
+type modelInfo struct {
+	Revision string
+	Task     string
+	Arch     string
+	Size     int64
+}
+
+func escapeRepo(id string) string {
+	parts := strings.Split(id, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
+// lookup 把分支名解析成提交哈希，并读取类型和大小。
+func (s *Server) lookup(ctx context.Context, src source, ref api.ModelRef) (modelInfo, error) {
+	if src.kind == api.SourceModelScope {
+		return s.lookupMS(ctx, src, ref)
+	}
+	rev := ref.Revision
+	if rev == "" {
+		rev = "main"
+	}
+	var d struct {
+		Sha      string `json:"sha"`
+		Pipeline string `json:"pipeline_tag"`
+		Config   struct {
+			Architectures []string `json:"architectures"`
+		} `json:"config"`
+		Siblings []struct {
+			Name string `json:"rfilename"`
+			Size int64  `json:"size"`
+		} `json:"siblings"`
+	}
+	if err := s.fetch(ctx, src, "/api/models/"+escapeRepo(ref.Id)+"/revision/"+url.PathEscape(rev)+"?blobs=true", &d); err != nil {
+		return modelInfo{}, err
+	}
+	out := modelInfo{Revision: d.Sha, Task: d.Pipeline}
+	if len(d.Config.Architectures) > 0 {
+		out.Arch = d.Config.Architectures[0]
+	}
+	files := map[string]int64{}
+	for _, f := range d.Siblings {
+		files[f.Name] = f.Size
+	}
+	out.Size = weightSize(files)
+	return out, nil
+}
+
+func (s *Server) lookupMS(ctx context.Context, src source, ref api.ModelRef) (modelInfo, error) {
+	rev := ref.Revision
+	if rev == "" {
+		rev = "master"
+	}
+	base := "/api/v1/models/" + escapeRepo(ref.Id)
+	out := modelInfo{Revision: rev}
+	if !commitRe.MatchString(rev) {
+		type named struct{ Revision, Sha string }
+		var d struct {
+			Data struct {
+				RevisionMap struct{ Branches, Tags []named }
+			}
+		}
+		if err := s.fetch(ctx, src, base+"/revisions", &d); err != nil {
+			return out, err
+		}
+		i := slices.IndexFunc(d.Data.RevisionMap.Branches, func(n named) bool { return n.Revision == rev })
+		j := slices.IndexFunc(d.Data.RevisionMap.Tags, func(n named) bool { return n.Revision == rev })
+		switch {
+		case i >= 0:
+			out.Revision = d.Data.RevisionMap.Branches[i].Sha
+		case j >= 0:
+			out.Revision = d.Data.RevisionMap.Tags[j].Sha
+		default:
+			return out, &sourceError{err: fmt.Errorf("仓库里没有名为 %q 的分支或标签", rev)}
+		}
+	}
+	var m struct {
+		Data struct {
+			Architectures []string
+			Tasks         []struct{ Name string }
+			StorageSize   int64
+		}
+	}
+	// 类型和大小只用于提示，读不到不影响部署。
+	if err := s.fetch(ctx, src, base, &m); err == nil {
+		out.Size = m.Data.StorageSize
+		if len(m.Data.Architectures) > 0 {
+			out.Arch = m.Data.Architectures[0]
+		}
+		if len(m.Data.Tasks) > 0 {
+			out.Task = m.Data.Tasks[0].Name
+		}
+	}
+	return out, nil
+}
+
+// weightSize 估算权重大小：有 safetensors 时只算它，避免把重复格式算两遍。
+func weightSize(files map[string]int64) int64 {
+	var st, other int64
+	for n, sz := range files {
+		switch {
+		case strings.HasSuffix(n, ".safetensors") && !strings.Contains(n, "/"):
+			st += sz
+		case strings.HasSuffix(n, ".safetensors"), strings.HasSuffix(n, ".bin"), strings.HasSuffix(n, ".pt"), strings.HasSuffix(n, ".pth"):
+			other += sz
+		}
+	}
+	if st > 0 {
+		return st
+	}
+	return other
+}
+
+// pinModel 固定模型版本。已经是提交哈希时不需要联网。
+func (s *Server) pinModel(ctx context.Context, ref api.ModelRef, env api.EnvSettings) (api.ModelRef, modelInfo, error) {
+	switch ref.Source {
+	case api.SourceLocal:
+		return ref, modelInfo{}, nil
+	case api.SourceImported:
+		var found bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM models WHERE id=$1)`, wire.ModelID(ref)).Scan(&found); err != nil {
+			return ref, modelInfo{}, err
+		}
+		if !found {
+			return ref, modelInfo{}, invalid("没有导入过 %s 的版本 %q。请先运行 yaihub model import", ref.Id, ref.Revision)
+		}
+		return ref, modelInfo{Revision: ref.Revision}, nil
+	}
+	if commitRe.MatchString(ref.Revision) {
+		return ref, modelInfo{Revision: ref.Revision}, nil
+	}
+	src, err := s.modelSource(ctx, ref, env)
+	if err != nil {
+		return ref, modelInfo{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	info, err := s.lookup(ctx, src, ref)
+	if err != nil {
+		return ref, info, explainSource(ref, src, err)
+	}
+	if !commitRe.MatchString(info.Revision) {
+		return ref, info, invalid("%s 没有返回提交哈希，无法固定模型版本；请在 revision 里直接填写提交哈希", src.endpoint)
+	}
+	ref.Revision = info.Revision
+	return ref, info, nil
+}
+
+func explainSource(ref api.ModelRef, src source, err error) error {
+	var e *sourceError
+	if errors.As(err, &e) {
+		switch e.status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return invalid("没有权限访问模型 %s，或模型不存在。请检查名字；需要授权的模型请把访问令牌存为凭据，并在 model.tokenSecret 里引用", ref.Id)
+		case http.StatusNotFound:
+			return invalid("在 %s 上找不到模型 %s 的版本 %q", src.endpoint, ref.Id, ref.Revision)
+		}
+	}
+	other := ""
+	if ref.Source == api.SourceHuggingFace {
+		other = "，或把来源改成 modelscope"
+	}
+	return invalid("控制面无法从 %s 查询模型版本：%v。可以在 revision 里直接填写 40 位提交哈希跳过查询，或配置镜像站%s", src.endpoint, err, other)
+}
+
+// ---------- 镜像 ----------
+
+// RewriteImage 按规则改写镜像地址，前缀最长的规则优先。
+func RewriteImage(ref string, rules []api.ImageRewrite) string {
+	full := ref
+	first, _, hasSlash := strings.Cut(ref, "/")
+	if !hasSlash {
+		full = "docker.io/library/" + ref
+	} else if !strings.ContainsAny(first, ".:") && first != "localhost" {
+		full = "docker.io/" + ref
+	}
+	best := -1
+	for i, r := range rules {
+		from := strings.TrimSuffix(strings.TrimSuffix(r.From, "*"), "/")
+		if strings.HasPrefix(full, from+"/") && (best < 0 || len(from) > len(strings.TrimSuffix(strings.TrimSuffix(rules[best].From, "*"), "/"))) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return ref
+	}
+	from := strings.TrimSuffix(strings.TrimSuffix(rules[best].From, "*"), "/")
+	to := strings.TrimSuffix(strings.TrimSuffix(rules[best].To, "*"), "/")
+	return to + strings.TrimPrefix(full, from)
+}
+
+// pinImage 把标签解析成摘要，返回“仓库:标签@摘要”。解析不了时原样返回并说明原因，不拦截部署。
+func (s *Server) pinImage(ctx context.Context, image string, env api.EnvSettings) (string, string) {
+	if strings.Contains(image, "@sha256:") {
+		return image, ""
+	}
+	actual := RewriteImage(image, env.ImageRewrites)
+	c, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	digest, err := s.imageDigest(c, actual, env)
+	if err != nil {
+		// 控制面可能不能访问外网，请一台在线的节点代查。
+		d, err2 := s.nodes.resolveImage(ctx, image)
+		if err2 != nil {
+			return image, fmt.Sprintf("无法把镜像 %s 固定到摘要（%v），各节点会按标签拉取，内容可能不一致", image, err)
+		}
+		digest = d
+	}
+	return image + "@" + digest, ""
+}
+
+func (s *Server) imageDigest(ctx context.Context, image string, env api.EnvSettings) (string, error) {
+	ref, err := name.ParseReference(image)
+	if err != nil {
+		return "", err
+	}
+	auth := authn.Anonymous
+	for _, sec := range env.RegistrySecrets {
+		x, v, err := s.openSecret(ctx, s.db, sec)
+		if err != nil {
+			return "", err
+		}
+		if x.Registry == ref.Context().RegistryStr() || (x.Registry == "docker.io" && ref.Context().RegistryStr() == name.DefaultRegistry) {
+			auth = &authn.Basic{Username: x.Username, Password: v}
+		}
+	}
+	d, err := remote.Head(ref, remote.WithContext(ctx), remote.WithAuth(auth), remote.WithUserAgent("model-deployer"))
+	if err != nil {
+		return "", err
+	}
+	return d.Digest.String(), nil
+}
+
+// ---------- 模型识别 ----------
+
+var taskTypes = map[string]api.ModelHintsType{
+	"text-generation": "chat", "image-text-to-text": "chat", "any-to-any": "chat", "audio-text-to-text": "chat", "video-text-to-text": "chat",
+	"feature-extraction": "embedding", "sentence-similarity": "embedding", "sentence-embedding": "embedding",
+	"text-ranking": "rerank", "text-classification": "rerank",
+	"automatic-speech-recognition": "asr", "auto-speech-recognition": "asr",
+	"text-to-speech": "tts", "text-to-audio": "tts",
+}
+
+// identify 读取模型元数据。只用于提示和预填，任何一步失败都不影响部署。
+func (s *Server) identify(ctx context.Context, ref api.ModelRef, env api.EnvSettings, node string) api.ModelHints {
+	h := api.ModelHints{Warnings: []string{}}
+	fail := func(err error) api.ModelHints {
+		h.Warnings = append(h.Warnings, "无法识别模型："+err.Error()+"。仍可以继续部署")
+		return h
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var raw []byte
+	switch ref.Source {
+	case api.SourceLocal, api.SourceImported:
+		b, err := s.nodes.readModelMeta(ctx, ref, node)
+		if err != nil {
+			return fail(err)
+		}
+		raw = b
+	default:
+		src, err := s.modelSource(ctx, ref, env)
+		if err != nil {
+			return fail(err)
+		}
+		info, err := s.lookup(ctx, src, ref)
+		if err != nil {
+			return fail(explainSource(ref, src, err))
+		}
+		h.Revision, h.Architecture, h.SizeBytes, h.Type = info.Revision, info.Arch, info.Size, taskTypes[info.Task]
+		p := "/" + escapeRepo(ref.Id) + "/resolve/" + url.PathEscape(info.Revision) + "/config.json"
+		if ref.Source == api.SourceModelScope {
+			p = "/models" + p
+		}
+		var m json.RawMessage
+		if err := s.fetch(ctx, src, p, &m); err != nil {
+			h.Warnings = append(h.Warnings, "读不到 config.json，无法核对架构和注意力头数。仍可以继续部署")
+			return h
+		}
+		raw = m
+	}
+	readConfig(raw, &h)
+	return h
+}
+
+// readConfig 从 config.json 补充提示信息。多模态模型的参数在 text_config 里。
+func readConfig(raw []byte, h *api.ModelHints) {
+	type fields struct {
+		Architectures []string `json:"architectures"`
+		Heads         int      `json:"num_attention_heads"`
+		Layers        int      `json:"num_hidden_layers"`
+		Context       int      `json:"max_position_embeddings"`
+	}
+	var c struct {
+		fields
+		Text fields `json:"text_config"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		h.Warnings = append(h.Warnings, "config.json 不是合法的 JSON")
+		return
+	}
+	pick := func(a, b int) int {
+		if a > 0 {
+			return a
+		}
+		return b
+	}
+	h.AttentionHeads, h.Layers, h.ContextLength = pick(c.Heads, c.Text.Heads), pick(c.Layers, c.Text.Layers), pick(c.Context, c.Text.Context)
+	if len(c.Architectures) > 0 {
+		h.Architecture = c.Architectures[0]
+	}
+	if h.Type == "" {
+		switch a := strings.ToLower(h.Architecture); {
+		case strings.Contains(a, "whisper"), strings.Contains(a, "asr"), strings.Contains(a, "speechseq2seq"):
+			h.Type = "asr"
+		case strings.Contains(a, "tts"):
+			h.Type = "tts"
+		case strings.Contains(a, "sequenceclassification"):
+			h.Type = "rerank"
+		case strings.HasSuffix(a, "forcausallm"), strings.HasSuffix(a, "forconditionalgeneration"):
+			h.Type = "chat"
+		case strings.HasSuffix(a, "model"):
+			h.Type = "embedding"
+		}
+	}
+}
+
+// suggestDevices 按权重大小和现有的卡估算每副本需要几张卡，取 2 的幂。
+func suggestDevices(size int64, w *World) int {
+	if size <= 0 {
+		return 0
+	}
+	count := map[int64]int{}
+	for _, n := range w.Nodes {
+		for _, d := range n.Devices {
+			count[d.Info.MemoryBytes]++
+		}
+	}
+	var mem int64
+	for m, c := range count {
+		if m > 0 && (mem == 0 || c > count[mem] || (c == count[mem] && m > mem)) {
+			mem = m
+		}
+	}
+	if mem == 0 {
+		return 0
+	}
+	// 权重之外留 30% 给 KV 缓存和运行时开销。
+	n := 1
+	for float64(n)*float64(mem)*0.9 < float64(size)*1.3 && n < 1024 {
+		n *= 2
+	}
+	return n
+}
+
+// modelHints 是针对具体配置的提示。
+func modelHints(h api.ModelHints, ev *api.EngineVersionSpec, l catalog.Layout, w *World) []api.Hint {
+	var out []api.Hint
+	for _, x := range h.Warnings {
+		out = append(out, api.Hint{Level: api.LevelInfo, Message: x})
+	}
+	if h.Architecture != "" && len(ev.Architectures) > 0 && !slices.Contains(ev.Architectures, h.Architecture) {
+		out = append(out, api.Hint{Level: api.LevelWarn, Message: fmt.Sprintf("%s %s 的已知架构里没有 %s，可能不支持，仍可尝试启动", ev.Engine, ev.Name, h.Architecture)})
+	}
+	if h.AttentionHeads > 0 && h.AttentionHeads%l.TP != 0 {
+		out = append(out, api.Hint{Level: api.LevelWarn, Message: fmt.Sprintf("模型有 %d 个注意力头，不能被张量并行度 %d 整除，大概率启动失败", h.AttentionHeads, l.TP)})
+	}
+	if n := suggestDevices(h.SizeBytes, w); n > l.Devices() {
+		out = append(out, api.Hint{Level: api.LevelWarn, Message: fmt.Sprintf("模型权重约 %.0f GB，按现有加速卡估算每副本需要 %d 张，当前配置是 %d 张，可能显存不足", float64(h.SizeBytes)/1e9, n, l.Devices())})
+	}
+	return out
+}

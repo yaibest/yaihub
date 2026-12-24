@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/testdb"
+	"github.com/yaibest/yaihub/test/simnode"
+)
+
+// TestEveryCommand 把其余命令各执行一遍，并检查没有漏掉任何命令。
+func TestEveryCommand(t *testing.T) {
+	db, dir, addr := testdb.URL(t), t.TempDir(), freePort(t)
+	t.Setenv("YAIHUB_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	defer start(t, addr, db, dir)()
+	pass := regexp.MustCompile(`临时密码：(\S+)`).FindStringSubmatch(must(t, "", "reset-password", "--database", db))[1]
+	eventually(t, func() bool {
+		_, err := cli(t, "y\n"+pass+"\nnew-password-1\nnew-password-1\n", "login", "https://"+addr)
+		return err == nil
+	}, "登录")
+	join := must(t, "", "node", "add")
+	tok := regexp.MustCompile(`--token (\S+)`).FindStringSubmatch(join)[1]
+	fp := regexp.MustCompile(`--ca-sha256 (\S+)`).FindStringSubmatch(join)[1]
+	for _, name := range []string{"gpu-01", "gpu-02"} {
+		if name == "gpu-02" {
+			tok = regexp.MustCompile(`--token (\S+)`).FindStringSubmatch(must(t, "", "node", "add"))[1]
+		}
+		n, err := simnode.Join(context.Background(), simnode.Config{Server: addr, Fingerprint: fp, Token: tok, Name: name, Devices: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.Start()
+		defer n.Kill()
+	}
+	wait := func(want string, args ...string) string {
+		t.Helper()
+		var out string
+		eventually(t, func() bool { out = must(t, "", args...); return strings.Contains(out, want) }, "yaihub "+strings.Join(args, " ")+" 里出现 "+want)
+		return out
+	}
+	// line 返回含有 key 的那一行的第一列。
+	line := func(out, key string) string {
+		t.Helper()
+		for l := range strings.Lines(out) {
+			if strings.Contains(l, key) {
+				return strings.Fields(l)[0]
+			}
+		}
+		t.Fatalf("没有 %q：\n%s", key, out)
+		return ""
+	}
+	wait("gpu-02", "node", "ls")
+
+	engine, err := os.ReadFile("../../test/fake-engine/engine.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "a.yaml")
+	write := func(env string) {
+		t.Helper()
+		if err := os.WriteFile(f, []byte(strings.Replace(string(engine), "ghcr.io/yaibest/yaihub-fake-engine:dev", "127.0.0.1:1/fake:v1", 1)+`
+---
+kind: Deployment
+name: demo
+model: { source: local, id: /data/demo }
+engine: fake
+engineVersion: v1
+replicas: 1
+drainTimeout: 1s # 模拟节点一直报告有 1 个在途请求
+env: { X: "`+env+`" }
+---
+kind: Service
+name: qwen
+targets: [{ deployment: demo, weight: 100 }]
+`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		must(t, "", "apply", "-f", f, "--yes")
+	}
+	write("1")
+	wait("1/1", "deploy", "ls")
+	write("2")
+	wait("2  ", "deploy", "get", "demo")
+	must(t, "", "deploy", "rollback", "demo", "--to", "1")
+	var out string
+	defer func() {
+		if t.Failed() {
+			t.Log(out)
+		}
+	}()
+	eventually(t, func() bool { // 等回滚完成，只剩一个副本
+		out = must(t, "", "deploy", "get", "demo")
+		return strings.Count(out, "\n") == 2 && strings.Contains(out, "running")
+	}, "回滚完成")
+	must(t, "", "deploy", "restart", "demo", line(must(t, "", "deploy", "get", "demo"), "running"))
+	wait("重启了副本", "events", "--object", "deployment/demo")
+	wait("running", "deploy", "get", "demo")
+	must(t, "", "deploy", "retry", "demo")
+	wait("qwen", "service", "ls")
+
+	must(t, "", "key", "create", "app")
+	must(t, "", "key", "revoke", line(must(t, "", "key", "ls"), "app"))
+	wait("已吊销", "key", "ls")
+	must(t, "v\n", "secret", "set", "tok")
+	wait("tok", "secret", "ls")
+
+	must(t, "", "model", "import", "/data/x", "--name", "org/x", "--node", "gpu-01", "--revision", "v7")
+	must(t, "", "model", "import", "/data/x", "--name", "org/shared", "--node", "gpu-01", "--revision", "v8", "--shared-dir", "/mnt/share")
+	must(t, "", "model", "rm", line(wait("v7", "model", "ls"), "org/x"))
+	_, _ = cli(t, "", "model", "add", "org/y", "--nodes", "gpu-01") // 需要外网，只确认参数能解析、错误会返回
+	if _, err := cli(t, "", "model", "add", "org/y"); err == nil {
+		t.Fatal("没写节点应该报错")
+	}
+
+	if _, err := cli(t, "", "deploy", "rm", "demo"); err == nil || !strings.Contains(err.Error(), "qwen") {
+		t.Fatalf("还有服务指向它，不该能删：%v", err)
+	}
+	must(t, "", "service", "rm", "qwen")
+	must(t, "", "deploy", "rm", "demo")
+	must(t, "", "node", "cordon", "gpu-01")
+	wait("已封锁", "node", "ls")
+	must(t, "", "node", "uncordon", "gpu-01")
+	eventually(t, func() bool { return !strings.Contains(must(t, "", "deploy", "ls"), "demo") }, "部署删掉")
+	must(t, "", "node", "drain", "gpu-01")
+	must(t, "", "node", "maintenance", "gpu-01")
+	wait("维护中", "node", "ls")
+	must(t, "", "node", "resume", "gpu-01")
+	must(t, "", "node", "accept", "gpu-01")
+	must(t, "", "node", "clean-orphans", "gpu-01")
+	if _, err := cli(t, "", "node", "comm-test", "gpu-01", "gpu-02"); err == nil || !strings.Contains(err.Error(), "地址") {
+		t.Fatalf("两台模拟节点地址相同，应说明：%v", err)
+	}
+	must(t, "", "node", "upgrade", "gpu-01", "--image", "x:v2")
+	must(t, "", "node", "upgrade-all", "x:v3", "--canary", "gpu-01")
+	upgrade := func(st api.NodeUpgradeState) (id string) {
+		t.Helper()
+		eventually(t, func() bool {
+			c, err := loadSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var us []api.NodeUpgrade
+			if err := c.call(context.Background(), "GET", "/node-upgrades", nil, &us); err != nil {
+				t.Fatal(err)
+			}
+			id = us[0].Id
+			return us[0].State == st
+		}, "升级到 "+string(st))
+		return id
+	}
+	must(t, "", "node", "upgrade-continue", upgrade(api.UpgradeWaiting))
+	upgrade(api.UpgradeAllDone)
+	wait("已升级", "node", "upgrades")
+	must(t, "", "node", "upgrade-all", "x:v4", "--canary", "gpu-02")
+	must(t, "", "node", "upgrade-cancel", upgrade(api.UpgradeWaiting))
+
+	must(t, "", "project", "create", "tmp")
+	must(t, "", "project", "rm", "tmp")
+	must(t, "", "pool", "create", "tmp")
+	must(t, "", "pool", "rm", "tmp")
+	must(t, "", "node", "rm", "gpu-02")
+	eventually(t, func() bool { return !strings.Contains(must(t, "", "node", "ls"), "gpu-02") }, "节点移除")
+
+	must(t, "new-password-1\nnew-password-2\nnew-password-2\n", "passwd")
+	must(t, "", "logout")
+	if _, err := cli(t, "", "node", "ls"); err == nil {
+		t.Fatal("退出后还能访问")
+	}
+}
+
+func eventually(t *testing.T, ok func() bool, what string) {
+	t.Helper()
+	for range 100 {
+		if ok() {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	t.Fatalf("等不到：%s", what)
+}
+
+// TestCommandsAreTested 检查每个命令都在测试里执行过。新增命令时要一起加测试。
+func TestCommandsAreTested(t *testing.T) {
+	var src strings.Builder
+	files, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	// 由端到端测试和镜像启动覆盖。
+	skip := []string{"server", "gateway", "health", "version"}
+	for _, c := range commands {
+		q := `"` + strings.Join(strings.Fields(c.name), `", "`) + `"`
+		if !slices.Contains(skip, c.name) && !strings.Contains(src.String(), q) {
+			t.Errorf("命令 %q 没有测试", c.name)
+		}
+	}
+}

@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# 参数、指标、日志标志已对照 vLLM v0.35.0 源码核对，见 docs/spikes/s04-engines.md。
+kind: EngineVersion
+engine: vllm
+name: v0.35.0
+title: vLLM
+description: 大语言模型、向量、重排、语音识别
+image: vllm/vllm-openai:v0.35.0
+requires:
+  cuda: "13.0"   # 镜像里是 13.2；同一大版本内旧驱动也能运行
+  compute_capabilities: ["7.5", "8.0", "8.6", "8.9", "9.0", "10.0", "11.0", "12.0"]
+args:
+  - "{{model_path}}"               # 必须是位置参数：--model 选项已被标记为将移除
+  - --served-model-name={{served_name}}
+  - --host={{bind_addr}}
+  - --port={{port}}
+  - --api-key={{api_key}}
+layout_args:
+  tp: --tensor-parallel-size={{tp}}
+  pp: --pipeline-parallel-size={{pp}}
+  dp: --data-parallel-size={{dp}}
+  ep: --enable-expert-parallel
+multi_node:
+  all: ["--nnodes={{nnodes}}", "--node-rank={{node_rank}}", "--master-addr={{master_addr}}", "--master-port={{dist_port}}"]
+  non_leader: [--headless]
+  serve_from: leader
+aliases:
+  --tensor-parallel-size: [-tp]
+  --data-parallel-size: [-dp]
+  --nnodes: [-n]
+  --node-rank: [-r]
+remote_code_args: [--trust-remote-code]
+adapters:
+  args: [--enable-lora, --lora-modules]
+  each: ["{{adapter_name}}={{adapter_path}}"]
+  model: "{{adapter_name}}"
+memory_budget_args:
+  - --gpu-memory-utilization={{memory_fraction}}
+env:
+  VLLM_DP_MASTER_PORT: "{{dist_port}}"
+shm_size: 16Gi
+progress_markers:
+  loading_weights: "Loading (safetensors|pt) checkpoint shards|Starting to load model"
+  progress: 'checkpoint shards:\s+(\d+)% Completed'
+  weights_loaded: "Model loading took|Loading weights took"
+ready:
+  http: /health
+  timeout: 10m
+metrics:
+  path: /metrics
+  map:
+    waiting: vllm:num_requests_waiting
+    running: vllm:num_requests_running
+    kv_usage: vllm:kv_cache_usage_perc
+    ttft_seconds: vllm:time_to_first_token_seconds
+    generated_tokens: vllm:generation_tokens_total
+    preemptions: vllm:num_preemptions_total
+endpoints: [chat, completions, embeddings, rerank, transcriptions, realtime, responses, messages]
+devices: [nvidia]

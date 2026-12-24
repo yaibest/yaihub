@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+package: apiv1
+output: ../../internal/apiv1/api.gen.go
+generate: { std-http-server: true, models: true }
+output-options: { prefer-skip-optional-pointer: true, prefer-skip-optional-pointer-with-omitzero: true, skip-prune: true }

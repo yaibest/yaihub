@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# 参数和 --save-detailed 的字段对照过 vLLM-Omni v0.34.0 源码（vllm_omni/benchmarks/serve.py、patch/patch.py、data_modules/seed_tts_dataset.py），
+# 并用同版本的 Python 包对假引擎实际跑过；官方镜像本身没有跑过。
+kind: BenchmarkTool
+name: vllm-omni-tts
+title: vLLM-Omni 语音合成压测
+version: v0.34.0
+image: vllm/vllm-omni:v0.34.0
+entrypoint: [vllm, bench, serve, --omni]
+types: [tts]
+endpoints: { tts: /v1/audio/speech }
+tokenizer: true
+format: vllm-omni-tts
+result: result.json
+keyEnv: OPENAI_API_KEY
+counted: true
+env: { HOME: /tmp, HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", VLLM_NO_USAGE_STATS: "1" }
+args:
+  - --backend=openai-audio-speech
+  - --base-url={{target}}
+  - --endpoint={{endpoint}}
+  - --model={{model}}
+  - --tokenizer=/tokenizer
+  - --dataset-name=seed-tts-text
+  - --dataset-path=/bench/in/texts
+  - --seed-tts-locale={{language}}
+  - --extra-body={{extra_body}}
+  - --num-prompts={{count}}
+  - --seed={{seed}}
+  - --insecure
+  - --ready-check-timeout-sec=0
+  - --disable-tqdm
+  - --percentile-metrics=ttft,e2el,audio_rtf,audio_ttfp,audio_duration
+  - --save-result
+  - --save-detailed
+  - --result-dir=/bench/out
+  - --result-filename=result.json
+concurrency: ["--max-concurrency={{load}}", --request-rate=inf]
+rate: ["--request-rate={{load}}"]

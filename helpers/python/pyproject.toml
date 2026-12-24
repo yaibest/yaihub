@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+[project]
+name = "yaihub-helpers"
+version = "0.1.0"
+description = "节点代理镜像内置的下载脚本"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = ["huggingface_hub==2.8.0", "hf-xet==1.8.2", "modelscope==1.40.3", "requests==2.34.2"]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "mypy", "types-requests"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ANN", "S", "RUF100"]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S108", "S603", "ANN"]
+
+[tool.mypy]
+strict = true
+files = ["common.py", "list_files.py", "download.py"]
+[[tool.mypy.overrides]]
+module = ["huggingface_hub.*", "modelscope.*"]
+ignore_missing_imports = true
+follow_imports = "skip"

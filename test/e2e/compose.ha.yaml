@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# 叠加在 compose.yaml 上：第二个控制面，PostgreSQL 用 deploy/ha 里的主备方案。由 ha_test.go 使用。
+services:
+  postgres:
+    entrypoint: [/ha/postgres.sh, primary]
+    environment: { REPLICATION_PASSWORD: rep }
+    volumes: ["../../deploy/ha/postgres.sh:/ha/postgres.sh:ro"]
+  postgres2:
+    image: postgres:18
+    entrypoint: [/ha/postgres.sh, standby]
+    environment: { POSTGRES_USER: yaihub, POSTGRES_DB: yaihub, POSTGRES_PASSWORD: dev, REPLICATION_PASSWORD: rep, PRIMARY_HOST: postgres }
+    volumes: ["postgres2:/var/lib/postgresql", "../../deploy/ha/postgres.sh:/ha/postgres.sh:ro"]
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck: { test: [CMD-SHELL, "pg_isready -q -U yaihub -h 127.0.0.1"], interval: 1s, timeout: 3s, retries: 60 }
+  server:
+    environment: &ha
+      YAIHUB_DATABASE: postgres://yaihub:dev@postgres,postgres2/yaihub?target_session_attrs=read-write
+      YAIHUB_ADVERTISE_URL: https://server:8080
+  server2:
+    image: ${SERVER_IMAGE:-ghcr.io/yaibest/yaihub-server:dev}
+    command: [server]
+    depends_on: { server: { condition: service_healthy } }
+    environment:
+      <<: *ha
+      YAIHUB_ADVERTISE_URL: https://server2:8080
+      YAIHUB_PUBLIC_URL: https://server:8080
+      YAIHUB_GATEWAY_URL: http://gateway:8000
+      YAIHUB_NODE_IMAGE: ${NODE_IMAGE:-ghcr.io/yaibest/yaihub-node-dev:dev}
+    ports: ["127.0.0.1:${SERVER2_PORT:-28081}:8080"]
+    volumes: ["server:/var/lib/yaihub-server"]
+    healthcheck: { test: [CMD, /yaihub, health, "https://127.0.0.1:8080"], interval: 1s, timeout: 6s, retries: 60 }
+volumes: { postgres2: {} }

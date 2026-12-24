@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+version: "2"
+linters:
+  default: standard
+  enable: [bodyclose, gosec, noctx, nolintlint, revive, rowserrcheck, sqlclosecheck, unconvert]
+  settings:
+    gosec:
+      excludes: [G104, G204, G301, G302, G304, G306, G703, G704]   # 错误检查由 errcheck 负责；路径和命令都来自配置，不来自请求
+    revive:
+      rules:
+        - { name: context-as-argument }
+        - { name: error-return }
+        - { name: error-strings, disabled: true }        # 错误信息是中文
+        - { name: exported, disabled: true }
+        - { name: var-naming }
+        - { name: unused-parameter }
+        - { name: early-return }
+    nolintlint: { require-explanation: true, require-specific: true }
+  exclusions:
+    generated: strict
+    paths: [internal/apiv1, internal/pb, web/console/node_modules]
+    rules:
+      - { path: _test\.go, linters: [bodyclose, gosec, noctx] }
+      - { path: ^test/, linters: [gosec, noctx] }
+formatters:
+  enable: [gofmt]

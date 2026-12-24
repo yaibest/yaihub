@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"cmp"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/yaibest/yaihub/internal/pb"
+	"github.com/yaibest/yaihub/internal/wire"
+)
+
+const (
+	batchSize      = 2000
+	flushOnline    = 2 * time.Second
+	flushOffline   = 30 * time.Second // 断线时少写几个文件
+	maxSpoolBytes  = 256 << 20
+	maxSpoolFiles  = 20000
+	maxUnacked     = 16
+	maxInMemory    = 200_000 // 磁盘写不进去时的上限
+	batchExtension = ".usage"
+)
+
+// batchFile 是已落盘、还没确认的一批用量。
+type batchFile struct {
+	id   string
+	size int64
+	sent bool
+}
+
+// recorder 攒批、落盘、补发用量。控制面确认之后才删除，批次号不变，所以重复发送不会重复计数。
+type recorder struct {
+	dir     string
+	wake    chan struct{} // 有新批次可发
+	mu      sync.Mutex
+	records []*pb.RequestRecord
+	since   time.Time
+	files   []*batchFile // 从旧到新
+	bytes   int64
+	seq     int64
+	dropped int64
+	online  bool
+}
+
+func newRecorder(dir string) (*recorder, error) {
+	r := &recorder{dir: dir, wake: make(chan struct{}, 1)}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range es {
+		id, ok := strings.CutSuffix(e.Name(), batchExtension)
+		if !ok {
+			_ = os.Remove(filepath.Join(dir, e.Name())) // 没写完的临时文件
+			continue
+		}
+		if i, err := e.Info(); err == nil {
+			r.files = append(r.files, &batchFile{id: id, size: i.Size()})
+			r.bytes += i.Size()
+		}
+	}
+	slices.SortFunc(r.files, func(a, b *batchFile) int { return cmp.Compare(a.id, b.id) })
+	return r, nil
+}
+
+func (r *recorder) path(id string) string { return filepath.Join(r.dir, id+batchExtension) }
+
+// add 记录一个请求。只在内存里追加，不拖慢转发。
+func (r *recorder) add(x *pb.RequestRecord) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.records) == 0 {
+		r.since = time.Now()
+	}
+	if len(r.records) >= maxInMemory {
+		r.dropped++
+		return
+	}
+	r.records = append(r.records, x)
+}
+
+// flush 把到期的记录写成批次。force 用于退出前。
+func (r *recorder) flush(force bool) {
+	for {
+		r.mu.Lock()
+		wait := flushOffline
+		if r.online {
+			wait = flushOnline
+		}
+		n := len(r.records)
+		if n == 0 || (!force && n < batchSize && time.Since(r.since) < wait) {
+			r.mu.Unlock()
+			return
+		}
+		take := r.records[:min(n, batchSize)]
+		r.seq++
+		id := fmt.Sprintf("%013d-%06d-%s", time.Now().UnixMilli(), r.seq%1_000_000, wire.ReplicaID())
+		r.mu.Unlock()
+
+		b, err := proto.Marshal(&pb.UsageBatch{BatchId: id, Records: take})
+		if err == nil {
+			err = writeAtomic(r.path(id), b)
+		}
+		if err != nil {
+			slog.Error("保存用量失败，稍后重试；请检查网关数据目录的磁盘空间", "error", err)
+			return
+		}
+		r.mu.Lock()
+		r.records = slices.Clone(r.records[len(take):])
+		r.files = append(r.files, &batchFile{id: id, size: int64(len(b))})
+		r.bytes += int64(len(b))
+		for len(r.files) > maxSpoolFiles || r.bytes > maxSpoolBytes {
+			slog.Error("控制面断开太久，积压的用量超过上限，丢弃最旧的一批", "batch", r.files[0].id)
+			r.remove(0)
+		}
+		if r.dropped > 0 {
+			slog.Error("有用量记录没能保存", "count", r.dropped)
+			r.dropped = 0
+		}
+		r.mu.Unlock()
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (r *recorder) remove(i int) {
+	f := r.files[i]
+	_ = os.Remove(r.path(f.id))
+	r.bytes -= f.size
+	r.files = slices.Delete(r.files, i, i+1)
+}
+
+// connected 切换连接状态；重连后全部未确认的批次重新发送。
+func (r *recorder) connected(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.online = on
+	for _, f := range r.files {
+		f.sent = false
+	}
+}
+
+// next 取出下一批要发送的用量；未确认的批次够多时返回空。
+func (r *recorder) next() *pb.UsageBatch {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	unacked := 0
+	for i := 0; i < len(r.files); i++ {
+		f := r.files[i]
+		if f.sent {
+			if unacked++; unacked >= maxUnacked {
+				return nil
+			}
+			continue
+		}
+		b, err := os.ReadFile(r.path(f.id))
+		var out pb.UsageBatch
+		if err == nil {
+			err = proto.Unmarshal(b, &out)
+		}
+		if err != nil {
+			slog.Error("用量批次读不出来，已丢弃", "batch", f.id, "error", err)
+			r.remove(i)
+			i--
+			continue
+		}
+		f.sent = true
+		return &out
+	}
+	return nil
+}
+
+func (r *recorder) ack(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, f := range r.files {
+		if f.id == id {
+			r.remove(i)
+			break
+		}
+	}
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// writeAtomic 先写临时文件再改名，读到的永远是完整内容。文件只有网关自己能读。
+func writeAtomic(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
+}

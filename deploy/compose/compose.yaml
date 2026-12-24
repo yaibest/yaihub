@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# 控制节点：控制面、网关、PostgreSQL。用同目录的 install.sh 安装，它会生成 .env。
+name: yaihub
+x-common: &common
+  image: ${YAIHUB_IMAGE:-ghcr.io/yaibest/yaihub-server:0.1.0}
+  # 主机网络：节点按网关的真实地址放行副本端口，中间不能有地址转换。
+  network_mode: host
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: [/tmp]
+  logging: &logging
+    driver: json-file
+    options: { max-size: 50m, max-file: "5" }
+
+services:
+  postgres:
+    image: ${YAIHUB_POSTGRES_IMAGE:-postgres:18}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: yaihub
+      POSTGRES_DB: yaihub
+      POSTGRES_PASSWORD: ${YAIHUB_DB_PASSWORD:?请先运行 install.sh}
+    ports: ["127.0.0.1:${YAIHUB_DB_PORT:-25432}:5432"]
+    volumes: ["${YAIHUB_DIR:-./data}/postgres:/var/lib/postgresql"]
+    healthcheck: { test: [CMD-SHELL, "pg_isready -q -U yaihub -h 127.0.0.1"], interval: 5s, timeout: 3s, retries: 20 }
+    logging: *logging
+
+  server:
+    <<: *common
+    command: [server]
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      YAIHUB_DATABASE: ${YAIHUB_DATABASE:-postgres://yaihub:${YAIHUB_DB_PASSWORD}@127.0.0.1:${YAIHUB_DB_PORT:-25432}/yaihub}
+      YAIHUB_LISTEN: ":${YAIHUB_PORT:-8080}"
+      YAIHUB_PUBLIC_URL: ${YAIHUB_PUBLIC_URL:?请先运行 install.sh}
+      YAIHUB_ADVERTISE_URL: ${YAIHUB_ADVERTISE_URL:-}
+      YAIHUB_GATEWAY_URL: ${YAIHUB_GATEWAY_SCHEME:-http}://127.0.0.1:${YAIHUB_GATEWAY_PORT:-8000}
+      YAIHUB_GATEWAY_PUBLIC_URL: ${YAIHUB_GATEWAY_PUBLIC_URL:-}
+      YAIHUB_NODE_IMAGE: ${YAIHUB_NODE_IMAGE:-ghcr.io/yaibest/yaihub-node:0.1.0}
+      # 音色默认存在数据目录；多个控制面时改用对象存储，见 docs/guide/ha.md
+      YAIHUB_VOICE_STORE: ${YAIHUB_VOICE_STORE:-}
+      YAIHUB_S3_ACCESS_KEY: ${YAIHUB_S3_ACCESS_KEY:-}
+      YAIHUB_S3_SECRET_KEY: ${YAIHUB_S3_SECRET_KEY:-}
+      YAIHUB_TLS_CERT: ${YAIHUB_TLS_CERT:-}
+      YAIHUB_TLS_KEY: ${YAIHUB_TLS_KEY:-}
+    volumes:
+      - ${YAIHUB_DIR:-./data}/server:/var/lib/yaihub-server
+      - ${YAIHUB_DIR:-./data}/tls:/etc/yaihub/tls:ro
+    healthcheck: { test: [CMD, /yaihub, health, "https://127.0.0.1:${YAIHUB_PORT:-8080}"], interval: 5s, timeout: 6s, retries: 24 }
+
+  gateway:
+    <<: *common
+    command: [gateway]
+    stop_grace_period: 35s # 停止时先等在途请求结束，最多 30 秒
+    depends_on: { server: { condition: service_healthy } }
+    environment:
+      YAIHUB_LISTEN: ":${YAIHUB_GATEWAY_PORT:-8000}"
+      YAIHUB_SERVER: ${YAIHUB_SERVER:-https://127.0.0.1:${YAIHUB_PORT:-8080}}
+      YAIHUB_CA_FILE: /etc/yaihub/gateway/ca.crt
+      YAIHUB_TOKEN_FILE: /etc/yaihub/gateway/token
+      YAIHUB_GATEWAY_POOL: ${YAIHUB_GATEWAY_POOL:-} # 只服务一个资源池时填池名
+      YAIHUB_TLS_CERT: ${YAIHUB_GATEWAY_TLS_CERT:-}
+      YAIHUB_TLS_KEY: ${YAIHUB_GATEWAY_TLS_KEY:-}
+    volumes:
+      - ${YAIHUB_DIR:-./data}/gateway:/var/lib/yaihub-gateway
+      - ${YAIHUB_DIR:-./data}/server/gateway:/etc/yaihub/gateway:ro
+      - ${YAIHUB_DIR:-./data}/tls:/etc/yaihub/tls:ro
+    healthcheck: { test: [CMD, /yaihub, health, "${YAIHUB_GATEWAY_SCHEME:-http}://127.0.0.1:${YAIHUB_GATEWAY_PORT:-8000}"], interval: 5s, timeout: 6s, retries: 12 }

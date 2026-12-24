@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Plus } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { api } from '../api/client.ts'
+import { useSecrets } from '../api/hooks.ts'
+import type { Secret, SecretType } from '../api/types.ts'
+import { fromLines, toLines, badPair } from '../lib/text.ts'
+import { useCan } from '../lib/permissions.ts'
+import { href } from '../lib/router.ts'
+import { Ago, Btn, Load, MenuItem, Note, PageHead, RowMenu, Tabs } from '../ui/basic.tsx'
+import { Field, Input, Select, Textarea, Toolbar } from '../ui/form.tsx'
+import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
+import { EnvSettingsForm, fromEnvForm, toEnvForm } from '../ui/EnvSettingsForm.tsx'
+import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
+import { NOTE, WARN } from '../ui/status.tsx'
+import { ListTable } from '../ui/table.tsx'
+import { DeliveryTab } from './SettingsDelivery.tsx'
+import { GlobalSettingsForm, saveSettings as save, type TabProps } from './settingsTab.tsx'
+import { FormPage, FormSection } from '../ui/form-page.tsx'
+
+const TABS = [['platform', '平台'], ['environment', '环境配置'], ['secrets', '凭据'], ['delivery', '通知与外送']] as const
+/** 以前的地址，收藏过的链接还能用。 */
+const MOVED: Record<string, string> = { appearance: href('settings', 'platform'), channels: href('settings', 'delivery'), logs: href('settings', 'delivery'), identity: href('users', 'identity') }
+
+export function SettingsPage({ tab }: { tab: string }) {
+  const admin = useCan('settings.write')
+  const moved = MOVED[tab]
+  useEffect(() => {
+    if (moved) location.replace(moved)
+  }, [moved])
+  return (
+    <>
+      <PageHead title="系统设置" sub={admin ? '对整个平台生效。' : '对整个平台生效，只有管理员能修改。'} tabs={<Tabs current={tab} items={TABS.map(([key, text]) => [key, text, href('settings', key)])} />} />
+      {tab === 'platform' && <GlobalSettingsForm key={tab} view={Platform} />}
+      {tab === 'environment' && <GlobalSettingsForm key={tab} view={Environment} />}
+      {tab === 'secrets' && <Secrets />}
+      {tab === 'delivery' && <GlobalSettingsForm key={tab} view={DeliveryTab} />}
+    </>
+  )
+}
+
+function Platform({ current, reload }: TabProps) {
+  const [base] = useState(current)
+  const allowed = useCan('settings.write')
+  const [f, setF] = useState({
+    gatewayAddress: base.gatewayAddress ?? '',
+    gatewaySources: fromLines(base.gatewaySources),
+    migrateAfterSeconds: String(base.migrateAfterSeconds ?? ''),
+    maxParallelDownloads: String(base.maxParallelDownloads ?? ''),
+    auditRetentionDays: String(base.auditRetentionDays ?? ''),
+    shapeRetentionDays: String(base.shapeRetentionDays ?? ''),
+    sharedMemoryPercent: String(base.sharedMemoryPercent ?? ''),
+    reservationMinutes: String(base.reservationMinutes ?? ''),
+    capacitySafetyPercent: String(base.capacitySafetyPercent ?? ''),
+    catalogUrl: base.catalogUrl ?? '',
+    catalogPublicKey: base.catalogPublicKey ?? '',
+  })
+  const [opened] = useState(() => JSON.stringify(f))
+  const input = (label: string, key: keyof typeof f, placeholder: string, type = 'text', hint?: string) => (
+    <Field label={label} hint={hint}><Input type={type} min={type === 'number' ? 0 : undefined} disabled={!allowed} placeholder={placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
+  )
+  const int = (value: string) => (value.trim() === '' ? undefined : Math.max(0, Math.floor(Number(value))))
+  const halfCatalog = Boolean(f.catalogUrl.trim()) !== Boolean(f.catalogPublicKey.trim())
+  const submit = () => save(base, {
+    gatewayAddress: f.gatewayAddress.trim() || undefined,
+    gatewaySources: toLines(f.gatewaySources),
+    migrateAfterSeconds: int(f.migrateAfterSeconds),
+    maxParallelDownloads: int(f.maxParallelDownloads),
+    auditRetentionDays: int(f.auditRetentionDays),
+    shapeRetentionDays: int(f.shapeRetentionDays),
+    sharedMemoryPercent: int(f.sharedMemoryPercent),
+    reservationMinutes: int(f.reservationMinutes),
+    capacitySafetyPercent: int(f.capacitySafetyPercent),
+    catalogUrl: f.catalogUrl.trim() || undefined,
+    catalogPublicKey: f.catalogPublicKey.trim() || undefined,
+  }, reload)
+  return (
+    <FormPage dirty={JSON.stringify(f) !== opened} problem={halfCatalog ? '远程引擎目录的地址和公钥要一起填。' : undefined} need="settings.write" onSave={submit} onReset={reload}>
+      <FormSection title="网关" note="调用方从哪里访问，副本端口对谁开放。">
+        {input('调用方访问网关的地址', 'gatewayAddress', 'https://ai.example.corp:8000', 'text', '用在示例代码里。')}
+        <Field label="额外允许访问副本端口的来源（每行一个）" hint="节点防火墙默认只放行网关。"><Textarea disabled={!allowed} value={f.gatewaySources} placeholder="10.0.9.0/24" onChange={(e) => setF({ ...f, gatewaySources: e.target.value })} /></Field>
+      </FormSection>
+      <FormSection title="故障与下载" note="留空时使用输入框里灰色的默认值，下同。">
+        <div className="grid2">
+          {input('节点失联多久后迁移（秒）', 'migrateAfterSeconds', '120', 'number')}
+          {input('同一模型同时下载的节点数', 'maxParallelDownloads', '2', 'number')}
+        </div>
+      </FormSection>
+      <FormSection title="调度与容量">
+        <div className="grid2">
+          {input('一张卡上显存预算之和的上限（%）', 'sharedMemoryPercent', '95', 'number', '用于共享一张卡的副本。')}
+          {input('为等待中的副本预留加速卡多久（分钟）', 'reservationMinutes', '30', 'number', '防止小副本一直插队，让大副本等不到卡。')}
+          {input('扩容建议按安全容量的百分之几计算', 'capacitySafetyPercent', '80', 'number')}
+        </div>
+      </FormSection>
+      <FormSection title="数据保留">
+        <div className="grid2">
+          {input('审计日志（天）', 'auditRetentionDays', '200', 'number')}
+          {input('流量形状（天）', 'shapeRetentionDays', '7', 'number')}
+        </div>
+      </FormSection>
+      <FormSection title="远程引擎目录" note="从这里获取新的引擎版本。留空为关闭。">
+        {input('地址（留空为关闭）', 'catalogUrl', 'https://…')}
+        {input('签名公钥（Ed25519，base64）', 'catalogPublicKey', '', 'text', '没有公钥无法核对签名，所以要和地址一起填。')}
+      </FormSection>
+    </FormPage>
+  )
+}
+
+function Environment({ current, reload }: TabProps) {
+  const [base] = useState(current)
+  const allowed = useCan('settings.write')
+  const secrets = useSecrets().data ?? []
+  const [form, setForm] = useState(() => toEnvForm(base.env))
+  const bad = badPair(form.env) ?? badPair(form.rewrites)
+  const [opened] = useState(() => JSON.stringify(form))
+  return (
+    <FormPage dirty={JSON.stringify(form) !== opened} problem={bad && `“${bad}”应写成“键=值”。`} need="settings.write" onSave={() => save(base, { env: fromEnvForm(form) }, reload)} onReset={reload}>
+      <EnvSettingsForm level="global" form={form} onChange={setForm} secrets={secrets} disabled={!allowed} />
+    </FormPage>
+  )
+}
+
+const SECRET_TYPES: Record<SecretType, string> = { token: '访问令牌', registry: '镜像仓库', ca: 'CA 证书', opaque: '其他' }
+
+function Secrets() {
+  const query = useSecrets()
+  const { many, filter } = useProjectScope()
+  const [editing, setEditing] = useState<Secret | 'new'>()
+  const remove = async (s: Secret) => {
+    const ok = await confirmDialog({ title: `删除凭据 ${s.name}？`, body: <p>引用它的设置和部署，下次用到时会失败。</p>, confirm: '删除', danger: true })
+    if (ok) await act(() => api('delete', '/secrets/{name}', { path: { name: s.name } }), '已删除')
+  }
+  return (
+    <>
+      <Toolbar>
+        <p className="text-muted-foreground">加密保存，按名字引用。值只能写入，不能再读出来。</p>
+        <span className="space" /><ProjectFilter /><Btn icon={Plus} need="secret.write" onClick={() => setEditing('new')}>新建凭据</Btn>
+      </Toolbar>
+      <Load query={query}>
+        {(items) => (
+          <ListTable items={filter(items)} unit="个凭据" empty="还没有凭据" head={<tr><th>名字</th>{many && <th>项目</th>}<th>类型</th><th>用于</th><th>更新</th><th className="actions"><span className="sr-only">操作</span></th></tr>}>
+            {(s) => (
+              <tr key={s.name}>
+                <td className="strong mono small">{s.name}</td>{many && <td className="small">{s.project}</td>}<td><span className="tag">{SECRET_TYPES[s.type]}</span></td>
+                <td className="small muted">{[s.username, s.registry].filter(Boolean).join(' @ ') || '—'}</td>
+                <td className="small muted"><Ago at={s.updatedAt ?? s.createdAt} /></td>
+                <td className="actions"><RowMenu name={s.name}><MenuItem need="secret.write" onClick={() => setEditing(s)}>轮换</MenuItem><MenuItem danger need="secret.write" onClick={() => remove(s)}>删除</MenuItem></RowMenu></td>
+              </tr>
+            )}
+          </ListTable>
+        )}
+      </Load>
+      {editing && <SecretDialog current={editing === 'new' ? undefined : editing} taken={(query.data ?? []).map((s) => s.name)} onClose={() => setEditing(undefined)} />}
+    </>
+  )
+}
+
+function SecretDialog({ current, taken, onClose }: { current?: Secret; taken: readonly string[]; onClose: () => void }) {
+  const [name, setName] = useState(current?.name ?? '')
+  const [type, setType] = useState<SecretType>(current?.type ?? 'token')
+  const [value, setValue] = useState('')
+  const [registry, setRegistry] = useState(current?.registry ?? '')
+  const [username, setUsername] = useState(current?.username ?? '')
+  const fallback = useDefaultProject()
+  const [picked, setProject] = useState(current?.project)
+  const project = picked ?? fallback
+  // PUT 同时用于新建和轮换，新建时重名会覆盖已有的，所以要拦住
+  const exists = !current && taken.includes(name.trim())
+  const submit = async () => {
+    const ok = await act(
+      () => api('put', '/secrets/{name}', { path: { name: name.trim() }, body: { type, value, project: project || undefined, ...(type === 'registry' ? { registry: registry.trim(), username: username.trim() } : {}) } }),
+      current ? '已轮换' : '已保存',
+    )
+    if (ok) onClose()
+  }
+  return (
+    <Modal title={current ? `轮换 ${current.name}` : '新建凭据'} size="sm" onClose={onClose}>
+      <Field label="名字"><Input value={name} disabled={Boolean(current)} autoComplete="off" placeholder="hf-token" onChange={(e) => setName(e.target.value)} /></Field>
+      <ProjectField value={project} onChange={setProject} fixed={Boolean(current)} />
+      {exists && <Note status={WARN}>已经有这个名字了。要换值请用“轮换”。</Note>}
+      <Field label="类型"><Select value={type} disabled={Boolean(current)} onChange={(e) => setType(e.target.value as SecretType)}>{(Object.keys(SECRET_TYPES) as SecretType[]).map((t) => <option key={t} value={t}>{SECRET_TYPES[t]}</option>)}</Select></Field>
+      {type === 'registry' && (
+        <>
+          <Field label="镜像仓库地址"><Input value={registry} placeholder="harbor.corp" onChange={(e) => setRegistry(e.target.value)} /></Field>
+          <Field label="用户名"><Input value={username} autoComplete="off" onChange={(e) => setUsername(e.target.value)} /></Field>
+        </>
+      )}
+      <Field label={type === 'registry' ? '密码' : type === 'ca' ? '证书（PEM）' : '值'}>
+        {type === 'ca' ? <Textarea value={value} onChange={(e) => setValue(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" /> : <Input type="password" autoComplete="new-password" value={value} onChange={(e) => setValue(e.target.value)} />}
+      </Field>
+      <Note status={NOTE}>保存后只能覆盖，不能查看。</Note>
+      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="secret.write" disabled={!name.trim() || !value || exists || (type === 'registry' && !registry.trim())} onClick={submit}>{current ? '轮换' : '保存'}</Btn></ModalFoot>
+    </Modal>
+  )
+}

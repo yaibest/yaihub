@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yaibest/yaihub/internal/testdb"
+	"github.com/yaibest/yaihub/test/simnode"
+)
+
+// cli 运行一条命令，返回标准输出。
+func cli(t *testing.T, input string, args ...string) (string, error) {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout, stdin = w, bufio.NewReader(strings.NewReader(input))
+	out := make(chan string)
+	go func() { b, _ := io.ReadAll(r); out <- string(b) }()
+	err = dispatch(context.Background(), args)
+	_ = w.Close()
+	os.Stdout = old
+	return <-out, err
+}
+
+func must(t *testing.T, input string, args ...string) string {
+	t.Helper()
+	out, err := cli(t, input, args...)
+	if err != nil {
+		t.Fatalf("yaihub %s：%v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func freePort(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().String()
+}
+
+// start 用命令行启动控制面，返回停止函数。
+func start(t *testing.T, addr, db, dir string) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- dispatch(ctx, []string{"server", "--listen", addr, "--public-url", "https://" + addr, "--database", db, "--data", dir})
+	}()
+	// 端口打开后还要一小会儿才选出主控制面，在那之前管理接口返回 503。
+	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	for i := 0; ; i++ {
+		resp, err := hc.Get("https://" + addr + "/api/v1/nodes")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				break
+			}
+		}
+		if i > 100 {
+			t.Fatal("控制面没有启动")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// TestCLI 走一遍文档里的命令：登录、加节点、apply、查看、分流、备份、恢复。
+func TestCLI(t *testing.T) {
+	db, dir, addr := testdb.URL(t), t.TempDir(), freePort(t)
+	t.Setenv("YAIHUB_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	stop := start(t, addr, db, dir)
+	out := must(t, "", "reset-password", "--database", db)
+	pass := regexp.MustCompile(`临时密码：(\S+)`).FindStringSubmatch(out)[1]
+	if _, err := cli(t, "n\n", "login", "https://"+addr); err == nil {
+		t.Fatal("没有确认指纹就继续了")
+	}
+	must(t, "y\n"+pass+"\nnew-password-1\nnew-password-1\n", "login", "https://"+addr)
+
+	join := must(t, "", "node", "add")
+	tok := regexp.MustCompile(`--token (\S+)`).FindStringSubmatch(join)[1]
+	fp := regexp.MustCompile(`--ca-sha256 (\S+)`).FindStringSubmatch(join)[1]
+	n, err := simnode.Join(context.Background(), simnode.Config{Server: addr, Fingerprint: fp, Token: tok, Name: "gpu-01", Devices: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Start()
+	defer n.Kill()
+	wait := func(want string, args ...string) {
+		t.Helper()
+		for i := 0; ; i++ {
+			out := must(t, "", args...)
+			if strings.Contains(out, want) {
+				return
+			}
+			if i > 60 {
+				t.Fatalf("yaihub %s 里等不到 %q：\n%s", strings.Join(args, " "), want, out)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	wait("4 × Fake 80GB", "node", "ls")
+
+	engine, err := os.ReadFile("../../test/fake-engine/engine.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	yaml := strings.Replace(string(engine), "ghcr.io/yaibest/yaihub-fake-engine:dev", "127.0.0.1:1/fake:v1", 1) + `
+---
+kind: Deployment
+name: demo
+model: { source: local, id: /data/demo }
+engine: fake
+engineVersion: v1
+replicas: 1
+---
+kind: Service
+name: qwen
+targets: [{ deployment: demo, weight: 100 }]
+`
+	f := filepath.Join(t.TempDir(), "a.yaml")
+	if err := os.WriteFile(f, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cli(t, "n\n", "apply", "-f", f); err == nil || !strings.Contains(out, "Deployment demo：新建") {
+		t.Fatalf("应该先显示差异再询问：%v\n%s", err, out)
+	}
+	must(t, "y\n", "apply", "-f", f)
+	wait("1/1", "deploy", "ls")
+	if out := must(t, "", "apply", "-f", f); strings.Contains(out, "修改") {
+		t.Fatalf("重复提交显示有变化：\n%s", out)
+	}
+	if out := must(t, "", "deploy", "logs", "demo"); !strings.Contains(out, "模拟日志") {
+		t.Fatalf("日志不对：%s", out)
+	}
+	must(t, "", "deploy", "scale", "demo", "2")
+	wait("2/2", "deploy", "ls")
+	must(t, "", "service", "split", "qwen", "demo=50")
+	wait("demo=50", "service", "ls")
+	must(t, "secret-value\n", "secret", "set", "tok")
+	key := must(t, "", "key", "create", "app", "--services", "qwen")
+	if !strings.HasPrefix(key, "sk-") && len(key) < 20 {
+		t.Fatalf("没有返回密钥：%q", key)
+	}
+	must(t, "", "project", "create", "asr", "--quota", "2", "--rpm", "60")
+	must(t, "", "project", "set", "asr", "--description", "语音组")
+	wait("0 / 2", "project", "ls")
+	if out := must(t, "", "project", "ls"); !strings.Contains(out, "语音组") {
+		t.Fatalf("没写的选项应保持不变：\n%s", out)
+	}
+	must(t, "v\n", "secret", "set", "tok2", "--project", "asr")
+	if _, err := cli(t, "", "project", "move", "asr", "--deployments", "demo"); err == nil || !strings.Contains(err.Error(), "一起移动") {
+		t.Fatalf("服务还指向它，不该能单独移走：%v", err)
+	}
+	must(t, "", "project", "move", "asr", "--deployments", "demo", "--services", "qwen", "--secrets", "tok")
+	wait("asr", "deploy", "ls")
+	must(t, "", "pool", "create", "online", "--gateway-address", "https://online.test")
+	must(t, "", "project", "set", "asr", "--pools", "online")
+	must(t, "", "node", "pool", "gpu-01", "online")
+	wait("2 / 4", "pool", "ls")
+	must(t, "", "project", "set", "asr", "--pools", "")
+	wait("全部", "project", "ls")
+	if _, err := cli(t, "", "login", "https://"+addr, "--sso", "--ca-sha256", fp); err == nil || !strings.Contains(err.Error(), "没有启用单点登录") {
+		t.Fatalf("没有启用单点登录时应说明：%v", err)
+	}
+	must(t, "", "node", "check", "gpu-01")
+	if _, err := cli(t, "", "node", "accept", "gpu-01"); err == nil || !strings.Contains(err.Error(), "排空") {
+		t.Fatalf("有副本的节点不应该能验收：%v", err)
+	}
+	must(t, "", "events", "--object", "deployment/demo")
+
+	// 备份；换一个数据库和目录恢复；用原来的密码登录，节点自己连回来。
+	b := filepath.Join(t.TempDir(), "b.tar.gz")
+	must(t, "", "backup", "--database", db, "--data", dir, "-o", b)
+	stop()
+	db2, dir2 := testdb.URL(t), filepath.Join(t.TempDir(), "restored")
+	must(t, "", "restore", "--database", db2, "--data", dir2, b)
+	stop = start(t, addr, db2, dir2)
+	defer stop()
+	must(t, "new-password-1\n", "login", "https://"+addr, "--ca-sha256", fp)
+	wait("2/2", "deploy", "ls")
+	wait("在线", "node", "ls")
+}

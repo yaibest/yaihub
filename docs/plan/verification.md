@@ -1,0 +1,200 @@
+# 验证记录
+
+每个任务的完成标准是怎么验证的，还差什么。任务定义见各阶段文件。
+
+**除了写明“真机”的，验证都在没有显卡的环境里做：假引擎、假设备插件、用容器模拟的节点。** 状态的含义：
+
+- **完成**：完成标准逐条验证过。
+- **进行中**：代码已写完，还有标准没验证，多数是要真机。
+- **搁置**：没有条件做。
+
+## 规模测试
+
+200 个节点、1,600 张卡、1,000 个副本，全部模拟，与其他任务共用一台机器（`YAIHUB_SCALE=large`，`TestScale`）：
+
+| 项目 | P50 | P99 | 上限 |
+|---|---|---|---|
+| `GET /deployments` | 28 毫秒 | 77 毫秒 | 300 毫秒 |
+| `GET /nodes` | 25 毫秒 | 70 毫秒 | 300 毫秒 |
+| `GET /overview` | 36 毫秒 | 129 毫秒 | 300 毫秒 |
+| 一轮调和 | 159 毫秒 | 523 毫秒 | — |
+
+## 第 0 阶段
+
+| 编号 | 状态 | 怎么验证的 | 还差什么 |
+|---|---|---|---|
+| 0-01 | 搁置 | — | 需要 NVIDIA 机器 |
+| 0-02 | 搁置 | — | 同上 |
+| 0-03 | 搁置 | — | 同上 |
+| 0-04 | 搁置 | — | 依赖 0-02、0-03 |
+| S-01 | 进行中 | 逐项核对 go-nvml API，支持表见 `s01-go-nvml.md`；用官方模拟库测盘点、拓扑、健康、Xid、MIG；三台 GeForce 真机上与 `nvidia-smi` 一致 | 真实发生的 Xid；数据中心卡的 ECC、NVLink、MIG |
+| S-02 | 进行中 | Docker 25.0.5、27.5.1、28.5.2、29.10.2 上用模拟 CDI 文件实测，容器只看到分配的设备；最低版本已写进 13 号文档 | 真实 NVIDIA CDI；`--gpus` 方式没有真卡可测 |
+| S-03 | 完成 | 公开小模型实测两个源：`local_dir`、续传、Xet 开关、镜像站、sha256、代理、速度，数据见 `s03-downloader.md` | — |
+| S-04 | 进行中 | vLLM、SGLang 在 5090 上真实启动；vLLM-Omni 读源码得出，见 [报告](../spikes/s04-engines.md) | vLLM-Omni 实跑；30B 模型冷启动时间 |
+| S-05 | 完成 | 流式和 WebSocket 的 p50、p99、资源占用都有正式记录，见 [报告](../spikes/s05-gateway-baseline.md) | — |
+| S-06 | 进行中 | `dind:Check` 逐项去掉权限；`dind:Adopt`、`Lifecycle`、`Upgrade` 验证管理和接管；最少权限见报告 | 容器里读取真实 NVML；是否需要 `--pid host` |
+| S-07 | 完成 | `dind:Firewall`：允许的来源能访问，其他来源不能；节点代理停止和重启后都有效；与 Docker 规则共存见报告 | — |
+
+## 第 1a 阶段
+
+| 编号 | 状态 | 怎么验证的 | 还差什么 |
+|---|---|---|---|
+| 1A-A1 | 进行中 | `make build`；`tools/check-license.sh`；CI 配置在 `.github/workflows/ci.yml` | 还没有远程仓库，CI 没有真正运行过 |
+| 1A-A2 | 进行中 | OpenAPI、proto 覆盖全部资源；`make check-generate` | CI 没有真正运行过 |
+| 1A-A3 | 进行中 | 每种模拟行为 → `TestEnvironment`、`TestFailures`、`TestFailTimesAndUntil`、`TestLifecycle`、`TestHangAndQueue`；参数和端口错误 → `TestUnknownArgument`、`TestPortInUse`；五类接口 → `TestEndpoints`、`TestRealtime`；指标名和日志标志 → `TestLifecycle` 按引擎目录逐个核对 | 依据是 vLLM v0.35.0 的 CPU 镜像和源码，没有和显卡版对过 |
+| 1A-A4 | 完成 | 盘点、健康、指标、分配，任意数量和拓扑，注入 Xid、ECC、掉卡、超时、崩溃 → `TestFakePlugin` | — |
+| 1A-A5 | 完成 | `make dev` 起停整套环境，端到端测试每次都用它；说明在 `docs/dev/README.md` | — |
+| 1A-A6 | 进行中 | `test/e2e`：起停环境、提交 YAML、发请求、注入故障 | 合并到主干时自动运行已写进 CI，没有真正运行过 |
+| 1A-B1 | 完成 | `TestMigrateUpDownUp`；表结构见 `internal/store/migrations` | — |
+| 1A-B2 | 完成 | `TestEndToEnd`、`TestOptimisticLock` | — |
+| 1A-B3 | 完成 | `TestCLI`：先显示差异、确认后执行、重复提交无变化；`TestE2EFlow` | — |
+| 1A-B4 | 完成 | `TestCLI`、`TestEveryCommand`；`TestCommandsAreTested` 保证每个命令都被执行过 | — |
+| 1A-B5 | 完成 | 分支名和镜像标签解析成提交和摘要：`TestEndToEnd`、`TestModelDownloadStagger`；离线导入用给定版本号：`test/e2e/offline.sh` | — |
+| 1A-B6 | 完成 | `TestEndToEnd`（首次登录强制改密、未登录 401）、`TestCLI` | — |
+| 1A-B7 | 完成 | 集群测试里的 `noLeaks` 扫描接口、修订、事件；`TestE2ESecrets` 扫描真实容器和日志 | — |
+| 1A-B8 | 完成 | 逐层合并的单元测试；镜像站设置由 `TestFaultDiskFull` 经真实下载走到 | 内部 CA 只有单元测试 |
+| 1A-C1 | 完成 | 换证书、双向流 → `dind:Lifecycle`；续期后新证书可用、令牌错、指纹错 → `dind:Identity`；到期前触发续期 → `TestNeedRenew`；令牌过期、重复使用 → `TestJoinRules` | — |
+| 1A-C2 | 进行中 | 表里每一类逐个断言，变化后重新上报 → `dind:Inventory`（硬件信息来自假的 `/sys`）；掉卡 15 秒内看到 → `TestFaultCardDrop`；设备合并 → `TestMergeDevices` | 真机上的网卡速率、RDMA、Fabric Manager；x86 的 CPU 型号 |
+| 1A-C3 | 完成 | 创建、停止、标签 → `dind:Lifecycle`；`kill -9` 后接管、容器不重启 → `dind:Adopt`；纪元变化不误停 → `dind:Epoch` | — |
+| 1A-C4 | 完成 | 断线期间容器照常运行、崩溃的副本自行恢复、断线时重启节点代理仍能管理 → `dind:Offline`；补报 → `dind:Metrics`；只留 1 小时 → `TestMetricsRing`。断线 30 分钟实跑一次（`YAIHUB_TEST_OFFLINE=30m`，共 1847 秒）：没崩溃的副本容器没换，重连后上报的状态和容器与节点上一致 | 补报只实测了断线 16 秒；30 分钟那次在重连前重启过节点代理，内存里的指标会丢，没有检查补报 |
+| 1A-C5 | 进行中 | 插件卡住后杀掉重启并产生事件 → `dind:Plugin`；杀掉下载器后续传、无残留 → `dind:Download`；下载器超过内存上限或没有进展时终止 → `TestHelperLimits`；插件内存上限 → `TestLimitMemory`（两项内存测试在 Linux 容器里跑）；主循环看门狗 → `TestWatchdog`；4 CPU、4 GiB 写在启动命令里 | “所有外部调用都有超时”只做了代码检查 |
+| 1A-C6 | 完成 | 坏镜像退回、接管后连不上控制面退回、正常升级，引擎启动时间不变 → `dind:Upgrade` | — |
+| 1A-D1 | 完成 | 四个调用、超时、版本号写在 `plugin-api.md`；调用和卡死处理 → `TestFakePlugin`。第 2 阶段只加了字段 | — |
+| 1A-D2 | 进行中 | 用 dgxa100、dgxh100、dgxh200 模拟库测 → `TestInventory`、`TestTopologyWithoutNVLink`、`TestHealth`、`TestXidEvents`、`TestXidEventsWithoutECC`、`TestMetricsAndAllocate`；5070 Ti、4090 D、4 × 5090 上与 `nvidia-smi` 一致，见 [S-01](../spikes/s01-go-nvml.md#真机结果) | 数据中心卡的 ECC、行重映射、NVLink、MIG |
+| 1A-D3 | 进行中 | CDI 见 S-02；没开 CDI 时退回按 UUID → `TestDriverRequestFallback`；5090 上容器只看到分配的卡，见 [S-02](../spikes/s02-device-injection.md#真机结果) | 真机上的 CDI 方式 |
+| 1A-E1 | 完成 | 进度和阶段上报 → `dind:Lifecycle`、`Download`；下令前先备好镜像和模型 → `dind:Commands`、`MultiNode`；镜像、模型、检查、创建、就绪、加入的超时 → `TestPhaseTimeout`（测共用的计时函数）；加载和就绪的真实超时 → `dind:PhaseTimeout` | — |
+| 1A-E2 | 完成 | 等价命令解析后与容器参数逐字段相等、无凭据、非特权、不自动重启、`/model` 只读 → `TestCommandMatchesContainer`；预览 → `TestPreview`；内置引擎默认都不带 `trust-remote-code` → `TestBuiltinCatalog`；策略拦截 → `TestPolicy` | — |
+| 1A-E3 | 完成 | 8 个副本不冲突、跳过被占用的 20002 → `dind:Ports`；启动时撞端口自动换 → `dind:Crash`；分布式端口 → `TestDistPorts` | — |
+| 1A-E4 | 完成 | 放行与拦截、重启后规则仍在、区间里有别的程序时不启用也不拦它 → `dind:Firewall`；引擎密钥 → `dind:Lifecycle`；真实网关能访问、绕过网关直连失败 → `TestE2EFlow` | — |
+| 1A-E5 | 完成 | 各类失败用假引擎复现并归类 → `TestFailures`；规则和 200 行上限 → `TestDiagnose`；节点上重试、放弃、不重试 → `dind:Crash`；被强制结束 → `dind:Offline`；真机上的显存不足、参数错误、被强制结束见 [S-04](../spikes/s04-engines.md#真机上测到的) | `host_oom` 只检查退出码 |
+| 1A-F1 | 完成 | 真实下载 Hugging Face 和 ModelScope → `dind:PublicSources`；按字节续传、进度、自定义源地址 → `dind:Download`；令牌走标准输入、授权失败、路径越界 → pytest 4 项 | — |
+| 1A-F2 | 完成 | 两个副本用同一模型时只有一个下载进程 → `dind:Download`；控制面错开排队 → `TestModelDownloadStagger`；空间不够时说明 → `TestFaultDiskFull` | — |
+| 1A-F3 | 完成 | 白名单、密码、限速、串接上游代理 → `TestProxy`；Xet 流量走代理是 S-03 实测 | — |
+| 1A-F4 | 完成 | sha256 和 git 哈希 → `TestVerifyFile`；损坏的缓存不再使用 → `TestCache`；下载后标为完整、提示来自第三方镜像站 → `dind:Download` | — |
+| 1A-F5 | 完成 | 缓存盘真的写到 88% 才清理，降到 75% 以下就停，先清最久未使用的，使用中、固定、热备的不动 → `dind:DiskWatermark`；无法确认时不删 → `TestCache`；镜像 → `TestImageCandidates`；使用中不能手动删 → `dind:Commands` | — |
+| 1A-F6 | 完成 | 固定和热备的不清理 → `dind:DiskWatermark`；没有副本的节点真实下载热备缓存 → `dind:StandbyAndAdapter`；默认多备一台、数量可改、节点失联时迁到有缓存的那台并再补一台 → `TestStandbyCache` | — |
+| 1A-F7 | 完成 | 导入、校验、直接部署 → `dind:Commands`；导入到共享目录，另一台不用再导入就能启动 → `dind:SharedImport`、`TestImportToSharedDir`；共享目录里的文件从不删除 → `TestImportedInSharedDir`；符号链接越界和重复版本被拒绝 → `TestImportSymlink` | 测试里用复制代替真实的 NFS |
+| 1A-G1 | 完成 | `TestParseErrorsNameTheLine`、`TestBuiltinCatalog` | — |
+| 1A-G2 | 完成 | `TestBuildArgs`、`TestEdges` | — |
+| 1A-G3 | 进行中 | 配置已写好，参数和指标名对过源码；内置的 vLLM、SGLang 在 5090（580 驱动）上部署并调用，vLLM 另测了两张卡，见 [S-04](../spikes/s04-engines.md#真机上测到的) | vLLM-Omni 的真机冒烟测试 |
+| 1A-G4 | 完成 | `TestDeriveImage`；`TestE2EDerivedImage`：真实构建、容器里能导入、第二个副本复用、失败归类、预览里可见 | apt 依赖没有真实构建过 |
+| 1A-H1 | 完成 | `TestPlaceRules`，每条规则一个用例；平台外占用从上报到避开 → `TestOtherMemory` | — |
+| 1A-H2 | 完成 | `TestWaitReason` | — |
+| 1A-H3 | 完成 | `TestPlacePicksAdjacentCards`、`TestResolveLayout` | — |
+| 1A-H4 | 完成 | `TestRollingUpdate*`、`TestSingleReplicaNeedsConfirmation`、`TestBrokenRevisionKeepsOldServing`；`TestE2EFlow` 更新期间请求零失败 | — |
+| 1A-H5 | 完成 | `TestNodeLost*`、`TestDeviceFaultMovesReplica`、`TestStalledReplicaRestartsOnOtherCards`；故障注入 NodeLost、CardDrop、EngineHang | — |
+| 1A-H6 | 完成 | `TestDrainNode`、`TestDrainAndMaintenance` | — |
+| 1A-I1 | 完成 | 独立运行、订阅、落盘、重启后按快照转发 → `TestRunWithControlPlane`；数据库也停掉、网关重启、错误密钥得 401 → `TestFaultControlPlaneDown` | 端到端那条是现有套件，我这次没有重跑 |
+| 1A-I2 | 完成 | 请求体、表单、查询参数 → `TestEndpoints`、`TestParseJSON`、`FuzzParseJSON`、`TestParseForm`、`TestWebSocket`；`/v1/models` 由网关回答 → `TestEndpoints` | — |
+| 1A-I3 | 完成 | 没声明的路径和 `/flush_cache` 等管理接口都被拒绝，到引擎的请求为 0 → `TestAllowList` | — |
+| 1A-I4 | 完成 | 权重 → `TestWeights`；最少在途 → `TestLeastInflight`；WebSocket 固定副本 → `TestWebSocket` | 第 2 阶段改为按负载选，见 2-D4 |
+| 1A-I5 | 完成 | 被动摘除、10 秒后只放一个探测 → `TestEjectAndRetry`；主动 → `TestNotReady`；卡死 → `TestStalledReplicaRestartsOnOtherCards`、`TestFaultEngineHang`；失联后迁移 → `TestNodeLossMigratesReplicas` ；停掉节点后 13.4 秒标为失联，同一轮调和里就通知网关摘除 → `TestFaultNodeLost` | — |
+| 1A-I6 | 完成 | 何时重试、最多 2 次 → `TestRetryLimits`、`TestRetryOtherDeployment`；两种时限 → `TestTimeouts`（用缩短的时限）；调用方断开后引擎立刻停 → `TestLeastInflight` | — |
+| 1A-I7 | 完成 | 与直连逐字节比对 → `TestStreamIdentical`；去掉多出的用量块 → `TestSSEFilter`；不攒着发 → `TestStreamNotBuffered` | 比对的是假引擎的输出 |
+| 1A-I8 | 完成 | 限定服务、过期、错误密钥 → `TestAuth`；转发带引擎密钥、去掉调用方密钥 → `TestEndpoints`；只存哈希、明文只返回一次 → `TestApiKeyShownOnce` | — |
+| 1A-I9 | 完成 | 按密钥、服务、分钟汇总 → `TestEndToEnd`；断线重发不重复 → `TestRecorder`；按天分区、默认留 7 天 → `TestTrafficShapeRetention` | — |
+| 1A-I10 | 完成 | 2,000 并发流式，三轮合计：每个 token 额外 p99 3.07 毫秒，首 token 1.72 毫秒，零错误，0.6 核、314 MiB；报告见 [S-05](../spikes/s05-gateway-baseline.md) | 三个进程在同一台机器上；单轮有一次首 token 5.18 毫秒 |
+| 1A-J1 | 进行中 | 假设备插件注入每种故障各走一遍全流程：Xid、不可纠正的 ECC 迁走并等手动恢复，两种降级不迁走也不再放新副本 → `TestFaultDevices`；掉卡 → `TestFaultCardDrop`；插件卡死 → `TestFaultPluginHang`；ECC、行重映射、NVLink、PCIe、降频的判断 → `TestHealth`、`TestXidEvents`（模拟库） | 真机 |
+| 1A-J2 | 完成 | 判定 → `TestStall`；假引擎卡死后上报，节点代理不擅自停 → `dind:Metrics`；摘除并重启 → `TestFaultEngineHang` | — |
+| 1A-J3 | 进行中 | 设备、节点、副本、引擎指标，令牌认证，标签，无密钥泄漏；平时 5 秒、压测期间 1 秒的间隔 → `dind:Metrics`；换算 → `TestEngineValues` | 15 秒和 30 秒两档间隔没有断言；RDMA 网卡状态随盘点每分钟更新一次，不是 15 秒；真机数值 |
+| 1A-J4 | 完成 | `TestNearLimitAndWebhook`、`TestEventStreamScope` | — |
+| 1A-K1 | 完成 | 登录：“登录”三条；导航：“在页面之间切换”；状态为图标加文字：看过截图；构建 `pnpm build`；嵌入 Go 程序：`go build ./...`。2026-12-24 换成 shadcn/ui（[ADR 0006](../adr/0006-console-on-shadcn-ui.md)）：分页、搜索、未保存拦截、两级菜单 → `lists.test.tsx`；浅色、深色、390px 宽、1280×560 看过截图；构建产物在控制面的 CSP 下没有违规 | 数据来自假控制面，没有接真实控制面看过 |
+| 1A-K2 | 完成 | 方案 A：“在页面之间切换”、“密码不对时说明原因，登录后保存令牌”（检查待处理标题）；2026-12-24 按新样板重排，1690×865 下一屏看完 | — |
+| 1A-K3 | 完成 | 分流、负载均衡方式：“服务：可以分流到 LoRA，并按引擎负载选副本”；调用代码：`lib.test.ts` | — |
+| 1A-K4 | 完成 | `deployment.test.tsx`：7 个启动阶段、更新进度、五个标签页逐项断言；诊断卡片和一键重试在 `app.test.tsx` | 数据来自假控制面；日志的 WebSocket 是替身 |
+| 1A-K5 | 完成 | “识别失败不拦截；算卡数；实时预览；直接填镜像”；密钥隐藏由服务端 `noLeaks` 检查 | — |
+| 1A-K6 | 完成 | `models.test.tsx`：列表、缓存分布、下载任务、添加、导入、预热、固定、删除、文件清单和 sha256 | 数据来自假控制面 |
+| 1A-K7 | 完成 | `nodes.test.tsx`：添加节点、盘点、每张卡、缓存、验收、连通性、生效配置及来源、失联倒计时 | 数据来自假控制面 |
+| 1A-K8 | 完成 | “新增引擎版本复制上一版，只改镜像”；列表能打开 | — |
+| 1A-K9 | 完成 | `playground.test.tsx`：对话、语音识别、语音合成、处理它的副本、旁边的代码；密钥的创建、吊销、最近使用；明文只显示一次在 `app.test.tsx` | 没有真正播放合成的音频 |
+| 1A-L1 | 进行中 | 加速卡、注入容器、Fabric Manager（由插件报告）、端口、时间、磁盘、控制面、防火墙逐项造故障，都停止加入并给出修复办法；检查不留下防火墙规则；端口区间被占时换一段 → `dind:Check`、`TestSuggestPorts`、`TestJoinRules`；内核和 Docker 版本 → `TestPreflightVersions` | `memlock` 受限造不出来；Container Toolkit、Fabric Manager 的真实判断要真机 |
+| 1A-L2 | 完成 | 各项结果齐全，网关反向访问节点 → `TestE2EConnectivity`；镜像仓库凭据有效、无效 → `dind:Registry`；真实模型源 → `dind:PublicSources` | — |
+| 1A-L3 | 进行中 | 加速卡健康、磁盘、网络四项里的三项能运行 → `dind:Commands` | 单机 nccl-tests 在用例里是跳过的，要真机 |
+| 1A-M1 | 完成 | `test/e2e/offline.sh` 用 `install.sh` 从零装好并打印地址和初始密码 | — |
+| 1A-M2 | 进行中 | [安装文档](../guide/install.md)；安装命令由 `offline.sh` 原样执行过 | 没有人在真机上照着文档从零装过 |
+| 1A-M3 | 进行中 | `docs/guide` 五篇 | 示例里的真实模型没有在显卡上跑过 |
+| 1A-M4 | 进行中 | README 已写 | 对比结论和 U1–U6 实测数据为空 |
+| 1A-N1 | 进行中 | 步骤写在 [易用性测试](../dev/usability-tests.md) | 真机实测 |
+| 1A-N2 | 完成 | `make faults`：KillAgent、ControlPlaneDown、DiskFull、PluginHang、DockerRestart、CardDrop、EngineHang、NodeLost 全部通过；请求零失败，NodeLost 在 15.4 秒判定失联 | 用的是假引擎、假设备 |
+| 1A-N3 | 搁置 | — | 需要连续 72 小时的环境 |
+| 1A-N4 | 完成 | `TestScale`（规模超过 20 节点、160 卡、100 副本，见 1B-14） | — |
+| 1A-N5 | 待开始 | — | 等项目负责人确认 |
+
+## 第 1b 阶段
+
+| 编号 | 状态 | 怎么验证的 | 还差什么 |
+|---|---|---|---|
+| 1B-01 | 完成 | 仓库、路径、远程代码、写错的策略会报错 → `TestPolicy`；策略是节点本地文件，协议里没有修改它的指令；启动前拒绝并说明 → `dind:Commands`；没有任何代码能开启特权模式，容器配置断言在 `launch_test.go`；引擎目录默认关闭、拒绝错误签名和改过的内容、确认后才生效 → `TestCatalogRefresh` | — |
+| 1B-02 | 完成 | `noLeaks` 扫描接口、修订、事件、诊断；`TestE2ESecrets` 让引擎把凭据打进日志再扫描，并验证轮换后新副本用新值 | — |
+| 1B-03 | 完成 | 网关内置 TLS、换证书不重启、换坏了用旧的、已有连接不断 → `TestTLSReload`<br>控制台和管理接口用企业证书、换证书不重启、节点仍按内部 CA 校验 → `TestCustomCertificate` | — |
+| 1B-04 | 完成 | 见 verify-main；页面：“角色”两条<br>`TestPermissions` 逐个接口核对三种角色；密钥归属人、有效期由 `TestEndToEnd` 和网关测试覆盖 | — |
+| 1B-05 | 完成 | 见 verify-main；导出：“导出 CSV 带令牌和筛选条件”<br>`TestPermissions` 逐个修改接口检查都有审计记录；`TestAuditIsAppendOnly` | — |
+| 1B-06 | 完成 | 超限返回 429、`max_inflight_exceeded`、`Retry-After` → `TestMaxInflight`；断开控制面后平分 → `TestLimitsOffline` | 标准写的是“按实例数平分”。现在连着控制面时共享计数，断开后才平分 |
+| 1B-07 | 完成 | `TestBackupRestore`、`TestCLI`、`TestE2EBackupRestore`（真实引擎不被误停） | — |
+| 1B-08 | 完成 | 从需要登录、用私有 CA 的内部仓库实际拉取改写后的镜像，等价命令显示实际地址，凭据不泄漏 → `dind:Registry`；改写规则、凭证匹配 → `TestRewriteImage`、`TestRegistryAuth` | — |
+| 1B-09 | 完成 | `test/e2e/offline.sh`：没有外网的机器，用安装包装好、导入模型、部署并调用，170 秒（U10） | 用的是假引擎；没在真机上做过 |
+| 1B-10 | 完成 | 推送重试：`TestNearLimitAndWebhook`、`TestChannelsDeliverAndRetry`；日志轮转见 verify-main<br>webhook 重试：`TestNearLimitAndWebhook`、`TestChannelsDeliverAndRetry`；日志轮转写在 compose 和节点启动命令里 | — |
+| 1B-11 | 进行中 | 策略见 [版本兼容](../dev/compatibility.md)；`TestMigrateFromPhase1` | 0.1.0 之前没有“上一版”，组合测试从 0.2.0 开始才有意义 |
+| 1B-12 | 完成 | 四页能打开；审计日志服务端分页 → 服务端 `TestEndToEnd`、页面 `lists.test.tsx`；导出 CSV；按角色禁用：“角色”两条、`lib.test.ts` 权限表 | 用户的创建、停用没有页面测试，服务端有 |
+| 1B-13 | 进行中 | `tools/scan.sh` 生成 SBOM 并扫描，见 [漏洞记录](../dev/vulnerabilities.md) | 还没有发过版 |
+| 1B-14 | 完成 | 见下方“规模测试” | 网关 p99 见 1A-I10 |
+| 1B-15 | 进行中 | [威胁模型](../dev/threat-model.md)，五类风险各有测试或措施 | 等项目负责人评审 |
+| 1B-16 | 待开始 | — | 等项目负责人确认 |
+
+## 第 2 阶段
+
+| 编号 | 状态 | 怎么验证的 | 还差什么 |
+|---|---|---|---|
+| 2-A1 | 完成 | `TestPlaceGroup`、`TestSpreadByLabel`、`TestWaitReason` | — |
+| 2-A2 | 完成 | 全部准备好才启动、0 号先起、参数进等价命令 → `dind:MultiNode`、`TestMultiNodeAndBudget`、`TestGroupReplica` | — |
+| 2-A3 | 完成 | 任一成员卡死后整组换新 → `dind:GroupStall`；成员失败只上报、不自行重启，下一代整组重来 → `dind:MultiNode`；断线时同样 → `dind:GroupOffline`；整组重启 → `TestGroupReplica`；节点失联 → `TestGroupMovesWhenNodeLost` | — |
+| 2-A4 | 进行中 | 网卡、RDMA、环境变量 → `TestCommConfig`、`TestNCCLEnv`、`TestRDMANics`、`TestRDMAFiles`；端口互放、对外关闭 → `dind:MultiNode` | 真实 RDMA 流量 |
+| 2-A5 | 进行中 | `cpuset-cpus`、`cpuset-mems` → `TestCpuset`；按标签分散 → `TestSpreadByLabel` | 真实多 NUMA 机器 |
+| 2-A6 | 完成 | `TestBigReplicaNotStarved`、`TestPriorityAndReservationLimit` | — |
+| 2-A7 | 进行中 | 计划 → `TestPlanCommTest`；放行、运行、读带宽、清理、收回放行 → `dind:CommTest`；写基线 → `TestCommTest`；真实 Open MPI 与 sshd 在两个容器里手工跑通一次，`all_reduce_perf` 是假的 | 真机 nccl-tests 带宽；U9 |
+| 2-B1 | 完成 | OIDC：`TestOidcLogin`、`TestSSOLogin`；LDAP：`TestLdapLogin`；映射：`TestMapGroups`；设置检查：`TestIdentitySettingsAreChecked`；页面：“单点登录”四条、“保存用户组映射” | 没有接过真实的身份系统 |
+| 2-B2 | 完成 | 隔离：`TestProjectScope`、`TestEventStreamScope`；配额与原因：`TestQuotaWaits`、`TestQuotaRollingUpdate`、`TestQuotaSharedCard`、`TestQuotaLetsReplacementThrough`；升级：`TestMigrateFromPhase1`；页面：“项目”四条 | — |
+| 2-B3 | 完成 | 限定资源池：`TestPoolLimitsNodes`；配置层级：`TestQuotaAndPoolsInCluster`；自己的网关：`TestPoolGateway` | — |
+| 2-B4 | 完成 | 两个网关：每分钟 200 个放行 200–205；4,000 token 用掉 4,128–4,224；项目上限 60 放行 60–61，另一项目 160 个全过；小上限 10 放行 10；会话上限 4 放行 4；断开后各放行 50（上限 100）→ `TestSharedLimits`，另有 `TestLimits`、`TestLimitsOffline` | 高并发加长输出时，token 上限可能超出更多，没有测；各网关时钟要同步 |
+| 2-B5 | 进行中 | 格式：`TestRobotMessages`、`TestComposeIsBounded`；邮件：`TestSendMail`；重试：`TestChannelsDeliverAndRetry`；外送：`TestLogSinks`、`TestSyslogTLSAndFailure`；页面：“推送渠道”“日志外送” | 没有往真实的企业微信、钉钉、飞书、Loki 发过 |
+| 2-C1 | 完成 | 依次启动 → `dind:Shared`、`TestStartLock`；超预算告警 → `dind:Shared`、`TestOverBudget`；预算换算 → `TestMemoryFraction`；95% 上限 → `TestSharedCard`；不能限制显存时要确认 → `TestSharedNeedsConfirm`；5090 上按进程读显存、平台外占用与 `nvidia-smi` 一致，避开被占的卡，超预算有告警；vLLM 和 SGLang 同时跑在一张 5090 上，加压 40 秒 833 次全部成功，见 [S-04](../spikes/s04-engines.md#真机上测到的)；额外显存 → `TestMemoryOverhead`、`TestPreviewAndEnvChecks`，真机上 SGLang 不再超预算 | 只在 RTX 5090、小模型上测过；换模型或关掉图捕获时，SGLang 的额外显存可能要调 |
+| 2-C2 | 完成 | 按会话数选、满了立即拒绝 → `TestSessionBalanceAndLimit`；滚动更新不断、到时限先通知 → `TestSessionsSurviveRollout`、`TestDrainSessions`；通知不打断消息 → `TestFrameBoundary` | 真实语音模型属于 2-C5 |
+| 2-C3 | 完成 | 过期、篡改、换服务、换接口、停用密钥都被拒绝，日志没有令牌 → `TestClientSecrets` | 签发后不能单独作废一个令牌，只能停用密钥 |
+| 2-C4 | 进行中 | 上传、查看、删除、落盘是密文、副本重启后补上、谁上传谁使用 → `TestVoiceLifecycle`、`TestVoices`；S3 → 签名对过 AWS 公开的 3 个例子，用 MinIO 实测存、取、删、错误密钥 | 真实 vLLM-Omni 没有注册过音色；没有连过 AWS；不检查音频时长 |
+| 2-C5 | 搁置 | — | 需要 NVIDIA 机器和真实语音模型 |
+| 2-D1 | 完成 | 见文末“压测逐条” | 真卡；语音两个工具没有经过节点代理和网关跑过；没有内置对话数据集（设计提到，完成标准没有要求） |
+| 2-D2 | 完成 | **生成档案**：`TestBenchmark`（端到端）、`TestBenchmarkAuto`（控制面）。**键变化时过期**：`TestConfigKey`（端口、密钥、代理、修订号不影响；参数、环境变量、镜像、引擎版本、模型版本、卡数影响）、`TestProfileExpires`、`TestBenchmarkAuto`（改 `--max-num-seqs` 后标为过期并写明原因）。**瓶颈判断**：`internal/bench` 的表驱动测试覆盖设计表的各行；端到端得出“显存和算力都没用满，却已经压不上去”，与假引擎限并发 4 一致。**回归对比**：`TestCompare`、`TestBenchmarkControls` | “显存满”“算力满”两种瓶颈只用构造的数据验证，没有真实引擎的数据 |
+| 2-D3 | 完成 | **余量**：`TestHeadroom`（空闲 100%、一半 50%、超载 −50%、压测中的副本不算、没有档案时不显示）、`TestBenchmarkAuto`（部署上有余量）。**几个副本、放在哪里**：`TestAdvice`（含放不下、改安全系数、不占用资源）；端到端给出“再加 2 个副本，可以放在 node1 的卡 1；node2 的卡 1”。**趋势**：`TestDaysToLimit` | 7 天趋势只用构造的数据验证 |
+| 2-D4 | 完成 | P95 首 token，轮询 / 按负载，毫秒：长请求 2% 252/7.9，3% 342/7.4，5% 201/3.8，10% 304/201，20% 174/102 → `TestLeastLoadBeatsRoundRobin`（自动测试只跑 3% 那组） | 假引擎的提示词处理是串行的，真实引擎的差距会不同 |
+| 2-E1 | 完成 | 拒绝旧主指令 → `TestTerm`；换主 0.3–0.6 秒接上 → `TestFailover`（跑 5 次）；多地址加入 → `TestJoinServers`；30 秒内接管 → `TestHAFailover`<br>换地址约 0.7 秒；拒绝旧主，重启后仍拒绝；纪元变了重新记 → `TestServerFailover`、`TestNextServer`；快照带上全部控制面地址 → `TestSharedLimits`<br>`TestLeaderFailover`、`TestLeaderLosesDatabase`；`make ha`：杀掉主实例，约 1–2 秒接管，请求零失败，连跑 4 次通过 | 选主较慢时会等现有的重连退避，可能到 15 秒以上 |
+| 2-E2 | 进行中 | [高可用文档](../guide/ha.md)；`make ha` 演练数据库主备切换；S3 见 `TestS3` | S3 只对假服务测过 |
+| 2-F1 | 进行中 | 两个接口可用、统计用量 → `TestMessages`、`TestCacheUsageAndSchemaUsage`；回到原副本 → `TestResponsesSticky` 和 Agents SDK 实测 | 没接过真实引擎。vLLM 默认不保存历史，要设 `VLLM_ENABLE_RESPONSES_API_STORE=1`；取回、取消已存的回答不支持 |
+| 2-F2 | 完成 | **按模型推荐**：`internal/catalog` 的 `TestRecipes`（12 个仓库名）。**只预填、不拦截**：`TestRecipeSuggested`（识别结果带配方；部署用的仍是用户自己的参数，不同也能部署）。**配方是数据**：`catalog/recipes/llm.yaml` | 解析器名字只对照过 vLLM v0.35.0 和 SGLang v1.0.1 的源码，没有跑过这些模型 |
+| 2-F3 | 进行中 | 每个适配器只读挂载、缺一个就不启动、预览一致 → `TestAdapters`；缓存和本地两种来源、引擎列出两个适配器、使用中不能删（重启节点代理后也一样）、停用后能删 → `dind:Adapters`；作为服务目标 → `TestLoRA`<br>多个适配器、固定版本并下载、各自作为目标 → `TestLoRA`、`TestAdapters`<br>适配器走真实下载 → `dind:StandbyAndAdapter` | 没有在真实引擎上加载过适配器 |
+| 2-F4 | 进行中 | `test/compat`，20:16 重跑：Agents SDK 0.29.0 共 9 项、Claude Code 2.1.355 共 2 项、Dify 官方插件 0.0.93 共 7 项，全部通过 | 整套 Dify（1.21.0）没有跑，步骤在 `test/compat/README.md` |
+| 2-G1 | 进行中 | 切片识别 → `TestMIG`（模拟库）；切片上报、整卡拒绝、只给单卡 → `dind:MIG`、`TestMIGMerge` | 真机，包括 `nvidia.com/gpu=MIG-<UUID>` 注入 |
+| 2-G2 | 完成 | `TestWarmStandby`；热备缓存不清理由 `TestCache` 覆盖 | — |
+| 2-G3 | 完成 | 沿用升级和退回 → `dind:Upgrade`；分批和确认 → `TestStagedUpgrade`<br>`TestStagedUpgrade`：第一批、确认、其余；`TestUpgradeStopsOnFailure`：失败后停下；升级期间 137 个请求零失败，引擎不重启 | — |
+| 2-G4 | 进行中 | arm64 镜像全程使用；amd64 镜像已构建，节点代理、下载器、NVIDIA 插件在模拟环境里能启动 | 没有在真实 x86 机器和麒麟、统信、openEuler 上测过 |
+
+## 压测逐条
+
+| 完成标准 | 怎么验证的 |
+|---|---|
+| 自动找上限 | 端到端：并发 1 → 2 → 4 → 8 → 6 → 5 → 复测 4，安全容量是并发 4。假引擎同时只处理 4 个请求，结果相符。每秒 10.2 个请求，首 token P95 26 ms；并发 8 时吞吐不变，首 token P95 420 ms |
+| 固定请求率 | 端到端：要求每秒 5 个，实测 5.15 个 |
+| 固定并发 | `TestBenchmarkControls`；端到端 `TestBenchmarkCancel` 用这个模式启动 |
+| 合成负载、线上流量形状 | 端到端各跑一次。流量形状用的是前一次压测期间网关记下的线上请求 |
+| 每档的各列 | 端到端每档都有；`TestSummarize` 核对口径，`TestBenchmarkAuto` 核对没有空列 |
+| 可以取消 | 端到端 `TestBenchmarkCancel`：真实容器运行中取消，120 毫秒停下，没有残留容器和文件，副本恢复 |
+| 副本先摘出 | 端到端：两次压测期间 850 个线上请求，0 个失败。`TestBenchmarkAuto`：压测流量不进用量和流量形状，临时密钥结束后返回 401 |
+| 中断 | `TestBenchmarkInterrupted`（副本重启）；`TestBenchmarkAfterRestore`（恢复备份或重启后，库里“进行中”的压测标为失败） |
+| 权限 | `TestBenchmarkInterrupted`：别的项目的人看不到、不能操作 |
+
+### 三个压测工具
+
+| 工具 | 实际跑过什么 | 结果 |
+|---|---|---|
+| GuideLLM v0.9.0，官方镜像 | 对话：端到端；向量：直接对假引擎 | 对话见上；向量 143 个请求，0 出错 |
+| vLLM v0.35.0，官方 CPU 镜像 | 识别、重排：直接对假引擎 | 各 30 个请求，0 出错，结果都用我们的代码解析并重算过 |
+| vLLM-Omni v0.34.0，**不是官方镜像** | 合成：在 vLLM 镜像里装同版本的 Python 包，直接对假引擎 | 10 个请求，0 出错，已解析。官方镜像压缩后 14.5 GB，没有下载 |

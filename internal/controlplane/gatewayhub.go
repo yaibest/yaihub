@@ -1,0 +1,573 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controlplane
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/catalog"
+	"github.com/yaibest/yaihub/internal/pb"
+	"github.com/yaibest/yaihub/internal/store"
+	"github.com/yaibest/yaihub/internal/wire"
+)
+
+// marshalStable 给出稳定的编码，用于判断内容有没有变化。
+func marshalStable(m proto.Message) ([]byte, error) {
+	return proto.MarshalOptions{Deterministic: true}.Marshal(m)
+}
+
+// gatewayHub 管理网关连接，推送快照，接收用量。
+type gatewayHub struct {
+	pb.UnimplementedGatewayServiceServer
+	s       *Server
+	version atomic.Int64
+	limits  *limitBook
+
+	mu    sync.Mutex
+	conns map[string]*gatewayConn
+	views map[string]*gatewayView // 资源池 → 发给它的网关的快照；空名字是共用网关
+}
+
+type gatewayView struct {
+	snapshot *pb.GatewaySnapshot
+	content  []byte
+}
+
+type gatewayConn struct {
+	id   string
+	pool string
+	out  chan *pb.GatewayUpdate
+	stop context.CancelFunc
+
+	mu       sync.Mutex
+	inflight map[string]int32
+	sessions map[string]int32 // 按副本
+	services map[string]int32 // 按服务
+	probes   map[string]chan *pb.ProbeResult
+}
+
+func newGatewayHub(s *Server) *gatewayHub {
+	h := &gatewayHub{s: s, limits: newLimitBook(), conns: map[string]*gatewayConn{}, views: map[string]*gatewayView{}}
+	h.version.Store(time.Now().UnixMilli()) // 重启后仍然比之前的大
+	return h
+}
+
+// inflight 汇总全部网关上报的在途请求数。
+func (h *gatewayHub) inflight() (map[string]int, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string]int{}
+	for _, c := range h.conns {
+		c.mu.Lock()
+		for k, v := range c.inflight {
+			out[k] += int(v)
+		}
+		c.mu.Unlock()
+	}
+	return out, len(h.conns)
+}
+
+// sessions 汇总全部网关的实时会话数，按副本和按服务。
+func (h *gatewayHub) sessions() (replicas, services map[string]int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	replicas, services = map[string]int{}, map[string]int{}
+	for _, c := range h.conns {
+		c.mu.Lock()
+		for k, v := range c.sessions {
+			replicas[k] += int(v)
+		}
+		for k, v := range c.services {
+			services[k] += int(v)
+		}
+		c.mu.Unlock()
+	}
+	return replicas, services
+}
+
+// tokenKey 是短期令牌的签名密钥。由网关令牌推出，所有控制面实例和网关得到的都一样。
+func (h *gatewayHub) tokenKey() []byte {
+	m := hmac.New(sha256.New, []byte(h.s.gatewayToken))
+	m.Write([]byte("realtime client secrets"))
+	return m.Sum(nil)
+}
+
+// closeAll 在退下主实例时断开全部网关。
+func (h *gatewayHub) closeAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.conns {
+		c.stop()
+	}
+	h.views = map[string]*gatewayView{} // 可能已经过时，等下一个任期重新生成
+}
+
+// Sync 处理网关的双向流。
+func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.GatewayUpdate]) error {
+	term := h.s.term()
+	if term == nil {
+		return errNotLeader
+	}
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	defer context.AfterFunc(term.ctx, cancel)()
+	md, _ := metadata.FromIncomingContext(ctx)
+	auth := strings.Join(md.Get("authorization"), "")
+	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+h.s.gatewayToken)) != 1 {
+		return status.Error(codes.Unauthenticated, "网关令牌不正确；请检查网关能否读到控制面数据目录里的 gateway/token")
+	}
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	hello := first.GetHello()
+	if hello == nil || hello.Id == "" {
+		return status.Error(codes.InvalidArgument, "第一条消息应为 GatewayHello")
+	}
+	if hello.Protocol < wire.MinProtocol || hello.Protocol > wire.Protocol {
+		return status.Errorf(codes.FailedPrecondition, "网关的协议版本是 %d，控制面支持 %d–%d；请让两边的版本一致", hello.Protocol, wire.MinProtocol, wire.Protocol)
+	}
+	addrs := slices.Clone(hello.Addresses)
+	if p := peerHost(ctx); p != "" && !slices.Contains(addrs, p) {
+		addrs = append(addrs, p)
+	}
+	if hello.Pool != "" {
+		if err := checkNames(ctx, h.s.db, "资源池", "pools", []string{hello.Pool}); err != nil {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+	if _, err := h.s.db.Exec(ctx, `INSERT INTO gateways (id, addresses, version, pool) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET addresses=excluded.addresses, version=excluded.version, pool=excluded.pool, last_seen=now()`, hello.Id, addrs, hello.Version, hello.Pool); err != nil {
+		return status.Error(codes.Unavailable, "数据库不可用")
+	}
+	c := &gatewayConn{id: hello.Id, pool: hello.Pool, out: make(chan *pb.GatewayUpdate, 64), stop: cancel, inflight: map[string]int32{}, probes: map[string]chan *pb.ProbeResult{}}
+	h.mu.Lock()
+	old := h.conns[c.id]
+	h.conns[c.id] = c
+	if v := h.views[c.pool]; v != nil {
+		c.out <- &pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Snapshot{Snapshot: v.snapshot}}
+	}
+	h.mu.Unlock()
+	if old != nil {
+		old.stop()
+	}
+	defer func() {
+		h.mu.Lock()
+		if h.conns[c.id] == c {
+			delete(h.conns, c.id)
+		}
+		h.mu.Unlock()
+		h.s.wake()
+	}()
+	slog.Info("网关已连接", "gateway", c.id, "version", hello.Version, "addresses", addrs)
+	h.s.wake() // 网关数量和放行地址变了
+	limits := h.limits.join(c.id)
+	defer h.limits.leave(limits)
+	go func() {
+		for {
+			var m *pb.GatewayUpdate
+			select {
+			case <-ctx.Done():
+				return
+			case <-limits.kick:
+				m = &pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Limits{Limits: h.limits.take(limits)}}
+			case m = <-c.out:
+			}
+			// 同一条消息会发给多个网关，不能直接改它。
+			if stream.Send(&pb.GatewayUpdate{Kind: m.Kind, FencingToken: term.fencing, Epoch: h.s.epoch.Load()}) != nil {
+				cancel()
+				return
+			}
+		}
+	}()
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	go func() { // 网关至少每 5 秒上报一次；太久没有消息就断开，让它重连
+		for t := time.NewTicker(5 * time.Second); ; {
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+				h.limits.expire(time.Now())
+				if time.Since(time.Unix(0, last.Load())) > 20*time.Second {
+					cancel()
+				}
+			}
+		}
+	}()
+	for {
+		m, err := stream.Recv()
+		if err != nil {
+			slog.Info("网关连接断开", "gateway", c.id, "err", err)
+			return nil
+		}
+		last.Store(time.Now().UnixNano())
+		switch k := m.Kind.(type) {
+		case *pb.GatewayMessage_Stats:
+			c.mu.Lock()
+			c.inflight, c.sessions, c.services = k.Stats.Inflight, k.Stats.Sessions, k.Stats.ServiceSessions
+			c.mu.Unlock()
+			h.limits.report(limits, k.Stats)
+		case *pb.GatewayMessage_Usage:
+			if err := h.s.saveUsage(ctx, k.Usage); err != nil {
+				slog.Error("保存用量失败，网关会重发", "err", err)
+				continue
+			}
+			c.send(&pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Ack{Ack: &pb.UsageAck{BatchId: k.Usage.BatchId}}})
+		case *pb.GatewayMessage_Probe:
+			c.mu.Lock()
+			ch := c.probes[k.Probe.Id]
+			c.mu.Unlock()
+			if ch != nil {
+				select {
+				case ch <- k.Probe:
+				default:
+				}
+			}
+		}
+	}
+}
+
+func (c *gatewayConn) send(m *pb.GatewayUpdate) {
+	select {
+	case c.out <- m:
+	case <-time.After(5 * time.Second):
+		c.stop()
+	}
+}
+
+// push 在内容变化时把快照推给网关。资源池自己的网关只拿到这个池的部分。
+func (h *gatewayHub) push(w *World, full *pb.GatewaySnapshot) error {
+	h.mu.Lock()
+	pools := map[string]bool{"": true}
+	for _, c := range h.conns {
+		pools[c.pool] = true
+	}
+	h.mu.Unlock()
+	for pool := range pools {
+		snap := poolSnapshot(full, w, pool)
+		content, err := marshalStable(snap)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		if v := h.views[pool]; v != nil && bytes.Equal(content, v.content) {
+			h.mu.Unlock()
+			continue
+		}
+		snap = proto.CloneOf(snap)
+		snap.Version = h.version.Add(1)
+		h.views[pool] = &gatewayView{snap, content}
+		var conns []*gatewayConn
+		for _, c := range h.conns {
+			if c.pool == pool {
+				conns = append(conns, c)
+			}
+		}
+		h.mu.Unlock()
+		for _, c := range conns {
+			c.send(&pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Snapshot{Snapshot: snap}})
+		}
+	}
+	return nil
+}
+
+// probe 请每个网关反向测试一个地址。
+func (h *gatewayHub) probe(ctx context.Context, addr string) []api.CheckResult {
+	h.mu.Lock()
+	conns := make([]*gatewayConn, 0, len(h.conns))
+	for _, c := range h.conns {
+		conns = append(conns, c)
+	}
+	h.mu.Unlock()
+	const what = "网关 → 本节点"
+	if len(conns) == 0 {
+		return []api.CheckResult{{Name: what, Target: addr, Message: "没有网关连接到控制面，无法测试", Fix: "请确认网关进程正在运行"}}
+	}
+	out := make([]api.CheckResult, len(conns))
+	var wg sync.WaitGroup
+	for i, c := range conns {
+		wg.Go(func() {
+			id, ch := wire.ReplicaID(), make(chan *pb.ProbeResult, 1)
+			c.mu.Lock()
+			c.probes[id] = ch
+			c.mu.Unlock()
+			defer func() {
+				c.mu.Lock()
+				delete(c.probes, id)
+				c.mu.Unlock()
+			}()
+			c.send(&pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Probe{Probe: &pb.ProbeRequest{Id: id, Address: addr}}})
+			r := api.CheckResult{Name: what, Target: c.id + " → " + addr}
+			select {
+			case p := <-ch:
+				r.Ok, r.Message = p.Ok, p.Message
+				if p.Ok {
+					r.Value, r.Unit = p.LatencyMs, "ms"
+				}
+			case <-time.After(10 * time.Second):
+				r.Message = "网关 10 秒内没有返回结果"
+			case <-ctx.Done():
+				r.Message = "已取消"
+			}
+			if !r.Ok {
+				r.Fix = "请检查节点的数据面地址是否填对，以及网关到节点的副本端口区间是否被防火墙或安全组拦住"
+			}
+			out[i] = r
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+func duration(s string) int64 {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0
+	}
+	return d.Milliseconds()
+}
+
+// gatewayFeatures 填写副本里来自引擎版本和部署的能力：会话上限、适配器、指标名、音色接口。
+func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) error {
+	x.Generation, x.MaxSessions = int32(r.Generation), int32(rev.Spec.MaxSessions) //nolint:gosec // 已校验上限
+	for _, a := range rev.Spec.Adapters {
+		m, err := catalog.AdapterModel(&rev.Engine, served, a.Name)
+		if err != nil {
+			return err
+		}
+		if x.AdapterModels == nil {
+			x.AdapterModels = map[string]string{}
+		}
+		x.AdapterModels[a.Name] = m
+	}
+	if m := rev.Engine.Metrics; m.Path != "" {
+		x.Metrics = &pb.GwMetrics{Path: m.Path, Waiting: m.Map[catalog.MetricWaiting], Running: m.Map[catalog.MetricRunning]}
+	}
+	if v := rev.Engine.Voices; v != nil {
+		x.VoiceApi = &pb.GwVoiceApi{Path: v.Path, List: v.List, NameField: v.Form[catalog.VoiceName], AudioField: v.Form[catalog.VoiceAudio], ConsentField: v.Form[catalog.VoiceConsent], TextField: v.Form[catalog.VoiceText]}
+	}
+	return nil
+}
+
+// buildSnapshot 从集群状态生成网关快照。
+func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), TokenKey: s.gateways.tokenKey()} //nolint:gosec // 数量很小
+	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range svcs {
+		g := &pb.GwService{Name: v.Name, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing}
+		for _, t := range v.Spec.Targets {
+			g.Targets = append(g.Targets, &pb.GwTarget{Deployment: t.Deployment, Weight: int32(t.Weight), Adapter: t.Adapter}) //nolint:gosec // 权重已校验上限
+		}
+		snap.Services = append(snap.Services, g)
+	}
+	byDep := w.byDeployment()
+	for _, d := range w.Deployments {
+		g := &pb.GwDeployment{Name: d.Name}
+		for _, r := range byDep[d.Name] {
+			if r.gone || r.Standby || (r.State != api.ReplicaRunning && r.State != api.ReplicaDraining) {
+				continue
+			}
+			rev := d.Revisions[r.Revision]
+			if rev == nil {
+				continue
+			}
+			x := &pb.GwReplica{Id: r.ID, Index: int32(r.Index), State: "ready", Paths: catalog.Paths(&rev.Engine)} //nolint:gosec // 编号很小
+			if r.State == api.ReplicaDraining {
+				x.State = "draining"
+			} else if s.bench.held(r.ID) {
+				x.State = "benchmark"
+			}
+			if r.State == api.ReplicaDraining && r.DrainDeadline != nil {
+				x.DrainDeadlineUnixMs = r.DrainDeadline.UnixMilli()
+			}
+			if err := gatewayFeatures(x, d.Name, rev, r); err != nil {
+				return nil, err
+			}
+			all := rev.Engine.MultiNode != nil && rev.Engine.MultiNode.ServeFrom == "all"
+			for _, m := range r.Members {
+				if m.Address == "" || m.Port == 0 || (m.Rank > 0 && !all) {
+					continue
+				}
+				x.Endpoints = append(x.Endpoints, joinHostPort(m.Address, m.Port))
+				if x.EngineKey == "" && len(m.EngineKey) > 0 {
+					if x.EngineKey, err = s.box.Open("engine/"+memberKey(r.ID, int32(m.Rank)), m.EngineKey); err != nil { //nolint:gosec // 编号很小
+						return nil, err
+					}
+				}
+			}
+			if len(x.Endpoints) > 0 {
+				g.Replicas = append(g.Replicas, x)
+			}
+		}
+		snap.Deployments = append(snap.Deployments, g)
+	}
+	if snap.Servers, err = s.servers(ctx); err != nil {
+		return nil, err
+	}
+	if snap.Voices, err = s.snapshotVoices(ctx, svcs); err != nil {
+		return nil, err
+	}
+	keys, err := store.Many[apiKey](ctx, s.db, `SELECT * FROM api_keys WHERE NOT revoked ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, MaxSessions: int32(k.MaxSessions)} //nolint:gosec // 已校验上限
+		if k.ExpiresAt != nil {
+			g.ExpiresUnix = k.ExpiresAt.Unix()
+		}
+		snap.Keys = append(snap.Keys, g)
+	}
+	err = s.scopeKeys(ctx, w, snap, svcs, keys)
+	snap.Keys = append(snap.Keys, s.bench.keys()...)
+	return snap, err
+}
+
+// buildManifests 为每台在线节点生成清单。
+func (s *Server) buildManifests(ctx context.Context, w *World, models *modelPlan) error {
+	var sources []string
+	if err := s.db.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT a ORDER BY a), '{}') FROM gateways, unnest(addresses) a WHERE last_seen > now()-interval '7 days'`).Scan(&sources); err != nil {
+		return err
+	}
+	for _, a := range w.Settings.GatewaySources {
+		if !slices.Contains(sources, a) {
+			sources = append(sources, a)
+		}
+	}
+	slices.Sort(sources)
+	servers, err := s.servers(ctx)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(ctx, `SELECT r.image FROM revisions r JOIN deployments d ON d.name=r.deployment WHERE NOT d.deleting GROUP BY r.image ORDER BY r.image`)
+	if err != nil {
+		return err
+	}
+	var keep []string
+	for rows.Next() {
+		var i string
+		if err := rows.Scan(&i); err != nil {
+			return err
+		}
+		keep = append(keep, i)
+	}
+	if rows.Err() != nil {
+		return rows.Err()
+	}
+	perNode := map[string][]*Replica{}
+	for _, r := range w.Replicas {
+		if r.gone {
+			continue
+		}
+		switch r.State {
+		case api.ReplicaStarting, api.ReplicaRunning, api.ReplicaStalled, api.ReplicaDraining, api.ReplicaLost:
+			for _, m := range r.Members {
+				perNode[m.Node] = append(perNode[m.Node], r)
+			}
+		}
+	}
+	secrets := map[string]*pb.SecretValue{}
+	var errs []error
+	for _, node := range s.nodes.online() {
+		n := w.Nodes[node]
+		if n == nil {
+			continue
+		}
+		env, _ := s.effective(n, nil)
+		m := &pb.Manifest{Epoch: s.epoch.Load(), SettingsJson: store.JSON(env), Maintenance: n.Maintenance, Servers: servers, AllowedSources: sources, KeepImages: keep, Secrets: map[string]*pb.SecretValue{}, MetricsToken: s.metricsToken, DataAddress: n.DataOverride}
+		refs := secretRefs(env)
+		var tokens []string
+		m.FastMetrics, tokens = s.bench.onNode(node)
+		refs = append(refs, tokens...)
+		for _, r := range perNode[node] {
+			d := w.deployment(r.Deployment)
+			if d == nil || d.Revisions[r.Revision] == nil {
+				continue
+			}
+			rev := d.Revisions[r.Revision]
+			denv, _ := s.effective(n, &rev.Spec)
+			for _, x := range r.Members {
+				if x.Node != node {
+					continue
+				}
+				var master string
+				var peers []string
+				if len(r.Members) > 1 {
+					for _, o := range r.Members {
+						if on := w.Nodes[o.Node]; on != nil {
+							if o.Rank == 0 {
+								master = on.address()
+							}
+							if o != x {
+								peers = append(peers, on.address())
+							}
+						}
+					}
+				}
+				m.Members = append(m.Members, &pb.DesiredMember{
+					Deployment: r.Deployment, Revision: int32(r.Revision), ReplicaId: r.ID, ReplicaIndex: int32(r.Index), Rank: int32(x.Rank), Size: int32(len(r.Members)), //nolint:gosec // 都是很小的编号
+					Generation: int32(r.Generation), Devices: x.Devices, SpecJson: store.JSON(rev.Spec), EngineJson: store.JSON(rev.Engine), //nolint:gosec // 同上
+					Image: rev.Image, SettingsJson: store.JSON(denv), Start: mayStart(r, x), MasterAddress: master, DistPort: int32(r.DistPort), Peers: peers}) //nolint:gosec // 端口号
+			}
+			refs = append(append(refs, specSecrets(&rev.Spec)...), secretRefs(denv)...)
+		}
+		models.fill(node, m)
+		for _, t := range m.Models {
+			var ref api.ModelRef
+			if json.Unmarshal(t.ModelJson, &ref) == nil && ref.TokenSecret != "" {
+				refs = append(refs, ref.TokenSecret)
+			}
+			var tenv api.EnvSettings
+			if json.Unmarshal(t.SettingsJson, &tenv) == nil {
+				refs = append(refs, secretRefs(tenv)...)
+			}
+		}
+		for _, d := range n.Devices {
+			if d.Broken() {
+				m.FaultyDevices = append(m.FaultyDevices, d.UUID)
+			}
+		}
+		for _, name := range refs {
+			if _, ok := secrets[name]; !ok {
+				x, v, err := s.openSecret(ctx, s.db, name)
+				if err != nil {
+					// 引用的凭据没了也要继续下发清单；节点会在启动该副本时报出缺哪个凭据。
+					slog.Error("读取凭据失败", "secret", name, "err", err)
+					secrets[name] = nil
+				} else {
+					secrets[name] = &pb.SecretValue{Type: string(x.Type), Value: v, Registry: x.Registry, Username: x.Username}
+				}
+			}
+			if secrets[name] != nil {
+				m.Secrets[name] = secrets[name]
+			}
+		}
+		if err := s.nodes.pushManifest(ctx, node, m); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}

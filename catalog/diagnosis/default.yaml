@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+# 失败诊断规则。按顺序匹配，第一条命中的生效；patterns 是正则表达式，$1 引用第一个捕获组。
+kind: DiagnosisRules
+rules:
+  - code: device_fault
+    title: 设备故障
+    sources: [device]
+    no_retry: true
+    advice: 这张卡已被标记为故障，副本会换卡重启。请管理员检查硬件，处理后在节点详情页手动恢复。
+  - code: startup_timeout
+    title: 启动超时
+    sources: [timeout]
+    advice: 副本卡在上面显示的启动阶段。大模型可以在部署里调大 startupTimeout；如果日志没有进展，请检查磁盘速度和引擎日志。
+  - code: build_failed
+    title: 派生镜像构建失败
+    sources: [build]
+    advice: 检查额外依赖的包名、版本号和安装源（pipIndex）是否正确，再看构建日志里的第一处报错。
+  - code: disk_full
+    title: 磁盘空间不足
+    sources: [image, model, container]
+    patterns: ['(?i)no space left on device', '磁盘空间不足']
+    advice: 清理这个节点的模型缓存或旧镜像，或把部署放到空间更大的节点。
+  - code: image_pull
+    title: 镜像拉取失败
+    sources: [image]
+    advice: 检查镜像名、标签、镜像地址改写规则和镜像仓库凭据；离线环境请确认镜像已导入内部仓库。
+  - code: model_auth
+    title: 模型需要授权
+    sources: [model]
+    patterns: ['(?i)gated repo', '(?i)\b40[13]\b.*(client error|unauthorized|forbidden)?', '(?i)unauthorized|forbidden|access to model .* is restricted']
+    advice: 在模型来源网站申请访问权限，把访问令牌存为凭据，并在部署的 model.tokenSecret 里引用。
+  - code: model_checksum
+    title: 模型文件校验不通过
+    sources: [model]
+    patterns: ['校验不通过', '(?i)checksum|sha256 mismatch']
+    advice: 平台已删除损坏的文件，重试会重新下载。如果反复出现，请检查磁盘或更换镜像站。
+  - code: model_download
+    title: 模型下载失败
+    sources: [model]
+    advice: 检查节点能否访问模型源（节点详情页的连通性检查），需要时配置镜像站或代理。
+  - code: port_in_use
+    title: 端口被占用
+    sources: [container]
+    new_port: true
+    patterns: ['(?i)address already in use', '(?i)errno 98']
+    advice: 平台会自动换端口重试，一般无需处理。
+  - code: driver_mismatch
+    title: 驱动不匹配
+    sources: [container]
+    no_retry: true
+    patterns: ['(?i)driver version is insufficient', '(?i)unsatisfied condition: cuda', '(?i)nvidia driver on your system is too old']
+    advice: 换一个与节点驱动匹配的镜像，或升级驱动。调度时本应已排除这台节点，请检查引擎版本里 requires.cuda 是否填写正确。
+  - code: cuda_init
+    title: CUDA 无法初始化
+    sources: [container]
+    patterns: ['(?i)system not yet initialized', '(?i)cuda initialization', '(?i)error 802', '(?i)no cuda gpus are available']
+    advice: NVSwitch 机器请检查 Fabric Manager 是否正常运行；其他机器请用 nvidia-smi 确认显卡可用。
+  - code: oom
+    title: 显存不足
+    sources: [container]
+    patterns: ['(?i)cuda out of memory', 'OutOfMemoryError', '(?i)no available memory for the cache blocks', '(?i)no GPU memory for the KV cache', '(?i)larger than the maximum number of tokens that can be stored in kv cache', '(?i)not enough memory']
+    advice: 增加每副本的卡数，或减小最大上下文长度（vLLM 是 --max-model-len，SGLang 是 --context-length）。
+    suggestion: { label: 每副本卡数加倍后重试, devices_factor: 2 }
+  - code: host_oom
+    title: 主机内存不足
+    sources: [container]
+    patterns: ['容器因内存超限被终止']
+    advice: 调大部署的 resources.memory，或换内存更大的节点。
+  - code: bad_argument
+    title: 参数错误
+    sources: [container]
+    no_retry: true
+    patterns: ['unrecognized arguments: (-[^\s=]+)', '(?i)error: argument (-[^\s/:=]+)', '(?i)error: (?:no such option|unknown option|ambiguous option):? (-[^\s=]+)']
+    advice: 引擎不认识或不接受参数 $1，请检查额外参数的拼写，以及这个引擎版本是否支持它。
+    suggestion: { label: 去掉 $1 后重试, remove_args: ['$1'] }
+  - code: remote_code
+    title: 需要执行模型仓库里的代码
+    sources: [container]
+    no_retry: true
+    patterns: ['(?i)trust_remote_code=True', '(?i)contains custom code which must be executed']
+    advice: 这个模型要运行仓库自带的代码。确认来源可信后，在部署里打开“远程代码”。
+  - code: unsupported_arch
+    title: 架构不支持
+    sources: [container]
+    no_retry: true
+    patterns: ['(?i)model architectures? .* (is|are) not supported', '(?i)unrecognized model', '(?i)does not recognize this architecture', '(?i)unsupported architecture']
+    advice: 换更新的引擎版本（通常只需改镜像标签），或换一个引擎。
+  - code: missing_package
+    title: 缺少依赖包
+    sources: [container]
+    no_retry: true
+    patterns: ["ModuleNotFoundError: No module named '([^']+)'", '(?i)requires the following packages that were not found in your environment: (\S+)']
+    advice: 在部署的“额外依赖”里加上 $1 并写明版本号，平台会构建派生镜像。
+  - code: dist_init
+    title: 分布式初始化失败
+    sources: [container]
+    patterns: ['(?i)nccl.*(timeout|timed out|error|connection refused)', '(?i)DistNetworkError|DistStoreError', '(?i)connect\(\) timed out|connection refused.*(master|rendezvous|store)']
+    advice: 检查多机通信网卡和 RDMA 配置，以及成员之间的分布式端口是否互通。
+  # 下面两条放在最后：日志里有更具体的原因时，以那个为准。
+  - code: worker_died
+    title: 引擎的工作进程意外退出
+    sources: [container]
+    patterns: ['Worker proc (\S+) died unexpectedly', 'Subprocess (\S+) \(pid=\d+\) crashed']
+    advice: 工作进程 $1 突然消失，没有留下报错。常见原因是主机内存不足，或有人结束了这个进程；可以在节点上用 dmesg 查看有没有 Out of memory。反复出现时检查这张加速卡。
+  - code: killed
+    title: 引擎被强制结束
+    sources: [container]
+    patterns: ['^容器已退出，退出码 (137|143)$']
+    advice: 引擎进程收到了结束信号（退出码 $1），日志里没有它自己的报错。常见原因是有人手动停掉了容器，或主机内存不足；可以在节点上用 dmesg 查看有没有 Out of memory。

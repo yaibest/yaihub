@@ -1,0 +1,11 @@
+.bin/
+/bin/
+node_modules/
+dist/
+!web/console/dist/.gitkeep
+*.log
+.venv/
+__pycache__/
+/deploy/compose/data/
+.DS_Store
+/research

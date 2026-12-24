@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# 参数和 JSON 报告的字段对照过 GuideLLM v0.9.0 源码，并用官方镜像对假引擎实际跑过。
+# 每档负载单独运行一次：同一个随机种子生成的提示词相同，每次换种子才不会命中前缀缓存。
+kind: BenchmarkTool
+name: guidellm
+title: GuideLLM
+version: v0.9.0
+image: ghcr.io/vllm-project/guidellm:0.9.0
+types: [chat, embedding]
+shapes: [chat]
+endpoints: { chat: /v1/chat/completions, embedding: /v1/embeddings }
+tokenizer: true
+format: guidellm
+result: result.json
+keyFile: true
+env: { HOME: /tmp, HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" }
+args:
+  - run
+  - --backend
+  - '{"kind":"openai_http","target":"{{target}}","model":"{{model}}","request_format":"{{endpoint}}","api_key_file":"/bench/in/key","verify":false,"validate_backend":false}'
+  - --constraint
+  - kind=max_duration,seconds={{seconds}}
+  - --seed
+  - kind=static,value={{seed}}
+  - --tokenizer
+  - kind=huggingface_auto,model=/tokenizer
+  - --metrics
+  - kind=generative,sample_size=0
+  - --output
+  - kind=json,path=/bench/out/result.json
+  - --disable-console
+concurrency: [--profile, '{"kind":"concurrent","streams":{{load}}}']
+rate: [--profile, '{"kind":"poisson","rate":{{load}}}']
+synthetic: [--data, '{"kind":"synthetic_text","prompt_tokens":{{input_tokens}},"output_tokens":{{output_tokens}},"prefix_tokens":{{prefix_tokens}}}']
+typeArgs:
+  # 向量没有输出，单独一份数据参数。
+  embedding: [--data, '{"kind":"synthetic_text","prompt_tokens":{{input_tokens}},"output_tokens":1}']
+shape: [--data, 'kind=trace_synthetic,source.kind=json_file,source.path=/bench/in/shape.jsonl,calculate_requeue_delay=false']

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# 语音识别压测用的音频，由 espeak-ng 合成，文字是自己写的。只用来测速度，不能用来评测识别效果。
+kind: AudioClips
+clips:
+  - { file: en1.ogg, seconds: 4.98, tokens: 32 }
+  - { file: en2.ogg, seconds: 10.15, tokens: 64 }
+  - { file: en3.ogg, seconds: 6.98, tokens: 48 }
+  - { file: en4.ogg, seconds: 15.96, tokens: 96 }

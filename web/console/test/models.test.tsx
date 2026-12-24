@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+// 模型版本、缓存分布、下载任务，以及添加、导入、预热、固定、删除（1A-K6）。
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { choose, confirmBox, fact, openApp, panel, useMockServer } from './helpers.tsx'
+
+let server: ReturnType<typeof useMockServer>
+beforeEach(() => {
+  server = useMockServer()
+})
+const click = async (name: string | RegExp) => userEvent.setup().click(await screen.findByRole('button', { name }))
+const writes = () => server.calls.filter((c) => c.method !== 'GET')
+const sent = () => writes().map((c) => [c.method, c.path, c.body])
+const dialog = async (name: string) => within(await screen.findByRole('dialog', { name }))
+const line = (scope: ReturnType<typeof within>, name: string) => within(scope.getByRole('link', { name }).closest('tr') as HTMLElement)
+const model = (id: string) => server.mock.state.models.find((m) => m.id === id)
+
+describe('列表', () => {
+  it('显示版本、缓存分布和热备是否满足', async () => {
+    openApp('admin', '#/models')
+    const table = within(await screen.findByRole('table'))
+    const m1 = line(table, 'Qwen/Qwen4-35B-A3B')
+    expect(m1.getByText(model('m1')?.revision.slice(0, 10) ?? '无')).toBeTruthy()
+    expect(m1.getByText('71 GB')).toBeTruthy()
+    expect(m1.getAllByText(/^gpu-/).map((x) => x.textContent)).toEqual(['gpu-01 使用中', 'gpu-02 使用中', 'gpu-03 热备'])
+    expect(m1.getByText('满足 1 / 1')).toBeTruthy()
+    expect(line(table, 'zai-org/GLM-5.3-Flash').getByText('不足 0 / 1')).toBeTruthy()
+    expect(line(table, 'corp/finance-llm').getByText('不需要')).toBeTruthy()
+  })
+  it('下载任务显示进度、速度、剩余时间，排队和失败写明原因', async () => {
+    openApp('admin', '#/models')
+    const tasks = await panel('下载任务（3）')
+    expect(tasks.getByRole('meter', { name: '下载进度' }).getAttribute('aria-valuenow')).toBe('43')
+    expect(tasks.getByText('91 GB / 212 GB · 118 MB/秒 · 约剩 17 分 5 秒')).toBeTruthy()
+    expect(tasks.getByText(/等前一个下载完成/)).toBeTruthy()
+    expect(tasks.getByText(/磁盘空间不足：还差 214 GB/)).toBeTruthy()
+    expect(tasks.getByText('下载失败')).toBeTruthy()
+  })
+})
+
+describe('添加和导入', () => {
+  it('添加：填好仓库名并选了节点才能提交，之后出现在下载任务里', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/models')
+    await click('添加模型')
+    const d = await dialog('添加模型')
+    const start = d.getByRole<HTMLButtonElement>('button', { name: '开始下载' })
+    await user.click(d.getByRole('button', { name: 'ModelScope' }))
+    await user.type(d.getByLabelText('仓库名'), 'org/new-model')
+    await user.type(d.getByLabelText('版本（可选）'), 'v2')
+    await choose(user, d.getByRole('combobox', { name: '访问令牌（可选）' }), 'hf-token')
+    await user.type(d.getByLabelText(/^只下载这些文件/), '*.safetensors\n*.json')
+    expect(start.disabled).toBe(true)
+    // 失联和维护中的节点不能选
+    expect(d.getAllByRole('checkbox', { name: /^gpu-/ }).map((x) => x.closest('label')?.textContent?.slice(0, 6))).toEqual(['gpu-01', 'gpu-02', 'gpu-03', 'gpu-04'])
+    await user.click(d.getByRole('checkbox', { name: /^gpu-01/ }))
+    await user.click(d.getByRole('checkbox', { name: /^gpu-03/ }))
+    await user.click(d.getByRole('checkbox', { name: '固定：不自动清理' }))
+    await user.click(start)
+    await waitFor(() => expect(sent()).toEqual([['POST', '/models', {
+      model: { source: 'modelscope', id: 'org/new-model', revision: 'v2', tokenSecret: 'hf-token', include: ['*.safetensors', '*.json'] }, nodes: ['gpu-01', 'gpu-03'], pin: true,
+    }]]))
+    expect(await screen.findByRole('heading', { name: '下载任务（5）' })).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('导入：只选一台节点，目录必须是绝对路径', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/models')
+    await click('导入本地模型')
+    const d = await dialog('导入本地模型')
+    const start = d.getByRole<HTMLButtonElement>('button', { name: '导入' })
+    await user.type(d.getByLabelText('模型名'), 'corp/llm')
+    await user.type(d.getByLabelText(/^版本号/), 'v1')
+    await user.click(d.getByRole('radio', { name: /^gpu-01/ }))
+    await user.click(d.getByRole('radio', { name: /^gpu-02/ }))
+    const dir = d.getByLabelText(/^节点上的目录/)
+    await user.type(dir, 'data/llm')
+    expect(start.disabled).toBe(true)
+    await user.clear(dir)
+    await user.type(dir, '/data/llm')
+    await user.click(start)
+    await waitFor(() => expect(sent()).toEqual([['POST', '/models', { model: { source: 'imported', id: 'corp/llm', revision: 'v1' }, nodes: ['gpu-02'], pin: false, importPath: '/data/llm' }]]))
+  })
+  it('只读用户不能添加和导入', async () => {
+    openApp('viewer', '#/models')
+    expect((await screen.findByRole<HTMLButtonElement>('button', { name: '添加模型' })).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '导入本地模型' }).disabled).toBe(true)
+  })
+})
+
+describe('详情', () => {
+  it('显示提交版本、文件清单和完整的 sha256', async () => {
+    openApp('admin', '#/models/m1')
+    const files = await panel('文件')
+    const m = model('m1')
+    expect(screen.getByText(m?.revision ?? '无')).toBeTruthy()
+    expect(files.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent)).map(([path, , sha]) => [path, sha])).toEqual(m?.files?.map((f) => [f.path, f.sha256]))
+    expect(files.getByText('model-00001-of-00012.safetensors')).toBeTruthy()
+    expect(fact(screen, '文件')).toBe(`${m?.files?.length} 个`)
+  })
+  it('来自镜像站的模型提示无法与官方核对', async () => {
+    openApp('admin', '#/models/m4')
+    expect(await screen.findByRole('heading', { name: '从第三方镜像站下载，无法与官方核对' })).toBeTruthy()
+  })
+  it('预热：只列出还没有缓存的在线节点', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/models/m1')
+    await click('预热到节点')
+    const d = await dialog('预热到节点')
+    expect((await d.findAllByRole('checkbox', { name: /^gpu-/ })).map((x) => x.closest('label')?.textContent?.slice(0, 6))).toEqual(['gpu-04'])
+    await user.click(d.getByRole('checkbox', { name: /^gpu-04/ }))
+    await user.click(d.getByRole('button', { name: '开始下载' }))
+    const m = model('m1')
+    await waitFor(() => expect(sent()).toEqual([['POST', '/models', { model: { source: 'huggingface', id: m?.name, revision: m?.revision }, nodes: ['gpu-04'], pin: false }]]))
+    expect(await line(await panel('缓存分布'), 'gpu-04').findByText('排队中')).toBeTruthy()
+  })
+  it('固定、取消固定、重新校验、重新下载', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/models/m8')
+    let table = await panel('缓存分布')
+    await user.click(line(table, 'gpu-01').getByRole('button', { name: '固定' }))
+    await user.click(await line(table, 'gpu-01').findByRole('button', { name: '取消固定' }))
+    await line(table, 'gpu-01').findByRole('button', { name: '固定' })
+    expect(line(table, 'gpu-04').getByText(/sha256 不一致/)).toBeTruthy()
+    await user.click(line(table, 'gpu-04').getByRole('button', { name: '重新下载' }))
+    table = await panel('缓存分布')
+    expect(await line(table, 'gpu-04').findByText('排队中')).toBeTruthy()
+    await user.click(line(table, 'gpu-01').getByRole('button', { name: '重新校验' }))
+    expect(await line(table, 'gpu-01').findByText('校验中')).toBeTruthy()
+    expect(sent()).toEqual([['gpu-01', 'pin'], ['gpu-01', 'unpin'], ['gpu-04', 'download'], ['gpu-01', 'verify']].map(([n, action]) => ['POST', `/models/m8/caches/${n}/actions`, { action }]))
+  })
+  it('删除一份缓存要确认；使用中和热备的不能删', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/models/m1')
+    const used = await panel('缓存分布')
+    for (const n of ['gpu-01', 'gpu-03']) expect(line(used, n).getByRole<HTMLButtonElement>('button', { name: '删除' }).disabled).toBe(true)
+    location.hash = '#/models/m8'
+    await screen.findByRole('heading', { level: 1, name: 'corp/finance-llm' })
+    const table = await panel('缓存分布')
+    await user.click(line(table, 'gpu-01').getByRole('button', { name: '删除' }))
+    await user.click((await confirmBox('删除这份缓存？')).getByRole('button', { name: '取消' }))
+    expect(writes()).toHaveLength(0)
+    await user.click(line(table, 'gpu-01').getByRole('button', { name: '删除' }))
+    await user.click((await confirmBox('删除这份缓存？')).getByRole('button', { name: '删除' }))
+    await waitFor(() => expect(table.queryByRole('link', { name: 'gpu-01' })).toBeNull())
+    expect(sent()).toEqual([['POST', '/models/m8/caches/gpu-01/actions', { action: 'delete' }]])
+  })
+  it('删除模型版本：有部署在用时不能删；删完回到列表', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/models/m1')
+    const head = async (name: string) => within((await screen.findByRole('heading', { level: 1, name })).closest('header, .page-head') as HTMLElement)
+    const blocked = (await head('Qwen/Qwen4-35B-A3B')).getByRole<HTMLButtonElement>('button', { name: '删除' })
+    expect([blocked.disabled, blocked.title]).toEqual([true, '有部署在使用，不能删除'])
+    location.hash = '#/models/m8'
+    await user.click((await head('corp/finance-llm')).getByRole('button', { name: '删除' }))
+    await user.click((await confirmBox('删除这个模型版本？')).getByRole('button', { name: '删除' }))
+    await waitFor(() => expect(location.hash).toBe('#/models'))
+    expect(sent()).toEqual([['DELETE', '/models/m8', undefined]])
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'corp/finance-llm' })).toBeNull())
+  })
+})

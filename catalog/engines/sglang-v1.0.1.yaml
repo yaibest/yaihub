@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# 参数、指标、日志标志已对照 SGLang v1.0.1 源码核对，见 docs/spikes/s04-engines.md。
+kind: EngineVersion
+engine: sglang
+name: v1.0.1
+title: SGLang
+description: 大语言模型，长上下文表现好
+image: lmsysorg/sglang:v1.0.1
+command: [python3, -m, sglang.launch_server]
+requires:
+  cuda: "13.0"   # 镜像里是 13.4；同一大版本内旧驱动也能运行
+args:
+  - --model-path={{model_path}}
+  - --served-model-name={{served_name}}
+  - --host={{bind_addr}}
+  - --port={{port}}
+  - --api-key={{api_key}}
+  - --nccl-port={{dist_port}}
+  - --enable-metrics
+layout_args:
+  tp: --tp-size={{tp}}
+  pp: --pp-size={{pp}}
+  dp: --dp-size={{dp}}
+multi_node:
+  all: ["--nnodes={{nnodes}}", "--node-rank={{node_rank}}", "--dist-init-addr={{master_addr}}:{{dist_port}}"]
+  serve_from: leader
+aliases:
+  --tp-size: [--tensor-parallel-size]
+  --pp-size: [--pipeline-parallel-size]
+  --dp-size: [--data-parallel-size]
+  --dist-init-addr: [--nccl-init-addr]
+remote_code_args: [--trust-remote-code]
+adapters:
+  args: [--enable-lora, --lora-paths]
+  each: ["{{adapter_name}}={{adapter_path}}"]
+  model: "{{served_name}}:{{adapter_name}}"
+memory_budget_args:
+  - --mem-fraction-static={{memory_fraction_free}}   # SGLang 按启动前空闲的显存算，不是整张卡
+memory_overhead: 2Gi   # 上面的参数只管权重和 KV；CUDA 上下文、图捕获另占约 2 GiB
+shm_size: 16Gi
+progress_markers:
+  loading_weights: "Load weight begin"
+  progress: 'checkpoint shards:\s+(\d+)% Completed'
+  weights_loaded: "Load weight end"
+ready:
+  http: /health
+  timeout: 15m
+metrics:
+  path: /metrics
+  map:
+    waiting: sglang:num_queue_reqs
+    running: sglang:num_running_reqs
+    kv_usage: sglang:token_usage
+    ttft_seconds: sglang:time_to_first_token_seconds
+    generated_tokens: sglang:generation_tokens_total
+    preemptions: sglang:num_retracted_requests_total
+endpoints: [chat, completions, embeddings, rerank, transcriptions, responses, messages]
+devices: [nvidia]

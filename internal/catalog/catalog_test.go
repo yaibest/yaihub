@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package catalog
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	api "github.com/yaibest/yaihub/internal/apiv1"
+)
+
+const minimal = `kind: EngineVersion
+engine: x
+name: v1
+image: a/b:1
+args: ["--model={{model_path}}", --port, "{{port}}", "--size={{tp}}"]
+layout_args: { pp: "--pp={{pp}}", dp: "--dp={{dp}}", ep: --ep }
+multi_node: { all: ["--n={{nnodes}}", "--rank={{node_rank}}"], non_leader: [--headless] }
+aliases: { --size: [-s, --tensor-size] }
+remote_code_args: [--allow-code]
+memory_budget_args: ["--mem={{memory_fraction}}"]
+ready: { http: /health }
+devices: [nvidia]
+`
+
+func TestParseErrorsNameTheLine(t *testing.T) {
+	cases := map[string]struct{ from, to, want string }{
+		"未知字段":  {"image: a/b:1", "image: a/b:1\nimagee: x", "第 5 行，imagee：未知字段"},
+		"未知占位符": {"{{port}}", "{{prot}}", "第 5 行，args[2]：未知的占位符 {{prot}}"},
+		"类型错误":  {"devices: [nvidia]", "devices: nvidia", "第 12 行，devices：应为列表"},
+		"未知布局":  {"{ pp:", "{ xx: a, pp:", "第 6 行，layout_args：只支持"},
+		"缺少镜像":  {"image: a/b:1\n", "", "image：必填"},
+		"就绪地址":  {"http: /health", "http: health", "第 11 行，ready"},
+		"未知接口":  {"devices: [nvidia]", "devices: [nvidia]\nendpoints: [chta]", "第 13 行，endpoints：未知的接口"},
+		"未知指标":  {"devices: [nvidia]", "devices: [nvidia]\nmetrics: { path: /m, map: { foo: bar } }", "第 13 行，metrics：未知的统一指标"},
+		"字段重复":  {"name: v1", "name: v1\nname: v2", "字段重复"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseEngineVersion([]byte(strings.Replace(minimal, c.from, c.to, 1)))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("错误 = %v，应包含 %q", err, c.want)
+			}
+		})
+	}
+	if _, err := ParseEngineVersion([]byte(minimal)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuiltinCatalog(t *testing.T) {
+	vs, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) < 3 {
+		t.Fatalf("内置引擎版本只有 %d 个", len(vs))
+	}
+	for _, v := range vs {
+		dep := &api.DeploymentSpec{}
+		args, err := BuildArgs(v.Spec, dep, Vars{ModelPath: "/model", ServedName: "d", BindAddr: "10.0.0.1", Port: 20000, DistPort: 25000, APIKey: "k", Layout: Layout{TP: 2, PP: 1, DP: 1}, NNodes: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.Join(args, " "), "{{") {
+			t.Errorf("%s 有未替换的占位符：%v", v.Spec.Engine, args)
+		}
+		if slices.ContainsFunc(args, func(s string) bool { return strings.Contains(s, "trust-remote-code") }) {
+			t.Errorf("%s 默认打开了远程代码", v.Spec.Engine)
+		}
+	}
+}
+
+func TestBuildArgs(t *testing.T) {
+	ev, err := ParseEngineVersion([]byte(minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := Vars{ModelPath: "/model", Port: 20001, Layout: Layout{TP: 2, PP: 1, DP: 1}, NNodes: 1}
+	cases := []struct {
+		name string
+		vars func(*Vars)
+		dep  api.DeploymentSpec
+		want string
+	}{
+		{"基础参数，等于 1 的布局不写", nil, api.DeploymentSpec{}, "--model=/model --port 20001 --size=2"},
+		{"大于 1 和为真的布局追加", func(v *Vars) { v.Layout = Layout{TP: 2, PP: 2, DP: 4, EP: true} }, api.DeploymentSpec{}, "--model=/model --port 20001 --size=2 --pp=2 --dp=4 --ep"},
+		{"额外参数原样透传", nil, api.DeploymentSpec{Args: []string{"--foo", "a b", "--neg", "-1"}}, "--model=/model --port 20001 --size=2 --foo a b --neg -1"},
+		{"重复时以部署为准", nil, api.DeploymentSpec{Args: []string{"--size=8"}}, "--model=/model --port 20001 --size=8"},
+		{"别名视为同一个参数", nil, api.DeploymentSpec{Args: []string{"--tensor-size", "8"}}, "--model=/model --port 20001 --tensor-size 8"},
+		{"短别名", nil, api.DeploymentSpec{Args: []string{"-s=8"}}, "--model=/model --port 20001 -s=8"},
+		{"分开写的参数连值一起被覆盖", nil, api.DeploymentSpec{Args: []string{"--port=9"}}, "--model=/model --size=2 --port=9"},
+		{"下划线等价于连字符", nil, api.DeploymentSpec{Args: []string{"--tensor_size=8"}}, "--model=/model --port 20001 --tensor_size=8"},
+		{"打开远程代码", nil, api.DeploymentSpec{TrustRemoteCode: true}, "--model=/model --port 20001 --size=2 --allow-code"},
+		{"显存预算", func(v *Vars) { v.MemoryFraction = 0.166 }, api.DeploymentSpec{}, "--model=/model --port 20001 --size=2 --mem=0.17"},
+		{"0 号成员", func(v *Vars) { v.NNodes = 2 }, api.DeploymentSpec{}, "--model=/model --port 20001 --size=2 --n=2 --rank=0"},
+		{"非 0 号成员追加 non_leader", func(v *Vars) { v.NNodes = 2; v.NodeRank = 1 }, api.DeploymentSpec{}, "--model=/model --port 20001 --size=2 --n=2 --rank=1 --headless"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := base
+			if c.vars != nil {
+				c.vars(&v)
+			}
+			got, err := BuildArgs(ev, &c.dep, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := strings.Join(got, " "); s != c.want {
+				t.Fatalf("\n得到 %s\n应为 %s", s, c.want)
+			}
+		})
+	}
+	v := base
+	if _, err := v.expandAll([]string{"--m={{memory_fraction_free}}"}); err == nil {
+		t.Error("不知道空闲显存时应报错，不能写成 0")
+	}
+	v.MemoryFraction, v.MemoryFractionFree = 0.18, 0.75
+	if got, err := v.expandAll([]string{"--m={{memory_fraction_free}}"}); err != nil || got[0] != "--m=0.75" {
+		t.Errorf("%v %v", got, err)
+	}
+	if !UsesRemoteCode(ev, []string{"--allow_code"}) {
+		t.Error("没有发现额外参数里打开了远程代码")
+	}
+}
+
+func TestResolveLayout(t *testing.T) {
+	cases := []struct {
+		r    api.Resources
+		want int
+		bad  bool
+	}{
+		{api.Resources{}, 1, false},
+		{api.Resources{Devices: 4}, 4, false},
+		{api.Resources{Layout: api.Layout{Tp: 4, Pp: 2}}, 8, false},
+		{api.Resources{Layout: api.Layout{Tp: 2, Dp: 4, Ep: true}, Devices: 8}, 8, false},
+		{api.Resources{Layout: api.Layout{Tp: 2}, Devices: 3}, 0, true},
+		{api.Resources{Devices: -1}, 0, true},
+	}
+	for _, c := range cases {
+		l, err := ResolveLayout(c.r)
+		if (err != nil) != c.bad || (!c.bad && l.Devices() != c.want) {
+			t.Errorf("%+v → %+v, %v", c.r, l, err)
+		}
+	}
+	if l, _ := ResolveLayout(api.Resources{Devices: 4}); l.TP != 4 {
+		t.Error("devices: N 应等价于 tp: N")
+	}
+}
+
+func TestDiagnose(t *testing.T) {
+	rules, err := BuiltinRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ source, line, code string }{
+		{SourceContainer, "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB", "oom"},
+		{SourceImage, "manifest unknown", "image_pull"},
+		{SourceImage, "write /var/lib/docker: no space left on device", "disk_full"},
+		{SourceModel, "401 Client Error: Unauthorized for url", "model_auth"},
+		{SourceModel, "Access to model x is restricted. gated repo", "model_auth"},
+		{SourceModel, "磁盘空间不足：还缺 3 GB", "disk_full"},
+		{SourceModel, "model.safetensors 校验不通过", "model_checksum"},
+		{SourceModel, "connection reset by peer", "model_download"},
+		{SourceBuild, "No solution found when resolving dependencies", "build_failed"},
+		{SourceContainer, "ValueError: Model architectures ['Foo'] are not supported for now", "unsupported_arch"},
+		{SourceContainer, "The NVIDIA driver on your system is too old", "driver_mismatch"},
+		{SourceContainer, "CUDA driver version is insufficient for CUDA runtime version", "driver_mismatch"},
+		{SourceContainer, "RuntimeError: CUDA error: system not yet initialized", "cuda_init"},
+		{SourceContainer, "NCCL WARN Timeout waiting for connection", "dist_init"},
+		{SourceDevice, "Xid 79", "device_fault"},
+		{SourceContainer, "vllm: error: unrecognized arguments: --foo=1", "bad_argument"},
+		{SourceContainer, "OSError: [Errno 98] Address already in use", "port_in_use"},
+		{SourceTimeout, "", "startup_timeout"},
+		{SourceContainer, "RuntimeError: something odd", "unknown"},
+		{SourceContainer, "容器已退出，退出码 137", "killed"},
+		{SourceContainer, "(EngineCore pid=218) ERROR 12-24 01:57:19 [multiproc_executor.py:405] Worker proc VllmWorker-1 died unexpectedly (exit code: None), shutting down executor.", "worker_died"},
+		{SourceContainer, "Subprocess scheduler_0 (pid=74) crashed with exit code -9", "worker_died"},
+		{SourceContainer, "容器已退出，退出码 1", "unknown"},
+		{SourceContainer, "ModuleNotFoundError: No module named 'timm'", "missing_package"},
+	}
+	for _, c := range cases {
+		d := Diagnose(rules, c.source, api.PhaseLoad, []string{"INFO start", c.line})
+		if d.Code != c.code {
+			t.Errorf("%q → %s，应为 %s", c.line, d.Code, c.code)
+		}
+		if c.code == "bad_argument" && !slices.Equal(d.Suggestion.RemoveArgs, []string{"--foo"}) {
+			t.Errorf("建议没有指出出错的参数：%+v", d.Suggestion)
+		}
+	}
+	// SGLang 真机日志：参数回显里有 nccl_port 和 timeout，不能当成网络问题。
+	if d := Diagnose(rules, SourceContainer, "", []string{
+		"[2026-12-23 19:22:49] server_args={'nccl_port': 22016, 'dist_timeout': None, 'dynamic_batch_tokenizer_batch_timeout': 0.002}",
+		"ValueError: Loaded weights leave no GPU memory for the KV cache under --mem-fraction-static=0.18. Raise --mem-fraction-static above 0.183",
+	}); d.Code != "oom" || len(d.Matched) != 1 {
+		t.Errorf("SGLang 显存不够归类成了 %s：%v", d.Code, d.Matched)
+	}
+	// 有更具体的原因时，不归为“被强制结束”。
+	if d := Diagnose(rules, SourceContainer, "", []string{"容器因内存超限被终止", "容器已退出，退出码 137"}); d.Code != "host_oom" {
+		t.Errorf("内存超限归类成了 %s", d.Code)
+	}
+	if d := Diagnose(rules, SourceContainer, "", []string{"Worker proc VllmWorker-1 died unexpectedly", "torch.OutOfMemoryError: CUDA out of memory."}); d.Code != "oom" {
+		t.Errorf("显存不足归类成了 %s", d.Code)
+	}
+	long := make([]string, 500)
+	if d := Diagnose(rules, SourceContainer, api.PhaseLoad, long); len(d.Log) != 200 {
+		t.Errorf("应只保留最后 200 行，实际 %d", len(d.Log))
+	}
+}
+
+func TestVersionLess(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"12.9", "13.0", true}, {"13.0", "12.9", false}, {"13.0", "13.0", false}, {"12.10", "12.9", false}, {"13", "13.2", true}} {
+		if VersionLess(c.a, c.b) != c.want {
+			t.Errorf("%s < %s 应为 %v", c.a, c.b, c.want)
+		}
+	}
+}

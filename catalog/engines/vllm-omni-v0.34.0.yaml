@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# 官方镜像 vllm/vllm-omni 基于 vllm/vllm-openai:v0.34.0，入口为空，所以要写 command。
+kind: EngineVersion
+engine: vllm-omni
+name: v0.34.0
+title: vLLM-Omni
+description: 语音合成与全模态模型
+image: vllm/vllm-omni:v0.34.0
+command: [vllm, serve]
+requires:
+  cuda: "13.0"   # 镜像里是 13.2；同一大版本内旧驱动也能运行
+args:
+  - "{{model_path}}"
+  - --omni
+  - --served-model-name={{served_name}}
+  - --host={{bind_addr}}
+  - --port={{port}}
+  - --api-key={{api_key}}
+remote_code_args: [--trust-remote-code]
+memory_budget_args:
+  - --gpu-memory-utilization={{memory_fraction}}
+shm_size: 16Gi
+voices:
+  path: /v1/audio/voices
+  list: uploaded_voices
+  form: { name: name, audio: audio_sample, consent: consent, text: ref_text }
+progress_markers:
+  loading_weights: "Loading (safetensors|pt) checkpoint shards|Starting to load model"
+  progress: 'checkpoint shards:\s+(\d+)% Completed'
+  weights_loaded: "Model loading took|Loading weights took"
+ready:
+  http: /health
+  timeout: 15m
+metrics:
+  path: /metrics
+  map:
+    waiting: vllm:num_requests_waiting
+    running: vllm:num_requests_running
+    generated_tokens: vllm:generation_tokens_total
+endpoints: [speech, chat, realtime]
+devices: [nvidia]

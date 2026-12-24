@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+version: v2
+plugins:
+  - local: .bin/protoc-gen-go
+    out: internal/pb
+    opt: [module=github.com/yaibest/yaihub/internal/pb]
+  - local: .bin/protoc-gen-go-grpc
+    out: internal/pb
+    opt: [module=github.com/yaibest/yaihub/internal/pb]

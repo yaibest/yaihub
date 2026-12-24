@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# 参数和 --save-detailed 的字段对照过 vLLM v0.35.0 源码（vllm/benchmarks/serve.py、lib/endpoint_request_func.py、datasets），并用官方镜像对假引擎实际跑过识别和重排。
+# 没有 tokenizer 时它不会带上音频，所以语音识别也要。
+# 语音识别的语言参数在工具里写死为 en，所以内置音频是英文。这个工具只能指定请求数，由平台按上一档的速率估算。
+kind: BenchmarkTool
+name: vllm-bench
+title: vLLM 自带压测
+version: v0.35.0
+image: vllm/vllm-openai-cpu:v0.35.0
+entrypoint: [vllm, bench, serve]
+types: [asr, rerank]
+endpoints: { asr: /v1/audio/transcriptions, rerank: /v1/rerank }
+tokenizer: true
+format: vllm-bench
+result: result.json
+keyEnv: OPENAI_API_KEY
+counted: true
+env: { HOME: /tmp, HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", VLLM_NO_USAGE_STATS: "1" }
+args:
+  - --base-url={{target}}
+  - --endpoint={{endpoint}}
+  - --model={{model}}
+  - --num-prompts={{count}}
+  - --seed={{seed}}
+  - --insecure
+  - --ready-check-timeout-sec=0
+  - --disable-tqdm
+  - --save-result
+  - --save-detailed
+  - --result-dir=/bench/out
+  - --result-filename=result.json
+concurrency: ["--max-concurrency={{load}}", --request-rate=inf]
+rate: ["--request-rate={{load}}"]
+typeArgs:
+  asr: [--backend=openai-audio, --dataset-name=custom_audio, --dataset-path=/bench/in/audio.jsonl, --disable-shuffle, --tokenizer=/tokenizer]
+  rerank: [--backend=vllm-rerank, --dataset-name=random-rerank, "--random-input-len={{input_tokens}}", --tokenizer=/tokenizer]
