@@ -465,6 +465,7 @@ func TestPlaceRules(t *testing.T) {
 		why  string
 	}{
 		{"节点不在线", func(s *sim, _ *Request) { s.w.Nodes["n1"].State = api.NodeLost }, "n2", ""},
+		{"全都不在线", func(s *sim, _ *Request) { s.w.Nodes["n1"].State, s.w.Nodes["n2"].State = api.NodeLost, api.NodeLost }, "", "2 台节点不在线"},
 		{"封锁", func(s *sim, _ *Request) { s.w.Nodes["n1"].Cordoned = true }, "n2", ""},
 		{"维护中", func(s *sim, _ *Request) { s.w.Nodes["n1"].Maintenance = true }, "n2", ""},
 		{"厂商不匹配", func(_ *sim, r *Request) { r.Vendors = []string{"ascend"} }, "", "设备厂商不匹配"},

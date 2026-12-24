@@ -195,6 +195,40 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+// 负载刚起或刚停时，利用率（平均值）和 PCIe 代数（瞬时值）会短暂对不上，不能算降级。
+func TestPcieGeneration(t *testing.T) {
+	s := dgxh100.New()
+	fill(t, s)
+	now := time.Now()
+	g := newGPU(s)
+	g.now = func() time.Time { return now }
+	d, gen := dev(s, 0), 1
+	d.GetCurrPcieLinkGenerationFunc = func() (int, nvml.Return) { return gen, nvml.SUCCESS }
+	for i, step := range []struct {
+		gen  int
+		wait time.Duration
+		want api.DeviceHealth
+	}{
+		{1, 0, api.DeviceHealthy},
+		{5, 30 * time.Second, api.DeviceHealthy},
+		{1, 3 * time.Minute, api.DeviceHealthy}, // 中间恢复过，重新计时
+		{1, time.Minute, api.DeviceHealthy},
+		{1, time.Minute, api.DeviceDegraded},
+		{5, 30 * time.Second, api.DeviceHealthy},
+	} {
+		gen, now = step.gen, now.Add(step.wait)
+		h, err := g.Health()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range h.Devices {
+			if x.UUID == d.UUID && x.Health != step.want {
+				t.Errorf("第 %d 步：%+v，应为 %q", i, x, step.want)
+			}
+		}
+	}
+}
+
 func TestXidEvents(t *testing.T) {
 	s := dgxh100.New()
 	fill(t, s)

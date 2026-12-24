@@ -310,11 +310,14 @@ func place(w *World, req Request, u, now *usage) (*Placement, string) {
 				capable[p.model]++
 			}
 		}
-		enough := false
+		enough, all := false, 0
 		for _, c := range capable {
-			enough = enough || c >= n
+			enough, all = enough || c >= n, all+c
 		}
 		if !enough {
+			if all >= n && len(wait.mixed) == 0 {
+				wait.mixed = catalog.SortedKeys(capable)
+			}
 			continue
 		}
 		set, where := pickGroup(w, fit(per), n, req)
@@ -597,7 +600,8 @@ type waiting struct {
 	free, total, nodes      int
 	outside                 int
 	why, held               map[string]int
-	members, per, freeNodes int // 需要跨节点时
+	members, per, freeNodes int      // 需要跨节点时
+	mixed                   []string // 节点数够，但卡的型号不同，拼不成一个副本
 }
 
 func (w waiting) String() string {
@@ -612,7 +616,7 @@ func (w waiting) String() string {
 	}
 	var notes []string
 	for _, k := range catalog.SortedKeys(w.why) {
-		notes = append(notes, fmt.Sprintf("%d 台节点%s", w.why[k], k))
+		notes = append(notes, fmt.Sprintf("%d 台节点%s", w.why[k], strings.TrimPrefix(k, "节点")))
 	}
 	suffix := ""
 	if len(notes) > 0 {
@@ -641,6 +645,8 @@ func (w waiting) String() string {
 			msg += fmt.Sprintf("只按张量并行切分时不能跨节点，请把并行布局改成 tp: %d、pp: %d 这样的写法", w.total, (req.Devices+w.total-1)/w.total)
 		case !req.MultiNode:
 			msg += "所选引擎版本没有声明 multi_node，不能跨节点；请换一个引擎版本，或减小并行布局"
+		case len(w.mixed) > 0:
+			msg += fmt.Sprintf("可以跨节点，但各节点的卡型号不同（%s），而同一副本的卡必须同型号", strings.Join(w.mixed, "、"))
 		default:
 			msg += fmt.Sprintf("按 pp、dp 拆成多个成员后，节点数仍然不够（每个成员至少 %d 张卡）", req.TP)
 		}

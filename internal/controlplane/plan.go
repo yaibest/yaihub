@@ -86,7 +86,7 @@ func (p *Planner) nodes() {
 			at := now.Add(wait)
 			n.State, n.LostAt, n.MigrateAfter, n.dirty = api.NodeLost, &now, &at, true
 			if !n.Maintenance {
-				p.event(api.LevelSerious, nodeObj(name), "NodeLost", "节点失联，已停止向它转发请求；%s 后如果仍未恢复，会把副本迁到其他节点", human(wait))
+				p.event(api.LevelSerious, nodeObj(name), "NodeLost", "节点失联，已停止向它转发请求；%s后如果仍未恢复，会把副本迁到其他节点", human(wait))
 			}
 		case fresh && n.State == api.NodeLost:
 			n.State, n.LostAt, n.MigrateAfter, n.dirty = api.NodeOnline, nil, nil, true

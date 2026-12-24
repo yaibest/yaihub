@@ -39,6 +39,7 @@ func TestPlaceGroup(t *testing.T) {
 				d.Info.Model = "NVIDIA A100"
 			}
 		}, []string{"n2", "n3"}, ""},
+		{"型号不同就放不下，要说清楚", []int{1, 1}, groupReq(1, 2), func(s *sim, _ *Request) { s.w.Nodes["n1"].Devices[0].Info.Model = "NVIDIA A100" }, nil, "各节点的卡型号不同（NVIDIA A100、"},
 		{"同一网络域优先", []int{8, 8, 8, 8}, groupReq(8, 2), func(s *sim, r *Request) {
 			r.GroupLabel = "switch"
 			for n, v := range map[string]string{"n1": "a", "n2": "b", "n3": "c", "n4": "b"} {

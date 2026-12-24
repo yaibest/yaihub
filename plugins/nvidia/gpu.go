@@ -50,10 +50,11 @@ type gpu struct {
 	// corrected 是上一轮的可纠正错误计数，用来判断“增多”。
 	corrected map[string][2]uint64
 	hotSince  map[string]time.Time
+	slowSince map[string]time.Time // PCIe 代数从什么时候起偏低
 }
 
 func newGPU(lib nvml.Interface) *gpu {
-	return &gpu{lib: lib, now: time.Now, marks: map[string]mark{}, corrected: map[string][2]uint64{}, hotSince: map[string]time.Time{}}
+	return &gpu{lib: lib, now: time.Now, marks: map[string]mark{}, corrected: map[string][2]uint64{}, hotSince: map[string]time.Time{}, slowSince: map[string]time.Time{}}
 }
 
 func ok(r nvml.Return) bool { return r == nvml.SUCCESS }
@@ -343,11 +344,13 @@ func (g *gpu) check(d handle) (st api.DeviceHealth, why string, alive bool) {
 			warn = append(warn, fmt.Sprintf("PCIe 降为 x%d（应为 x%d）", cur, m))
 		}
 	}
-	// PCIe 速率在空闲时会自动降低以省电，只在有负载时判断。
+	// PCIe 速率在空闲时会自动降低以省电，只在有负载时判断。利用率是一段时间的平均值，
+	// 负载刚开始或刚结束时和当前代数对不上，所以要持续一段时间才算。
+	slow := ""
 	if u, r := d.GetUtilizationRates(); see(r) && u.Gpu > 50 {
 		if cur, r := d.GetCurrPcieLinkGeneration(); ok(r) {
 			if m, r := d.GetMaxPcieLinkGeneration(); ok(r) && cur < m {
-				warn = append(warn, fmt.Sprintf("PCIe 降为第 %d 代（应为第 %d 代）", cur, m))
+				slow = fmt.Sprintf("PCIe 降为第 %d 代（应为第 %d 代）", cur, m)
 			}
 		}
 	}
@@ -357,12 +360,11 @@ func (g *gpu) check(d handle) (st api.DeviceHealth, why string, alive bool) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !hot {
-		delete(g.hotSince, d.uuid)
-	} else if s, seen := g.hotSince[d.uuid]; !seen {
-		g.hotSince[d.uuid] = now
-	} else if now.Sub(s) >= 2*time.Minute {
+	if lasting(g.hotSince, d.uuid, hot, now) {
 		warn = append(warn, "持续过热降频")
+	}
+	if lasting(g.slowSince, d.uuid, slow != "", now) {
+		warn = append(warn, slow)
 	}
 	if m, seen := g.marks[d.uuid]; seen {
 		switch {
@@ -522,6 +524,19 @@ func (g *gpu) Metrics() (*plugin.Metrics, error) {
 		}
 	}
 	return m, nil
+}
+
+// lasting 记录一种现象从什么时候开始，持续满 2 分钟才返回 true。
+func lasting(since map[string]time.Time, uuid string, on bool, now time.Time) bool {
+	if !on {
+		delete(since, uuid)
+		return false
+	}
+	s, seen := since[uuid]
+	if !seen {
+		since[uuid] = now
+	}
+	return seen && now.Sub(s) >= 2*time.Minute
 }
 
 func (g *gpu) Allocate(p plugin.AllocateParams) (*plugin.Allocation, error) {

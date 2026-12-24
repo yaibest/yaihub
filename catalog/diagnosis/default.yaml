@@ -94,7 +94,7 @@ rules:
   - code: dist_init
     title: 分布式初始化失败
     sources: [container]
-    patterns: ['(?i)nccl.*(timeout|timed out|error|connection refused)', '(?i)DistNetworkError|DistStoreError', '(?i)connect\(\) timed out|connection refused.*(master|rendezvous|store)']
+    patterns: ['NCCL WARN .*(?i:timeout|timed out|error|connection refused)', '(?i)\bnccl error\b|ncclRemoteError|ncclSystemError|ncclInternalError', '(?i)DistNetworkError|DistStoreError', '(?i)connect\(\) timed out|connection refused.*(master|rendezvous|store)']
     advice: 检查多机通信网卡和 RDMA 配置，以及成员之间的分布式端口是否互通。
   # 下面两条放在最后：日志里有更具体的原因时，以那个为准。
   - code: worker_died

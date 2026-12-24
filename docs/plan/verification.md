@@ -94,7 +94,7 @@
 | 1A-I8 | 完成 | 限定服务、过期、错误密钥 → `TestAuth`；转发带引擎密钥、去掉调用方密钥 → `TestEndpoints`；只存哈希、明文只返回一次 → `TestApiKeyShownOnce` | — |
 | 1A-I9 | 完成 | 按密钥、服务、分钟汇总 → `TestEndToEnd`；断线重发不重复 → `TestRecorder`；按天分区、默认留 7 天 → `TestTrafficShapeRetention` | — |
 | 1A-I10 | 完成 | 2,000 并发流式，三轮合计：每个 token 额外 p99 3.07 毫秒，首 token 1.72 毫秒，零错误，0.6 核、314 MiB；报告见 [S-05](../spikes/s05-gateway-baseline.md) | 三个进程在同一台机器上；单轮有一次首 token 5.18 毫秒 |
-| 1A-J1 | 进行中 | 假设备插件注入每种故障各走一遍全流程：Xid、不可纠正的 ECC 迁走并等手动恢复，两种降级不迁走也不再放新副本 → `TestFaultDevices`；掉卡 → `TestFaultCardDrop`；插件卡死 → `TestFaultPluginHang`；ECC、行重映射、NVLink、PCIe、降频的判断 → `TestHealth`、`TestXidEvents`（模拟库） | 真机 |
+| 1A-J1 | 进行中 | 假设备插件注入每种故障各走一遍全流程：Xid、不可纠正的 ECC 迁走并等手动恢复，两种降级不迁走也不再放新副本 → `TestFaultDevices`；掉卡 → `TestFaultCardDrop`；插件卡死 → `TestFaultPluginHang`；ECC、行重映射、NVLink、PCIe、降频的判断 → `TestHealth`、`TestPcieGeneration`、`TestXidEvents`（模拟库） | 真机 |
 | 1A-J2 | 完成 | 判定 → `TestStall`；假引擎卡死后上报，节点代理不擅自停 → `dind:Metrics`；摘除并重启 → `TestFaultEngineHang` | — |
 | 1A-J3 | 进行中 | 设备、节点、副本、引擎指标，令牌认证，标签，无密钥泄漏；平时 5 秒、压测期间 1 秒的间隔 → `dind:Metrics`；换算 → `TestEngineValues` | 15 秒和 30 秒两档间隔没有断言；RDMA 网卡状态随盘点每分钟更新一次，不是 15 秒；真机数值 |
 | 1A-J4 | 完成 | `TestNearLimitAndWebhook`、`TestEventStreamScope` | — |
@@ -146,8 +146,8 @@
 | 编号 | 状态 | 怎么验证的 | 还差什么 |
 |---|---|---|---|
 | 2-A1 | 完成 | `TestPlaceGroup`、`TestSpreadByLabel`、`TestWaitReason` | — |
-| 2-A2 | 完成 | 全部准备好才启动、0 号先起、参数进等价命令 → `dind:MultiNode`、`TestMultiNodeAndBudget`、`TestGroupReplica` | — |
-| 2-A3 | 完成 | 任一成员卡死后整组换新 → `dind:GroupStall`；成员失败只上报、不自行重启，下一代整组重来 → `dind:MultiNode`；断线时同样 → `dind:GroupOffline`；整组重启 → `TestGroupReplica`；节点失联 → `TestGroupMovesWhenNodeLost` | — |
+| 2-A2 | 完成 | 全部准备好才启动、0 号先起、参数进等价命令 → `dind:MultiNode`、`TestMultiNodeAndBudget`、`TestGroupReplica`；两台真机上组队推理，见 [S-04](../spikes/s04-engines.md#跨两台机器流水线并行vllm) | — |
+| 2-A3 | 完成 | 任一成员卡死后整组换新 → `dind:GroupStall`；成员失败只上报、不自行重启，下一代整组重来 → `dind:MultiNode`；断线时同样 → `dind:GroupOffline`；整组重启 → `TestGroupReplica`；节点失联 → `TestGroupMovesWhenNodeLost`；真机上杀引擎、停节点代理，见 [S-04](../spikes/s04-engines.md#跨两台机器流水线并行vllm) | — |
 | 2-A4 | 进行中 | 网卡、RDMA、环境变量 → `TestCommConfig`、`TestNCCLEnv`、`TestRDMANics`、`TestRDMAFiles`；端口互放、对外关闭 → `dind:MultiNode` | 真实 RDMA 流量 |
 | 2-A5 | 进行中 | `cpuset-cpus`、`cpuset-mems` → `TestCpuset`；按标签分散 → `TestSpreadByLabel` | 真实多 NUMA 机器 |
 | 2-A6 | 完成 | `TestBigReplicaNotStarved`、`TestPriorityAndReservationLimit` | — |
