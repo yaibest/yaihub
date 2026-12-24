@@ -15,7 +15,7 @@ const unackedLimit = 15 * time.Second
 func limitUnacked(_, _ string, c syscall.RawConn) error {
 	var err error
 	if e := c.Control(func(fd uintptr) {
-		err = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, int(unackedLimit/time.Millisecond)) //nolint:gosec // 文件描述符不会溢出
+		err = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, int(unackedLimit/time.Millisecond))
 	}); e != nil {
 		return e
 	}

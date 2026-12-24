@@ -36,6 +36,7 @@ license:
 lint: license
 	test -z "$$(gofmt -l cmd internal plugins test catalog)"
 	golangci-lint run ./...
+	GOOS=linux CGO_ENABLED=0 golangci-lint run ./... # 只在 Linux 上编译的文件，CI 会检查
 	cd helpers/python && ruff check . && ruff format --check .
 
 ## 启动测试用的 PostgreSQL（数据在内存里）
