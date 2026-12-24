@@ -68,20 +68,23 @@ func (a *Agent) foreignPorts(rs ...portRange) []int {
 }
 
 // suggestPorts 找一段连续、没人用、也不和系统临时端口重叠的端口，给出两个区间；找不到时为空。
+// 先找 5000 个的，没有再找小一些的：最小的一段也够放几十个副本。
 func suggestPorts(busy map[int]bool, eph portRange) (replica, dist string) {
-	const span, split = 5000, 2000
-next:
-	for _, from := range []int{20000, 21000, 22000, 23000, 24000, 25000, 26000, 27000, 10000, 11000, 12000, 13000, 14000, 15000} {
-		w := portRange{from, from + span - 1}
-		if eph.to > 0 && w.overlaps(eph) {
-			continue
-		}
+	used := func(w portRange) bool {
 		for p := range busy {
 			if p >= w.from && p <= w.to {
-				continue next
+				return true
 			}
 		}
-		return portRange{from, from + split - 1}.String(), portRange{from + split, w.to}.String()
+		return eph.to > 0 && w.overlaps(eph)
+	}
+	for _, span := range []int{5000, 2000, 1000} {
+		for _, from := range []int{20000, 21000, 22000, 23000, 24000, 25000, 26000, 27000, 28000, 29000, 10000, 11000, 12000, 13000, 14000, 15000} {
+			if w := (portRange{from, from + span - 1}); !used(w) {
+				split := from + span*2/5 // 分布式通信每个副本要一段，多分一些
+				return portRange{from, split - 1}.String(), portRange{split, w.to}.String()
+			}
+		}
 	}
 	return "", ""
 }

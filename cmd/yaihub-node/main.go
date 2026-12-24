@@ -73,7 +73,7 @@ func dispatch(ctx context.Context, cmd string, args []string) error {
 	fs.StringVar(&o.Server, "server", os.Getenv("YAIHUB_SERVER"), "控制面地址，例如 https://10.0.0.1:8080；有多个实例时用逗号分隔")
 	fs.StringVar(&o.Token, "token", os.Getenv("YAIHUB_TOKEN"), "一次性加入令牌；加入之后不再使用")
 	fs.StringVar(&o.CASHA256, "ca-sha256", os.Getenv("YAIHUB_CA_SHA256"), "控制面 CA 的指纹")
-	fs.StringVar(&o.Name, "name", "", "节点名，默认是主机名")
+	fs.StringVar(&o.Name, "name", "", "节点名，默认是主机名（大写会转成小写）")
 	fs.StringVar(&o.DataDir, "data-dir", "/var/lib/yaihub", "数据目录；主机和容器里的路径必须相同")
 	fs.StringVar(&o.Plugin, "device-plugin", env("YAIHUB_DEVICE_PLUGIN", "nvidia"), "设备插件的名字或可执行文件路径")
 	fs.StringVar(&o.DataAddress, "data-address", "", "网关访问副本用的本机地址，默认自动选择")
@@ -104,7 +104,7 @@ func dispatch(ctx context.Context, cmd string, args []string) error {
 		if o.SkipPreflight {
 			slog.Warn("!!! 已跳过接入前检查：驱动、防火墙、磁盘等问题要到启动副本时才会暴露 !!!")
 		} else if err := check(ctx, a); err != nil {
-			return pause(ctx, err)
+			return pause(ctx, fmt.Errorf("%w，还没有加入。修好主机上的问题后会自动重试；要改加入命令时，先运行 docker rm -f yaihub-node，再执行改好的命令，令牌仍然有效", err))
 		}
 	}
 	if err := a.EnsureJoined(ctx); err != nil {

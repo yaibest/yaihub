@@ -91,6 +91,18 @@ func (a *Agent) EnsureJoined(ctx context.Context) error {
 	return a.join(ctx)
 }
 
+// nodeName 把主机名改成合法的节点名：转成小写，其他字符换成 -，去掉开头和结尾的符号，最长 63 个字符。
+func nodeName(host string) string {
+	name := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(host))
+	name = strings.TrimLeft(name, "._-")
+	return strings.TrimRight(name[:min(len(name), 63)], "._-")
+}
+
 func (a *Agent) join(ctx context.Context) error {
 	name := a.opt.Name
 	if name == "" {
@@ -98,7 +110,7 @@ func (a *Agent) join(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		name = h
+		name = nodeName(h)
 	}
 	csr, key, err := pki.NewCSR(name)
 	if err != nil {

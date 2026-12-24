@@ -4,7 +4,8 @@
 x-node: &node
   image: ${DIND_IMAGE:-docker:29-dind}
   privileged: true
-  command: [--log-level, warn]
+  # 节点里的 Docker 换一个网段：默认的 172.17.0.1 在 Linux 上和本机的网关地址相同，节点会访问到自己
+  command: [--log-level, warn, --bip, 10.213.0.1/24]
   environment: { DOCKER_TLS_CERTDIR: "" }
   extra_hosts: &hosts ["host.docker.internal:host-gateway"] # 磁盘写满的测试要访问本机上的假模型站
 

@@ -176,7 +176,9 @@ const routingLeastLoad = "least_load"
 // NewProxy 新建处理器。spoolDir 存放上传中的大文件，record 接收用量记录。
 func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
 	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), sessions: newSessionBook()}
-	d := &net.Dialer{Timeout: dialTimeout, KeepAlive: 15 * time.Second}
+	// 副本所在的机器突然断网时，对端不会关闭连接。空闲 5 秒后每 3 秒探测一次，3 次没有回应就断开，
+	// 调用方在 15 秒左右收到错误，而不是一直等到超时。
+	d := &net.Dialer{Timeout: dialTimeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 3 * time.Second, Count: 3}, Control: limitUnacked}
 	p.transport = &http.Transport{
 		DialContext:        d.DialContext, // 副本都是直连，不走代理环境变量
 		DisableCompression: true,

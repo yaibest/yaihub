@@ -294,18 +294,63 @@ func (s *Server) pinImage(ctx context.Context, image string, env api.EnvSettings
 		return image, ""
 	}
 	actual := RewriteImage(image, env.ImageRewrites)
-	c, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	digest, err := s.imageDigest(c, actual, env)
+	digest, err := firstOK(ctx, nodeLookupDelay, func(c context.Context) (string, error) {
+		c, cancel := context.WithTimeout(c, 10*time.Second)
+		defer cancel()
+		return s.imageDigest(c, actual, env)
+	}, func(c context.Context) (string, error) { return s.nodes.resolveImage(c, image) })
 	if err != nil {
-		// 控制面可能不能访问外网，请一台在线的节点代查。
-		d, err2 := s.nodes.resolveImage(ctx, image)
-		if err2 != nil {
-			return image, fmt.Sprintf("无法把镜像 %s 固定到摘要（%v），各节点会按标签拉取，内容可能不一致", image, err)
-		}
-		digest = d
+		return image, fmt.Sprintf("无法把镜像 %s 固定到摘要（%v），各节点会按标签拉取，内容可能不一致", image, err)
 	}
 	return image + "@" + digest, ""
+}
+
+// nodeLookupDelay 是控制面自己查多久没有结果，就同时请节点代查：控制面可能不能访问外网，干等会让部署卡住很久。
+const nodeLookupDelay = 2 * time.Second
+
+// firstOK 先运行 main；它失败或过了 delay 还没有结果时，同时运行 backup。返回先成功的结果；都失败时返回 main 的错误。
+func firstOK(ctx context.Context, delay time.Duration, main, backup func(context.Context) (string, error)) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		main bool
+		v    string
+		err  error
+	}
+	out := make(chan result, 2)
+	run := func(isMain bool, f func(context.Context) (string, error)) {
+		go func() {
+			v, err := f(ctx)
+			out <- result{isMain, v, err}
+		}()
+	}
+	run(true, main)
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	var mainErr error
+	started := false
+	start := func() {
+		if !started {
+			started = true
+			run(false, backup)
+		}
+	}
+	for left := 2; left > 0; {
+		select {
+		case <-t.C:
+			start()
+		case r := <-out:
+			if r.err == nil {
+				return r.v, nil
+			}
+			if r.main {
+				mainErr = r.err
+				start()
+			}
+			left--
+		}
+	}
+	return "", mainErr
 }
 
 func (s *Server) imageDigest(ctx context.Context, image string, env api.EnvSettings) (string, error) {

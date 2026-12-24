@@ -91,6 +91,14 @@ func TestPorts(t *testing.T) {
 	}
 }
 
+func TestNodeName(t *testing.T) {
+	for host, want := range map[string]string{"gpu-01": "gpu-01", "sxc4090D": "sxc4090d", "GPU_01.corp": "gpu_01.corp", "-机房 A1-": "a1", strings.Repeat("a", 62) + "--b": strings.Repeat("a", 62)} {
+		if got := nodeName(host); got != want {
+			t.Errorf("%s：%s，应为 %s", host, got, want)
+		}
+	}
+}
+
 func TestSuggestPorts(t *testing.T) {
 	eph := portRange{32768, 60999}
 	for _, c := range []struct {
@@ -102,6 +110,8 @@ func TestSuggestPorts(t *testing.T) {
 		{[]int{20000}, eph, "21000-22999", "23000-25999"},
 		{[]int{22255, 26379}, eph, "27000-28999", "29000-31999"},
 		{[]int{22255, 26379, 30000}, eph, "10000-11999", "12000-14999"},
+		{[]int{10288, 13307, 15432, 19001, 22255, 22280, 26379, 28080}, eph, "20000-20799", "20800-21999"}, // 放不下 5000 个
+		{[]int{20500, 21500, 22500, 24500, 25500, 26500, 27500, 28500, 29500, 10500, 11500, 12500, 13500, 14500, 15500}, eph, "23000-23399", "23400-23999"},
 		{nil, portRange{1024, 65535}, "", ""},
 	} {
 		busy := map[int]bool{}

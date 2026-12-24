@@ -114,7 +114,7 @@
 | 1A-M2 | 进行中 | [安装文档](../guide/install.md)；安装命令由 `offline.sh` 原样执行过 | 没有人在真机上照着文档从零装过 |
 | 1A-M3 | 进行中 | `docs/guide` 五篇 | 示例里的真实模型没有在显卡上跑过 |
 | 1A-M4 | 进行中 | README 已写 | 对比结论和 U1–U6 实测数据为空 |
-| 1A-N1 | 进行中 | 步骤写在 [易用性测试](../dev/usability-tests.md) | 真机实测 |
+| 1A-N1 | 进行中 | 步骤和 2026-12-24 的真机记录见 [易用性测试](../dev/usability-tests.md#记录) | 由没用过的人实测；真拔网线；只有新版引擎支持的模型 |
 | 1A-N2 | 完成 | `make faults`：KillAgent、ControlPlaneDown、DiskFull、PluginHang、DockerRestart、CardDrop、EngineHang、NodeLost 全部通过；请求零失败，NodeLost 在 15.4 秒判定失联 | 用的是假引擎、假设备 |
 | 1A-N3 | 搁置 | — | 需要连续 72 小时的环境 |
 | 1A-N4 | 完成 | `TestScale`（规模超过 20 节点、160 卡、100 副本，见 1B-14） | — |
