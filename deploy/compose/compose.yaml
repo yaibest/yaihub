@@ -2,7 +2,7 @@
 # 控制节点：控制面、网关、PostgreSQL。用同目录的 install.sh 安装，它会生成 .env。
 name: yaihub
 x-common: &common
-  image: ${YAIHUB_IMAGE:-ghcr.io/yaibest/yaihub-server:0.1.0}
+  image: ${YAIHUB_IMAGE:-ghcr.io/yaibest/yaihub-server:0.1.0-rc.1}
   # 主机网络：节点按网关的真实地址放行副本端口，中间不能有地址转换。
   network_mode: host
   restart: unless-stopped
@@ -38,7 +38,7 @@ services:
       YAIHUB_ADVERTISE_URL: ${YAIHUB_ADVERTISE_URL:-}
       YAIHUB_GATEWAY_URL: ${YAIHUB_GATEWAY_SCHEME:-http}://127.0.0.1:${YAIHUB_GATEWAY_PORT:-8000}
       YAIHUB_GATEWAY_PUBLIC_URL: ${YAIHUB_GATEWAY_PUBLIC_URL:-}
-      YAIHUB_NODE_IMAGE: ${YAIHUB_NODE_IMAGE:-ghcr.io/yaibest/yaihub-node:0.1.0}
+      YAIHUB_NODE_IMAGE: ${YAIHUB_NODE_IMAGE:-ghcr.io/yaibest/yaihub-node:0.1.0-rc.1}
       # 音色默认存在数据目录；多个控制面时改用对象存储，见 docs/guide/ha.md
       YAIHUB_VOICE_STORE: ${YAIHUB_VOICE_STORE:-}
       YAIHUB_S3_ACCESS_KEY: ${YAIHUB_S3_ACCESS_KEY:-}

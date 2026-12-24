@@ -4,9 +4,9 @@
 
 ## 1. 安装控制面
 
-在 `deploy/compose` 目录里运行：
-
 ```bash
+curl -fL https://github.com/yaibest/yaihub/releases/download/v0.1.0-rc.1/yaihub-compose-0.1.0-rc.1.tar.gz | tar xz
+cd compose
 ./install.sh --address <本机地址>
 ```
 

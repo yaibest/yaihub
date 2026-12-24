@@ -26,7 +26,11 @@ jobs:
       - name: 版本号要和仓库里写的一致
         run: |
           version=${GITHUB_REF_NAME#v}
-          grep -q "^VERSION ?= $version\$" Makefile && grep -q "yaihub-server:$version}" deploy/compose/compose.yaml && grep -q "yaihub-node:$version}" deploy/compose/compose.yaml
+          has() { grep -qF -- "$1" "$2" || { echo "::error::$2 里的版本号不是 $version"; exit 1; }; }
+          has "yaihub-server:$version}" deploy/compose/compose.yaml
+          has "yaihub-node:$version}" deploy/compose/compose.yaml
+          has "/v$version/yaihub-compose-$version.tar.gz" docs/guide/quickstart.md
+          grep -qxF "VERSION ?= $version" Makefile || { echo "::error::Makefile 里的版本号不是 $version"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: make release-images VERSION="$VERSION" IMAGE_TAG="$VERSION-${{ matrix.arch }}"
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

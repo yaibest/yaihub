@@ -14,7 +14,7 @@
 
 1. 确认 `main` 上的 CI 全部通过。
 2. 有不兼容的改动时，先更新 [版本兼容](compatibility.md)。
-3. 把 `deploy/compose/compose.yaml` 和 `Makefile` 里的版本号改成新版本。
+3. 把 `Makefile`、`deploy/compose/compose.yaml` 和 `docs/guide/quickstart.md` 里的版本号改成新版本；漏改时发布流程会报错。
 4. 打标签并推送：
 
 ```bash

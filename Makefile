@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-VERSION ?= 0.1.0
+VERSION ?= 0.1.0-rc.1
 LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION)
 TEST_DB_PORT ?= 25439
 export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres

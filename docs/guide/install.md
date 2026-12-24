@@ -34,7 +34,7 @@
 
 ## 安装控制节点
 
-把 `deploy/compose` 目录复制到控制节点，运行：
+在控制节点上下载并解开安装文件（命令见 [快速开始](quickstart.md#1-安装控制面)，也就是仓库里的 `deploy/compose` 目录），运行：
 
 ```bash
 ./install.sh --address <其他机器能访问到的本机地址>
