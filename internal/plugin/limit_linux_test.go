@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// 竞态检测器自己就要占很多地址空间，会先撞上限，所以带 -race 时不编译；CI 另外单独跑一次。
+//go:build !race
+
 package plugin
 
 import (

@@ -4,7 +4,7 @@
 
 ## 只做一次的设置
 
-1. 建组织 `yaibest`，在里面建公开仓库 `yaihub`。
+1. 建组织 `yaibest`，在里面建公开仓库 `yaihub`（已建好）。
 2. 组织 Settings → Packages → Package Creation，勾选 **Public**。没勾就没法公开镜像。
 3. 第一次发布后，检查 `yaihub-server` 和 `yaihub-node` 两个包是不是公开的。GitHub 默认可能设为私有，这时发布流程会在“不登录也能拉”这一步报错。到包页面的 Package settings → Danger Zone → Change visibility 改成 Public，再重跑失败的任务。
 

@@ -25,6 +25,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with: { version: v2.15 }
       - run: go test -race ./...
+      - run: go test -run TestLimitMemory ./internal/plugin # 和竞态检测冲突，单独跑
   generated:
     runs-on: ubuntu-latest
     steps:
@@ -55,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
-      - run: cd helpers/python && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest
+      - run: cd helpers/python && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
   e2e:
     if: github.event_name == 'push'
     needs: [go, generated, console, python]
