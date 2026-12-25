@@ -90,6 +90,14 @@ func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memo
 	return 0, 0
 }
 
+// slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到百分之一，要补上。
+func (c card) slack() int64 {
+	if c.Device == nil {
+		return 0
+	}
+	return c.Info.MemoryBytes / 100
+}
+
 func maxFree(cards []card) (best card) {
 	for _, c := range cards {
 		if best.Device == nil || c.free > best.free {
@@ -109,7 +117,7 @@ func fit(size int64, cards []card) api.HubFit {
 	}
 	need := func(n int) int64 { return size/int64(n) + baseOverhead + minPool }
 	best := maxFree(cards)
-	if best.free >= need(1) {
+	if best.free >= need(1)+best.slack() {
 		return api.HubFit{State: api.FitCard, Text: "一张卡放得下"}
 	}
 	if n, _ := wholeGroup(cards, 0, need); n == 1 {
@@ -117,8 +125,12 @@ func fit(size int64, cards []card) api.HubFit {
 	} else if n > 1 {
 		return api.HubFit{State: api.FitCards, Text: fmt.Sprintf("要 %d 张空闲的卡", n)}
 	}
-	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s，单张卡最多剩 %s", gib(need(1)), gib(best.free))}
+	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s，单张卡最多剩 %s", gibUp(need(1)+best.slack()), gibDown(best.free))}
 }
+
+// 说明放不下时，需要的往上取、剩下的往下取，免得四舍五入后看起来放得下。
+func gibUp(n int64) string   { return fmt.Sprintf("%.1f GiB", math.Ceil(float64(n)/(1<<30)*10)/10) }
+func gibDown(n int64) string { return fmt.Sprintf("%.1f GiB", math.Floor(float64(n)/(1<<30)*10)/10) }
 
 // ListPresets 列出内置的预设。
 func (s *Server) ListPresets(w http.ResponseWriter, _ *http.Request) {
@@ -338,8 +350,9 @@ func (e *estimator) run(out *api.Recommendation) error {
 }
 
 func (e *estimator) shortage() string {
-	need, best := e.need(1, min(leanContext, cmp.Or(e.hints.ContextLength, leanContext)), 1), maxFree(e.cards)
-	msg := fmt.Sprintf("放不下：至少要约 %s 显存，现在单张卡最多剩 %s（%s 的卡 %d）", gib(need), gib(best.free), best.Node, best.Index)
+	best := maxFree(e.cards)
+	need := e.need(1, min(leanContext, cmp.Or(e.hints.ContextLength, leanContext)), 1) + best.slack()
+	msg := fmt.Sprintf("放不下：至少要约 %s 显存，现在单张卡最多剩 %s（%s 的卡 %d）", gibUp(need), gibDown(best.free), best.Node, best.Index)
 	if best.other > 0 {
 		msg += fmt.Sprintf("，平台外的程序占着 %s", gib(best.other))
 	}
@@ -359,8 +372,7 @@ func (e *estimator) plans(limit int) []plan {
 	}
 	round := func(n int64) int64 { return min((n+budgetStep-1)/budgetStep*budgetStep, free/(100<<20)*(100<<20)) }
 	share := func(tier api.RecommendOptionTier, title string, context int, n float64) (plan, bool) {
-		// 换算成比例参数时舍到百分之一，多留一点补上。
-		need := e.need(1, context, n) + best.Info.MemoryBytes/100
+		need := e.need(1, context, n) + best.slack()
 		if need > free {
 			return plan{}, false
 		}

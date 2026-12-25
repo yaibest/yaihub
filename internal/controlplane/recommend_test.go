@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -424,5 +425,39 @@ func TestMergePages(t *testing.T) {
 	}
 	if got := mergePages([]api.HubPage{page(-1, false), b}, ""); got.Total != -1 || got.More || len(got.Items) != 2 {
 		t.Errorf("总数不知道时应是 -1：%+v", got)
+	}
+}
+
+// 说放不下时，写出来的“需要”一定比“剩余”大。
+func TestShortageText(t *testing.T) {
+	t.Parallel()
+	numbers := regexp.MustCompile(`([\d.]+) GiB.*?([\d.]+) GiB`)
+	check := func(text string) {
+		t.Helper()
+		var need, free float64
+		if m := numbers.FindStringSubmatch(text); m != nil {
+			_, _ = fmt.Sscan(m[1]+" "+m[2], &need, &free)
+		}
+		if need <= free {
+			t.Errorf("前后矛盾：%s", text)
+		}
+	}
+	s := newSim(t, 1)
+	setMemory(s.w.Nodes["n1"], 24*gb)
+	s.w.Nodes["n1"].Devices[0].other = 16 * gb
+	short := 0
+	for size := 3 * gb; size < 7*gb; size += gb / 50 {
+		h := qwen8
+		h.SizeBytes = size
+		if r := estimate(t, s.w, h, defaultPreset, "vllm"); r.Problem != "" {
+			short++
+			check(r.Problem)
+		}
+		if f := fit(size, s.w.cards(Request{})); f.State == api.FitNone {
+			check(f.Text)
+		}
+	}
+	if short == 0 || short == 200 {
+		t.Fatalf("应跨过放得下和放不下的分界：%d", short)
 	}
 }
