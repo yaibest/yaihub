@@ -371,7 +371,7 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 
 // buildSnapshot 从集群状态生成网关快照。
 func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
-	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), TokenKey: s.gateways.tokenKey()} //nolint:gosec // 数量很小
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), TokenKey: s.gateways.tokenKey(), MediaDomains: s.globalSettings().MediaDomains} //nolint:gosec // 数量很小
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
 		return nil, err

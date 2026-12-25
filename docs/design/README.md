@@ -23,6 +23,7 @@
 | [13-node-agent.md](13-node-agent.md) | 节点侧：节点代理、生命周期、网络、环境配置、模型获取与缓存、启动、监控、节点操作 |
 | [14-agent-runtime.md](14-agent-runtime.md) | 节点代理用 Go 加设备插件；镜像内置 Python 环境供下载器和插件调用；额外依赖用派生镜像 |
 | [15-easy-deploy.md](15-easy-deploy.md) | 省事的部署：模型广场、推荐配置、参数表单和预设、复制部署、自动调优 |
+| [16-modalities.md](16-modalities.md) | 图片、视频和语音模型：图片地址检查、看图对话、生成图片和视频 |
 
 建议阅读顺序：01 → 02 → 页面原型 → 其余按需。
 

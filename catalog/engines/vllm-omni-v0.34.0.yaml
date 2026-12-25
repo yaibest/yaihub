@@ -19,6 +19,8 @@ args:
 remote_code_args: [--trust-remote-code]
 memory_budget_args:
   - --gpu-memory-utilization={{memory_fraction}}
+env:
+  VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"   # 网关只检查请求里写的域名，不让引擎再跳转到别处
 shm_size: 16Gi
 voices:
   path: /v1/audio/voices

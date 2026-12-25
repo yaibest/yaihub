@@ -293,7 +293,7 @@ func TestHubAndRecommend(t *testing.T) { // 2-H5、2-H6
 	}
 	// 能看图的对话模型在上游单独归一类，按“对话”筛选时也要有。
 	a.ok("GET", "/hub/models?type=chat&sort=downloads", nil, &p)
-	if len(p.Items) != 3 || p.Items[0].Id != "Qwen/Qwen3-VL-8B" || p.Items[0].Type != "chat" || p.Total != 44 || !p.More {
+	if len(p.Items) != 3 || p.Items[0].Id != "Qwen/Qwen3-VL-8B" || p.Items[0].Type != "chat" || !p.Items[0].Vision || p.Items[1].Vision || p.Total != 44 || !p.More {
 		t.Errorf("对话模型里没有合并看图的：%+v", p)
 	}
 	a.fails(http.StatusBadRequest, "GET", "/hub/models?type=video", nil)
@@ -360,6 +360,84 @@ func TestHubAndRecommend(t *testing.T) { // 2-H5、2-H6
 	a.fails(http.StatusNotFound, "POST", "/deployments/recommend", in)
 	in.Model.TokenSecret, in.Preset = "", "nope"
 	a.fails(http.StatusNotFound, "POST", "/deployments/recommend", in)
+}
+
+func TestVision(t *testing.T) { // 2-I2
+	t.Parallel()
+	for name, c := range map[string]struct {
+		config string
+		want   bool
+	}{
+		"Qwen3-VL":   {`{"architectures":["Qwen3VLForConditionalGeneration"],"vision_config":{"depth":24},"text_config":{}}`, true},
+		"Qwen3-Omni": {`{"thinker_config":{"vision_config":{"depth":24}}}`, true},
+		"Qwen-VL":    {`{"visual":{"layers":1}}`, true},
+		"LLaVA":      {`{"mm_vision_tower":"openai/clip"}`, true},
+		"只有文字":       {`{"architectures":["Qwen3ForCausalLM"],"num_hidden_layers":2}`, false},
+		"空的视觉配置":     {`{"vision_config":null}`, false},
+	} {
+		var h api.ModelHints
+		if readConfig([]byte(c.config), &h); h.Vision == nil || *h.Vision != c.want {
+			t.Errorf("%s：得到 %v，应为 %v", name, h.Vision, c.want)
+		}
+	}
+	var h api.ModelHints
+	if readConfig([]byte(`<html>`), &h); h.Vision != nil {
+		t.Error("读不懂时应该是不知道")
+	}
+}
+
+// 部署和服务上标明模型能不能看图；读不到 config.json 时是不知道，不影响部署。
+func TestVisionOnService(t *testing.T) { // 2-I2
+	t.Parallel()
+	c := newCluster(t, nil)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/models/org/"):
+			_, _ = fmt.Fprintf(w, `{"sha":%q,"pipeline_tag":"text-generation"}`, strings.Repeat("a", 40))
+		case strings.HasPrefix(r.URL.Path, "/org/see/"):
+			_, _ = fmt.Fprint(w, `{"vision_config":{"depth":1}}`)
+		case strings.HasPrefix(r.URL.Path, "/org/text/"):
+			_, _ = fmt.Fprint(w, `{"num_hidden_layers":1}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+	c.fakeEngine()
+	a := c.admin
+	var g api.GlobalSettings
+	a.ok("GET", "/settings", nil, &g)
+	g.Env.Huggingface.Endpoint = hub.URL
+	a.ok("PUT", "/settings", g, nil)
+	yes, no := true, false
+	same := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	check := func(name string, want *bool) {
+		t.Helper()
+		var d api.Deployment
+		a.ok("GET", "/deployments/"+name, nil, &d)
+		var vs []api.Service
+		a.ok("GET", "/services", nil, &vs)
+		i := slices.IndexFunc(vs, func(v api.Service) bool { return v.Name == name })
+		if !same(d.Vision, want) || i < 0 || !same(vs[i].Vision, want) {
+			t.Errorf("%s：部署 %v，服务 %+v", name, d.Vision, vs)
+		}
+	}
+	for name, want := range map[string]*bool{"see": &yes, "text": &no, "missing": nil} {
+		spec := localSpec()
+		spec.Model = api.ModelRef{Source: api.SourceHuggingFace, Id: "org/" + name}
+		a.ok("POST", "/deployments", api.DeploymentInput{Name: name, Replicas: ptr(0), Spec: spec}, nil)
+		a.ok("POST", "/services", api.ServiceInput{Name: name, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{{Deployment: name, Weight: 1}}}}, nil)
+		check(name, want)
+	}
+	// 只改参数时保留，换模型时重新识别。
+	var d api.Deployment
+	a.ok("GET", "/deployments/see", nil, &d)
+	d.Spec.Args = append(d.Spec.Args, "--x=1")
+	a.ok("PUT", "/deployments/see", api.DeploymentInput{Name: "see", Version: d.Version, Replicas: ptr(0), Spec: d.Spec}, &d)
+	check("see", &yes)
+	d.Spec.Model.Id = "org/text"
+	a.ok("PUT", "/deployments/see", api.DeploymentInput{Name: "see", Version: d.Version, Replicas: ptr(0), Spec: d.Spec}, nil)
+	check("see", &no)
 }
 
 func TestWeightSize(t *testing.T) {

@@ -6,7 +6,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -731,10 +733,8 @@ func TestWebSocketClose(t *testing.T) {
 func TestPumpFrames(t *testing.T) {
 	key := []byte{1, 2, 3, 4}
 	frame := func(op byte, s string) []byte {
-		f := rewriteFrame(append([]byte{op, 0x80}, key...), 6, func([]byte) []byte { return []byte(s) })
-		if s == "" {
-			return append([]byte{op, 0x80}, key...)
-		}
+		f := textFrame([]byte(s), [4]byte(key))
+		f[0] = op
 		return f
 	}
 	var in, want bytes.Buffer
@@ -743,7 +743,15 @@ func TestPumpFrames(t *testing.T) {
 		s := strings.Repeat("x", n)
 		add(0x82, s, s) // 二进制
 		add(0x81, s, s) // 文本
-		add(0x01, s, s) // 分片
+	}
+	in.Write(frame(0x01, `{"type":"session.`)) // 分片拼成一帧，中间可以夹着控制帧
+	in.Write(frame(0x89, "ping"))
+	in.Write(frame(0x00, `update","model"`))
+	in.Write(frame(0x80, `:"svc"}`))
+	want.Write(frame(0x89, "ping"))
+	want.Write(frame(0x81, `{"type":"session.update","model":"deployment-long-name"}`))
+	for _, op := range []byte{0x02, 0x00, 0x80} { // 二进制的分片原样通过
+		add(op, `"svc"`, `"svc"`)
 	}
 	add(0x89, "ping", "ping")
 	pad := strings.Repeat("y", 120)
@@ -751,9 +759,22 @@ func TestPumpFrames(t *testing.T) {
 	add(0x81, `{"type":"session.update","model":"其他"}`, `{"type":"session.update","model":"其他"}`)
 	add(0x81, `{"type":"x","text":"session.update","model":"svc"}`, `{"type":"x","text":"session.update","model":"svc"}`)
 	var out bytes.Buffer
-	err := pumpFrames(&out, bufio.NewReader(&in), func(b []byte) []byte { return rewriteSession(b, "svc", "deployment-long-name") })
+	err := pumpFrames(&out, bufio.NewReader(&in), func(b []byte) ([]byte, error) { return rewriteSession(b, "svc", "deployment-long-name"), nil })
 	if err != io.EOF || !bytes.Equal(out.Bytes(), want.Bytes()) {
 		t.Fatal(err, out.Len(), want.Len())
+	}
+}
+
+// 太长的和没有掩码的文本消息要断开；声明很长但没发来的，不预先占内存。
+func TestPumpFramesRefuses(t *testing.T) {
+	same := func(b []byte) ([]byte, error) { return b, nil }
+	long := append([]byte{0x81, 0xff}, binary.BigEndian.AppendUint64(nil, wsMaxText+1)...)
+	var refused *wsRefused
+	if err := pumpFrames(io.Discard, bufio.NewReader(bytes.NewReader(append(long, 1, 2, 3, 4))), same); !errors.As(err, &refused) || refused.code != wsTooLarge {
+		t.Error("过长的消息", err)
+	}
+	if err := pumpFrames(io.Discard, bufio.NewReader(strings.NewReader("\x81\x02hi")), same); err == nil || err == io.EOF {
+		t.Error("没有掩码", err)
 	}
 }
 

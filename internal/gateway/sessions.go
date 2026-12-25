@@ -104,11 +104,13 @@ func (s *wsSession) write(b []byte) error {
 }
 
 // close 发出关闭通知，等对方应答后断开。
-func (s *wsSession) close(reason string) {
+func (s *wsSession) close(reason string) { s.closeWith(wsGoingAway, reason) }
+
+func (s *wsSession) closeWith(code uint16, reason string) {
 	for len(reason) > 120 {
 		reason = reason[:len(reason)-3]
 	}
-	body := append(binary.BigEndian.AppendUint16(nil, wsGoingAway), reason...)
+	body := append(binary.BigEndian.AppendUint16(nil, code), reason...)
 	frame := append([]byte{0x80 | wsClose, byte(len(body))}, body...) //nolint:gosec // 上面已截短到 125 字节以内
 	time.AfterFunc(closeWait, func() {
 		select {

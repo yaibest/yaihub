@@ -110,6 +110,7 @@ function Results({ items }: { items: readonly HubModel[] }) {
                 <div className="entity wrap-anywhere">{m.id}</div>
                 <div className="flex max-w-xl flex-wrap items-center gap-1.5 small muted">
                   {m.title && m.title !== m.id.split('/')[1] && <span>{m.title}</span>}
+                  {m.vision && <Tag>能看图</Tag>}
                   {m.recipe && <Tag>有配方</Tag>}
                   {m.gated && <Tag>需要授权</Tag>}
                   {m.license && <span>{m.license}</span>}

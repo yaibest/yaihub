@@ -512,6 +512,7 @@ components:
       properties:
         type: { type: string, enum: [chat, embedding, rerank, asr, tts] }
         architecture: { type: string }
+        vision: { type: boolean, x-go-type: '*bool', description: 模型能看图。没有这一项表示不知道 }
         sizeBytes: { type: integer, format: int64 }
         attentionHeads: { type: integer }
         layers: { type: integer }
@@ -602,6 +603,7 @@ components:
         title: { type: string }
         description: { type: string }
         type: { type: string }
+        vision: { type: boolean, description: 上游标明能看图 }
         params: { type: integer, format: int64, description: 参数量 }
         sizeBytes: { type: integer, format: int64 }
         downloads: { type: integer, format: int64 }
@@ -725,6 +727,7 @@ components:
         message: { type: string }
         color: { type: integer, description: 按创建顺序分配，从 1 开始，永不重排 }
         kind: { type: string, description: 模型类型 }
+        vision: { type: boolean, x-go-type: '*bool', description: 模型能看图。没有这一项表示不知道 }
         spec: { $ref: '#/components/schemas/DeploymentSpec' }
         rollout: { $ref: '#/components/schemas/Rollout' }
         nearLimit: { type: boolean }
@@ -808,7 +811,7 @@ components:
     ServiceTarget: { type: object, required: [deployment, weight], additionalProperties: false, properties: { deployment: { type: string }, weight: { type: integer, minimum: 0 }, adapter: { type: string, description: 部署里的 LoRA 适配器名 } } }
     ServiceSpec: { type: object, required: [targets], additionalProperties: false, properties: { targets: { type: array, items: { $ref: '#/components/schemas/ServiceTarget' } }, streamIdleTimeout: { type: string, description: 默认 5m }, requestTimeout: { type: string, description: 默认 30m }, routing: { type: string, enum: [least_inflight, least_load], x-go-type: string, description: 选副本的方式，默认 least_inflight } } }
     ServiceInput: { type: object, required: [name, spec], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' } } }
-    Service: { type: object, required: [name, version, spec, state], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' }, state: { type: string, enum: [available, partial, unavailable] }, readyReplicas: { type: integer }, kind: { type: string }, balancing: { type: string }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time }, requestsPerMinute: { type: number, format: double }, ttftP95: { type: number, format: double }, sessions: { type: integer, description: 当前的实时会话数 } } }
+    Service: { type: object, required: [name, version, spec, state], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' }, state: { type: string, enum: [available, partial, unavailable] }, readyReplicas: { type: integer }, kind: { type: string }, vision: { type: boolean, x-go-type: '*bool', description: 模型能看图。没有这一项表示不知道 }, balancing: { type: string }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time }, requestsPerMinute: { type: number, format: double }, ttftP95: { type: number, format: double }, sessions: { type: integer, description: 当前的实时会话数 } } }
     ApiKeyInput: { type: object, required: [name], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, services: { type: array, items: { type: string }, description: 空表示本项目的全部服务；管理员可以写上其他项目的服务 }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer, description: 在途请求上限，0 表示不限 }, rpm: { type: integer, format: int64, description: 每分钟请求数上限，0 表示不限 }, tpm: { type: integer, format: int64, description: 每分钟 token 数上限，0 表示不限 }, maxSessions: { type: integer, description: 实时会话数上限，0 表示不限 } } }
     ApiKey: { type: object, required: [id, name, prefix, version], properties: { project: { type: string, description: 所属项目 }, id: { type: string }, name: { type: string }, version: { type: integer, format: int64 }, prefix: { type: string }, services: { type: array, items: { type: string } }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer }, rpm: { type: integer, format: int64 }, tpm: { type: integer, format: int64 }, maxSessions: { type: integer }, revoked: { type: boolean }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requestsToday: { type: integer, format: int64 } } }
     ApiKeyCreated: { type: object, required: [key, apiKey], properties: { key: { type: string }, apiKey: { $ref: '#/components/schemas/ApiKey' } } }
@@ -868,6 +871,7 @@ components:
         reservationMinutes: { type: integer, description: 等待中的副本最多为自己预留加速卡多久，默认 30 }
         gatewayAddress: { type: string, description: 调用方访问网关的地址，用于示例代码 }
         gatewaySources: { type: array, items: { type: string }, description: 额外允许访问副本端口的来源 }
+        mediaDomains: { type: array, items: { type: string }, description: 允许请求里的图片、视频、音频网址指向的域名；空表示只接受直接放在请求里的内容 }
         auditRetentionDays: { type: integer, description: 默认 200 }
         shapeRetentionDays: { type: integer, description: 默认 7 }
         capacitySafetyPercent: { type: integer, description: 扩容建议按安全容量的百分之多少计算，默认 80 }

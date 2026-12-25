@@ -8,6 +8,7 @@ import { applySuggestion, removeArg, suggestionChanges } from '../src/lib/args.t
 import { defaultName, EMPTY_FORM, fromDeployment, NAME_RULE, toInput } from '../src/lib/deploymentForm.ts'
 import { readYamlField, setYamlFields } from '../src/lib/engineYaml.ts'
 import { axis, bytes, duration } from '../src/lib/format.ts'
+import { shrunk } from '../src/lib/image.ts'
 import { crossNodeHint, devicesPerReplica, layoutText, memberCount } from '../src/lib/layout.ts'
 import { can } from '../src/lib/permissions.ts'
 import { href, objectHref, parseHash } from '../src/lib/router.ts'
@@ -17,6 +18,10 @@ import { niceMax } from '../src/ui/chart.tsx'
 import { shares } from '../src/pages/Services.tsx'
 import { headline } from '../src/pages/Overview.tsx'
 import { fromEnvForm, toEnvForm } from '../src/ui/EnvSettingsForm.tsx'
+
+it('图片长边超过 2048 才缩小，保持比例', () => {
+  expect([shrunk(640, 480), shrunk(4096, 1024), shrunk(3000, 6000), shrunk(10000, 1)]).toEqual([[640, 480], [2048, 512], [1024, 2048], [2048, 1]])
+})
 
 describe('并行布局的卡数', () => {
   it.each([

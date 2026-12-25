@@ -61,6 +61,9 @@ var hubTasks = map[api.ModelSource]map[string][]string{
 	api.SourceModelScope:  {"chat": {"text-generation", "image-text-to-text"}, "embedding": {"feature-extraction"}, "rerank": {"text-ranking"}, "asr": {"auto-speech-recognition"}, "tts": {"text-to-speech"}},
 }
 
+// visionTask 是上游给看图对话模型标的任务名。
+const visionTask = "image-text-to-text"
+
 // SearchHub 搜索上游的模型仓库。只查询，不存放。
 func (s *Server) SearchHub(w http.ResponseWriter, r *http.Request, q api.SearchHubParams) {
 	out, err := func() (api.HubPage, error) {
@@ -227,6 +230,7 @@ func (s *Server) searchMS(ctx context.Context, src source, q api.SearchHubParams
 			if x.Type == "" {
 				x.Type = string(taskTypes[t])
 			}
+			x.Vision = x.Vision || t == visionTask
 		}
 		for _, t := range m.Tags {
 			x.Safetensors = x.Safetensors || t == "library:safetensors"
@@ -287,7 +291,7 @@ func (s *Server) searchHF(ctx context.Context, src source, q api.SearchHubParams
 		out.Total = int64(len(d))
 	}
 	for _, m := range d[from:to] {
-		x := api.HubModel{Source: q.Source, Id: m.ID, Type: string(taskTypes[m.Pipeline]), Downloads: m.Downloads, Likes: m.Likes, UpdatedAt: m.Modified, SizeBytes: m.Safetensors.Size, Params: m.Safetensors.Total, Safetensors: m.Safetensors.Total > 0}
+		x := api.HubModel{Source: q.Source, Id: m.ID, Type: string(taskTypes[m.Pipeline]), Vision: m.Pipeline == visionTask, Downloads: m.Downloads, Likes: m.Likes, UpdatedAt: m.Modified, SizeBytes: m.Safetensors.Size, Params: m.Safetensors.Total, Safetensors: m.Safetensors.Total > 0}
 		x.Gated = m.Gated != nil && m.Gated != false
 		for _, t := range m.Tags {
 			if l, ok := strings.CutPrefix(t, "license:"); ok {

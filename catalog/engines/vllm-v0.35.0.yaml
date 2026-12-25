@@ -92,6 +92,7 @@ memory_budget_args:
   - --gpu-memory-utilization={{memory_fraction}}
 env:
   VLLM_DP_MASTER_PORT: "{{dist_port}}"
+  VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"   # 网关只检查请求里写的域名，不让引擎再跳转到别处
 shm_size: 16Gi
 progress_markers:
   loading_weights: "Loading (safetensors|pt) checkpoint shards|Starting to load model"

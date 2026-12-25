@@ -422,15 +422,7 @@ func (s *Server) identify(ctx context.Context, ref api.ModelRef, env api.EnvSett
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	var raw []byte
-	switch ref.Source {
-	case api.SourceLocal, api.SourceImported:
-		b, err := s.nodes.readModelMeta(ctx, ref, node)
-		if err != nil {
-			return fail(err)
-		}
-		raw = b
-	default:
+	if ref.Source != api.SourceLocal && ref.Source != api.SourceImported {
 		src, err := s.modelSource(ctx, ref, env)
 		if err != nil {
 			return fail(err)
@@ -443,19 +435,67 @@ func (s *Server) identify(ctx context.Context, ref api.ModelRef, env api.EnvSett
 		if info.GGUF {
 			h.Warnings = append(h.Warnings, "这个仓库只有 GGUF 权重，通常放着多种量化，算不出要用多少显存。建议换成 safetensors 权重的仓库")
 		}
-		p := "/" + escapeRepo(ref.Id) + "/resolve/" + url.PathEscape(info.Revision) + "/config.json"
-		if ref.Source == api.SourceModelScope {
-			p = "/models" + p
-		}
-		var m json.RawMessage
-		if err := s.fetch(ctx, src, p, &m); err != nil {
-			h.Warnings = append(h.Warnings, "读不到 config.json，无法核对架构和注意力头数。仍可以继续部署")
-			return h
-		}
-		raw = m
+		ref.Revision = info.Revision
+	}
+	raw, err := s.modelConfig(ctx, ref, env, node)
+	switch {
+	case err == nil:
+	case ref.Source == api.SourceLocal, ref.Source == api.SourceImported:
+		return fail(err)
+	default:
+		h.Warnings = append(h.Warnings, "读不到 config.json，无法核对架构和注意力头数。仍可以继续部署")
+		return h
 	}
 	readConfig(raw, &h)
 	return h
+}
+
+// modelConfig 读模型的 config.json。上游仓库的 ref 要写明版本。
+func (s *Server) modelConfig(ctx context.Context, ref api.ModelRef, env api.EnvSettings, node string) (json.RawMessage, error) {
+	if ref.Source == api.SourceLocal || ref.Source == api.SourceImported {
+		return s.nodes.readModelMeta(ctx, ref, node)
+	}
+	src, err := s.modelSource(ctx, ref, env)
+	if err != nil {
+		return nil, err
+	}
+	p := "/" + escapeRepo(ref.Id) + "/resolve/" + url.PathEscape(ref.Revision) + "/config.json"
+	if ref.Source == api.SourceModelScope {
+		p = "/models" + p
+	}
+	var m json.RawMessage
+	err = s.fetch(ctx, src, p, &m)
+	return m, err
+}
+
+// seesImages 判断模型能不能看图，读不到时返回 nil。只影响界面，所以等得很短，也不报错。
+func (s *Server) seesImages(ctx context.Context, ref api.ModelRef, env api.EnvSettings) *bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	raw, err := s.modelConfig(ctx, ref, env, "")
+	if err != nil {
+		return nil
+	}
+	var h api.ModelHints
+	readConfig(raw, &h)
+	return h.Vision
+}
+
+// hasVision 看 config.json 的前两层有没有视觉部分。各家叫法不一：vision_config、visual、vision_tower，全模态模型放在 thinker_config 里。
+func hasVision(raw []byte, depth int) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	for k, v := range m {
+		if x := string(v); (strings.Contains(k, "vision") || strings.Contains(k, "visual")) && x != "null" && x != "false" && x != "{}" {
+			return true
+		}
+		if depth > 1 && hasVision(v, depth-1) {
+			return true
+		}
+	}
+	return false
 }
 
 // configFields 是 config.json 里用得到的字段。
@@ -502,6 +542,8 @@ func readConfig(raw []byte, h *api.ModelHints) {
 		h.Warnings = append(h.Warnings, "config.json 不是合法的 JSON")
 		return
 	}
+	vision := hasVision(raw, 2)
+	h.Vision = &vision
 	pick := func(a, b int) int {
 		if a > 0 {
 			return a

@@ -25,6 +25,51 @@ describe('体验', () => {
     await user.click(screen.getByRole('button', { name: 'Python' }))
     expect(await code()).toContain(`messages=[{"role": "user", "content": "it's ok"}]`)
   })
+  it('看图：选择、粘贴、去掉图片，最多 4 张；请求和代码里都带图片', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('createImageBitmap', async (f: File) => {
+      if (f.name.startsWith('bad')) throw new Error('decode')
+      return { width: 640, height: 480, close: () => undefined }
+    })
+    openApp('admin', '#/playground?service=qwen4')
+    await screen.findByLabelText('消息')
+    expect(await code()).toContain('base64 < photo.jpg') // 模型能看图，还没发消息时例子就带图片
+    const png = (name: string) => new File(['png'], name, { type: 'image/png' })
+    const files = screen.getByLabelText('图片文件')
+    await user.upload(files, [png('a.png'), png('b.png')])
+    expect(await screen.findAllByAltText(/^要发送的/)).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: '去掉第 1 张图片' }))
+    expect(screen.getAllByAltText(/^要发送的/)).toHaveLength(1)
+    await user.click(screen.getByLabelText('消息'))
+    await user.paste({ files: [png('c.png')], getData: () => '' } as unknown as DataTransfer)
+    await waitFor(() => expect(screen.getAllByAltText(/^要发送的/)).toHaveLength(2))
+    await user.upload(files, [png('bad.png')])
+    expect((await screen.findByRole('alert')).textContent).toContain('浏览器打不开 bad.png')
+    await user.upload(files, [png('d.png'), png('e.png'), png('f.png')])
+    await waitFor(() => expect(screen.getAllByAltText(/^要发送的/)).toHaveLength(4))
+    expect(screen.getByRole('alert').textContent).toContain('最多 4 张')
+    expect((screen.getByRole('button', { name: '添加图片' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await user.type(screen.getByLabelText('消息'), '这是$什么')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    await screen.findByTestId('handled-by')
+    expect(screen.queryAllByAltText(/^要发送的/)).toHaveLength(0)
+    expect(screen.getAllByAltText(/^第 \d 张图片/)).toHaveLength(4)
+    const url = `data:image/png;base64,${btoa('png')}`
+    const sent = writes().at(-1)?.body as { messages: unknown[] }
+    expect(sent.messages).toEqual([{ role: 'user', content: [...Array<unknown>(4).fill({ type: 'image_url', image_url: { url } }), { type: 'text', text: '这是$什么' }] }])
+    expect(await code()).toContain('这是\\$什么') // 在 heredoc 里要转义
+    await user.click(screen.getByRole('button', { name: 'Python' }))
+    expect(await code()).toContain('base64.b64encode(open("photo.jpg", "rb").read())')
+  })
+  it('看图：模型不能看图时没有添加图片的按钮，不知道时有', async () => {
+    openApp('admin', '#/playground?service=deepseek')
+    await screen.findByLabelText('消息')
+    expect(screen.queryByRole('button', { name: '添加图片' })).toBeNull()
+    location.hash = '#/playground?service=glm-5.3-flash'
+    expect(await screen.findByRole('button', { name: '添加图片' })).toBeTruthy()
+    expect(await code()).not.toContain('photo.jpg')
+  })
   it('语音识别：上传文件，显示文字、处理它的副本和代码', async () => {
     const user = userEvent.setup()
     openApp('zhang', '#/playground')
@@ -121,4 +166,12 @@ describe('API 密钥', () => {
     expect(line('客服系统').queryByRole('button')).toBeNull()
     expect(writes().map((c) => [c.method, c.path])).toEqual([['DELETE', '/api-keys/k1']])
   })
+})
+
+it('设置：允许请求里的图片来自哪些域名', async () => {
+  const user = userEvent.setup()
+  openApp('admin', '#/settings')
+  await user.type(await screen.findByRole('textbox', { name: /来自哪些域名/ }), 'img.example.com\n\ncdn.example.com')
+  await user.click(screen.getByRole('button', { name: /保存/ }))
+  await waitFor(() => expect(writes().at(-1)).toMatchObject({ method: 'PUT', path: '/settings', body: { mediaDomains: ['img.example.com', 'cdn.example.com'] } }))
 })

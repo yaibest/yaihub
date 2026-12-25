@@ -24,6 +24,8 @@
 
 **接口白名单**：网关只透传引擎版本在 `endpoints` 里声明过的推理接口，其他路径一律拒绝。引擎的管理接口（例如 SGLang 的 `/load_lora_adapter`、`/flush_cache`）不会经网关暴露。
 
+**图片、视频、音频的地址**：引擎会去下载请求里写的网址，可能被用来访问内网。网关默认拒绝，只放行管理员允许的域名，见 [16](16-modalities.md#图片从哪里来)。
+
 **第 2 阶段**增加 Responses 接口和 Anthropic Messages 接口，vLLM 都已提供。Anthropic 客户端也可以用 `x-api-key` 传密钥，出错时按 Anthropic 的格式返回。
 
 **Responses 的历史**保存在引擎进程里，带 `previous_response_id` 的请求必须回到原来的副本：

@@ -477,11 +477,12 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 		return nil, err
 	}
 	type depInfo struct {
-		Name  string `db:"name"`
-		Kind  string `db:"kind"`
-		Ready int    `db:"ready"`
+		Name   string `db:"name"`
+		Kind   string `db:"kind"`
+		Vision *bool  `db:"vision"`
+		Ready  int    `db:"ready"`
 	}
-	ds, err := store.Many[depInfo](ctx, s.db, `SELECT d.name, d.kind, count(r.id) FILTER (WHERE r.state='running') AS ready FROM deployments d LEFT JOIN replicas r ON r.deployment=d.name GROUP BY d.name, d.kind`)
+	ds, err := store.Many[depInfo](ctx, s.db, `SELECT d.name, d.kind, d.vision, count(r.id) FILTER (WHERE r.state='running') AS ready FROM deployments d LEFT JOIN replicas r ON r.deployment=d.name GROUP BY d.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -500,6 +501,9 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 			x.ReadyReplicas += d.Ready
 			if x.Kind == "" {
 				x.Kind = d.Kind
+			}
+			if x.Vision == nil {
+				x.Vision = d.Vision
 			}
 			if t.Weight > 0 {
 				weighted++

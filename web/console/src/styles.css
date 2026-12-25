@@ -233,6 +233,10 @@
   .message { max-width: 82%; padding: 10px 14px; border-radius: var(--radius-xl); white-space: pre-wrap; overflow-wrap: anywhere; }
   .message.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); }
   .message.assistant { align-self: flex-start; background: var(--muted); }
+  .message img { display: inline-block; max-height: 180px; max-width: 100%; margin: 0 6px 6px 0; border-radius: var(--radius-lg); }
+  .attached { position: relative; }
+  .attached img { width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); }
+  .attached button { position: absolute; top: -6px; right: -6px; padding: 3px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel); cursor: pointer; }
   .drop { display: block; padding: 34px; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-xl); color: var(--ink-muted); text-align: center; cursor: pointer; }
   .drop:hover { background: var(--row-hover); }
   .drop svg { display: block; margin: 0 auto 8px; }

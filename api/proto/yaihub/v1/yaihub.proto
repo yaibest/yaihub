@@ -319,6 +319,7 @@ message GatewaySnapshot {
   bytes token_key = 8;            // 签发和校验短期令牌的密钥，所有网关相同
   repeated GwVoice voices = 9;
   repeated string servers = 10;   // 全部控制面实例的地址，当前连接断开后依次尝试
+  repeated string media_domains = 11; // 允许引擎去下载图片、视频、音频的域名，小写
 }
 // 项目的上限，0 表示不限。
 message GwProject {
