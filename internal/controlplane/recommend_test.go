@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -225,6 +226,8 @@ func newFakeSearch(t *testing.T) *fakeSearch {
 			var limit int
 			_, _ = fmt.Sscan(q.Get("limit"), &limit)
 			_ = json.NewEncoder(w).Encode(rows[:min(limit, len(rows))])
+		case r.URL.Path == "/openapi/v1/models" && q.Get("filter.task") == "image-text-to-text":
+			_, _ = fmt.Fprintf(w, `{"success":true,"data":{"total_count":3,"models":[{"id":"Qwen/Qwen3-VL-8B","tasks":["image-text-to-text"],"downloads":9,"file_size":%d,"tags":["library:safetensors"]}]}}`, 16*gb)
 		case r.URL.Path == "/openapi/v1/models":
 			_, _ = fmt.Fprintf(w, `{"success":true,"data":{"total_count":41,"models":[{"id":"Qwen/Qwen3-8B","display_name":"通义千问3","tasks":["text-generation"],"file_size":%d,"tags":["library:safetensors"]},{"id":"Qwen/Qwen3-8B-GGUF","tasks":["text-generation"],"file_size":%d,"tags":["library:gguf"]}]}}`, 16*gb, 400*gb)
 		case strings.HasPrefix(r.URL.Path, "/api/models/org/demo-200B"):
@@ -286,6 +289,11 @@ func TestHubAndRecommend(t *testing.T) { // 2-H5、2-H6
 	}
 	if hub.auth.Load() {
 		t.Error("搜索时带上了平台的令牌")
+	}
+	// 能看图的对话模型在上游单独归一类，按“对话”筛选时也要有。
+	a.ok("GET", "/hub/models?type=chat&sort=downloads", nil, &p)
+	if len(p.Items) != 3 || p.Items[0].Id != "Qwen/Qwen3-VL-8B" || p.Items[0].Type != "chat" || p.Total != 44 || !p.More {
+		t.Errorf("对话模型里没有合并看图的：%+v", p)
 	}
 	a.fails(http.StatusBadRequest, "GET", "/hub/models?type=video", nil)
 	a.fails(http.StatusBadRequest, "GET", "/hub/models?page=51", nil)
@@ -389,5 +397,32 @@ func TestHubFit(t *testing.T) {
 		if f := hubFit(&c.m, cards); f.State != c.want {
 			t.Errorf("%s：得到 %+v", name, f)
 		}
+	}
+}
+
+func TestMergePages(t *testing.T) {
+	t.Parallel()
+	page := func(total int64, more bool, ids ...string) api.HubPage {
+		p := api.HubPage{Total: total, More: more}
+		for i, id := range ids {
+			p.Items = append(p.Items, api.HubModel{Id: id, Downloads: int64(len(id)*10 - i)})
+		}
+		return p
+	}
+	ids := func(p api.HubPage) (out []string) {
+		for _, m := range p.Items {
+			out = append(out, m.Id)
+		}
+		return out
+	}
+	a, b := page(30, true, "a", "bbb", "both"), page(5, false, "both", "cc")
+	if got := mergePages([]api.HubPage{a, b}, ""); !slices.Equal(ids(got), []string{"a", "both", "bbb", "cc"}) || got.Total != 35 || !got.More {
+		t.Errorf("交错排列不对：%+v", got)
+	}
+	if got := mergePages([]api.HubPage{a, b}, "downloads"); !slices.Equal(ids(got), []string{"both", "bbb", "cc", "a"}) {
+		t.Errorf("按下载量排得不对：%v", ids(got))
+	}
+	if got := mergePages([]api.HubPage{page(-1, false), b}, ""); got.Total != -1 || got.More || len(got.Items) != 2 {
+		t.Errorf("总数不知道时应是 -1：%+v", got)
 	}
 }

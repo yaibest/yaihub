@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/catalog"
@@ -52,10 +55,10 @@ func (c *hubCache) put(key string, p api.HubPage) {
 	c.rows[key] = hubEntry{p, time.Now()}
 }
 
-// 平台的模型类型对应各上游的任务名，只取最常用的一个。
-var hubTasks = map[api.ModelSource]map[string]string{
-	api.SourceHuggingFace: {"chat": "text-generation", "embedding": "feature-extraction", "rerank": "text-ranking", "asr": "automatic-speech-recognition", "tts": "text-to-speech"},
-	api.SourceModelScope:  {"chat": "text-generation", "embedding": "feature-extraction", "rerank": "text-ranking", "asr": "auto-speech-recognition", "tts": "text-to-speech"},
+// 平台的模型类型对应各上游的任务名，只取最常用的。能看图的对话模型在上游单独归一类。
+var hubTasks = map[api.ModelSource]map[string][]string{
+	api.SourceHuggingFace: {"chat": {"text-generation", "image-text-to-text"}, "embedding": {"feature-extraction"}, "rerank": {"text-ranking"}, "asr": {"automatic-speech-recognition"}, "tts": {"text-to-speech"}},
+	api.SourceModelScope:  {"chat": {"text-generation", "image-text-to-text"}, "embedding": {"feature-extraction"}, "rerank": {"text-ranking"}, "asr": {"auto-speech-recognition"}, "tts": {"text-to-speech"}},
 }
 
 // SearchHub 搜索上游的模型仓库。只查询，不存放。
@@ -82,7 +85,7 @@ func (s *Server) searchHub(ctx context.Context, q api.SearchHubParams) (api.HubP
 	switch {
 	case q.Source != api.SourceHuggingFace && q.Source != api.SourceModelScope:
 		return api.HubPage{}, invalid("source 应为 huggingface 或 modelscope")
-	case q.Type != "" && hubTasks[q.Source][q.Type] == "":
+	case q.Type != "" && hubTasks[q.Source][q.Type] == nil:
 		return api.HubPage{}, invalid("type 应为 chat、embedding、rerank、asr 或 tts")
 	case q.Page > hubMaxPage:
 		return api.HubPage{}, invalid("最多翻到第 %d 页，请换个更具体的词", hubMaxPage)
@@ -98,18 +101,69 @@ func (s *Server) searchHub(ctx context.Context, q api.SearchHubParams) (api.HubP
 	if !ok {
 		ctx, cancel := context.WithTimeout(ctx, hubTimeout)
 		defer cancel()
-		if q.Source == api.SourceModelScope {
-			page, err = s.searchMS(ctx, src, q)
-		} else {
-			page, err = s.searchHF(ctx, src, q)
-		}
-		if err != nil {
+		if page, err = s.searchTasks(ctx, src, q); err != nil {
 			return api.HubPage{}, explainSearch(q.Source, src, err)
 		}
 		s.hubPages.put(key, page)
 	}
 	page.Items = append([]api.HubModel{}, page.Items...)
 	return page, nil
+}
+
+// searchTasks 逐个任务名去查，合成一页：上游一次只能按一个任务名筛选。
+// 每个任务各取一页的一部分，所以按下载量或时间排序时，只在一页之内严格有序。
+func (s *Server) searchTasks(ctx context.Context, src source, q api.SearchHubParams) (api.HubPage, error) {
+	search := s.searchHF
+	if q.Source == api.SourceModelScope {
+		search = s.searchMS
+	}
+	tasks := hubTasks[q.Source][q.Type]
+	if len(tasks) < 2 {
+		return search(ctx, src, q, strings.Join(tasks, ""), hubPageSize)
+	}
+	pages := make([]api.HubPage, len(tasks))
+	g, ctx := errgroup.WithContext(ctx)
+	for i, task := range tasks {
+		g.Go(func() (err error) {
+			pages[i], err = search(ctx, src, q, task, hubPageSize/len(tasks))
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return api.HubPage{}, err
+	}
+	return mergePages(pages, q.Sort), nil
+}
+
+// mergePages 把几个任务的结果交错排列，去掉重复的；指定了排序时再按它排。
+func mergePages(pages []api.HubPage, sort string) api.HubPage {
+	out := api.HubPage{Items: []api.HubModel{}}
+	longest := 0
+	for _, p := range pages {
+		longest = max(longest, len(p.Items))
+		out.More = out.More || p.More
+		if p.Total < 0 || out.Total < 0 {
+			out.Total = -1
+		} else {
+			out.Total += p.Total
+		}
+	}
+	seen := map[string]bool{}
+	for i := range longest {
+		for _, p := range pages {
+			if i < len(p.Items) && !seen[p.Items[i].Id] {
+				seen[p.Items[i].Id] = true
+				out.Items = append(out.Items, p.Items[i])
+			}
+		}
+	}
+	switch sort {
+	case "downloads":
+		slices.SortStableFunc(out.Items, func(a, b api.HubModel) int { return cmp.Compare(b.Downloads, a.Downloads) })
+	case "updated":
+		slices.SortStableFunc(out.Items, func(a, b api.HubModel) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	}
+	return out
 }
 
 func explainSearch(kind api.ModelSource, src source, err error) error {
@@ -124,16 +178,16 @@ func explainSearch(kind api.ModelSource, src source, err error) error {
 	return &apiError{http.StatusBadGateway, "unavailable", fmt.Sprintf("控制面无法搜索 %s：%s。可以换成 %s，或直接填写仓库名部署", src.endpoint, why, other)}
 }
 
-func (s *Server) searchMS(ctx context.Context, src source, q api.SearchHubParams) (api.HubPage, error) {
-	v := url.Values{"page_size": {strconv.Itoa(hubPageSize)}, "page_number": {strconv.Itoa(q.Page)}}
+func (s *Server) searchMS(ctx context.Context, src source, q api.SearchHubParams, task string, size int) (api.HubPage, error) {
+	v := url.Values{"page_size": {strconv.Itoa(size)}, "page_number": {strconv.Itoa(q.Page)}}
 	if q.Q != "" {
 		v.Set("search", q.Q)
 	}
 	if q.Owner != "" {
 		v.Set("owner", q.Owner)
 	}
-	if q.Type != "" {
-		v.Set("filter.task", hubTasks[q.Source][q.Type])
+	if task != "" {
+		v.Set("filter.task", task)
 	}
 	if x := map[string]string{"downloads": "downloads", "updated": "last_modified"}[q.Sort]; x != "" {
 		v.Set("sort", x)
@@ -165,7 +219,7 @@ func (s *Server) searchMS(ctx context.Context, src source, q api.SearchHubParams
 	if !d.Success {
 		return api.HubPage{}, errors.New(cmp.Or(d.Message, "上游没有返回结果"))
 	}
-	out := api.HubPage{Items: []api.HubModel{}, Total: d.Data.Total, More: int64(q.Page*hubPageSize) < d.Data.Total && q.Page < hubMaxPage}
+	out := api.HubPage{Items: []api.HubModel{}, Total: d.Data.Total, More: int64(q.Page*size) < d.Data.Total && q.Page < hubMaxPage}
 	for _, m := range d.Data.Models {
 		gguf := false
 		x := api.HubModel{Source: q.Source, Id: m.ID, Title: m.DisplayName, Description: m.Description, Downloads: m.Downloads, Likes: m.Likes, License: m.License, UpdatedAt: m.Modified, SizeBytes: m.Size, Params: m.Params, Gated: m.Gated}
@@ -186,10 +240,10 @@ func (s *Server) searchMS(ctx context.Context, src source, q api.SearchHubParams
 	return out, nil
 }
 
-func (s *Server) searchHF(ctx context.Context, src source, q api.SearchHubParams) (api.HubPage, error) {
+func (s *Server) searchHF(ctx context.Context, src source, q api.SearchHubParams, task string, size int) (api.HubPage, error) {
 	// 上游按游标翻页，没有页码；多取一条用来判断还有没有下一页。
 	const maxRows = 500
-	limit := min(q.Page*hubPageSize+1, maxRows)
+	limit := min(q.Page*size+1, maxRows)
 	v := url.Values{"limit": {strconv.Itoa(limit)}, "direction": {"-1"}, "sort": {"trendingScore"}, "expand[]": {"safetensors", "downloads", "likes", "pipeline_tag", "gated", "lastModified", "tags"}}
 	if x := map[string]string{"downloads": "downloads", "updated": "lastModified"}[q.Sort]; x != "" {
 		v.Set("sort", x)
@@ -202,8 +256,8 @@ func (s *Server) searchHF(ctx context.Context, src source, q api.SearchHubParams
 	if q.Owner != "" {
 		v.Set("author", q.Owner)
 	}
-	if q.Type != "" {
-		v.Set("pipeline_tag", hubTasks[q.Source][q.Type])
+	if task != "" {
+		v.Set("pipeline_tag", task)
 	}
 	var d []struct {
 		ID          string    `json:"id"`
@@ -227,7 +281,7 @@ func (s *Server) searchHF(ctx context.Context, src source, q api.SearchHubParams
 	if err != nil {
 		return api.HubPage{}, err
 	}
-	from, to := min((q.Page-1)*hubPageSize, len(d)), min(q.Page*hubPageSize, len(d))
+	from, to := min((q.Page-1)*size, len(d)), min(q.Page*size, len(d))
 	out := api.HubPage{Items: []api.HubModel{}, Total: -1, More: len(d) > to && to < maxRows-1}
 	if !out.More && len(d) < limit {
 		out.Total = int64(len(d))
