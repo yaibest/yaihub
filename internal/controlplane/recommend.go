@@ -21,6 +21,7 @@ import (
 // 估算用的常数，见 docs/design/15-easy-deploy.md#怎么算。
 const (
 	baseOverhead  = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
+	visionExtra   = 3 << 29   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
 	minPool       = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
 	leanContext   = 8192
 	wholeUse      = 0.9 // 整卡副本，引擎默认大约用掉整张卡的九成
@@ -107,15 +108,23 @@ func maxFree(cards []card) (best card) {
 	return best
 }
 
+// overheadOf 是每张卡除权重和 KV 缓存以外要留的显存。
+func overheadOf(vision bool) int64 {
+	if vision {
+		return baseOverhead + visionExtra
+	}
+	return baseOverhead
+}
+
 // fit 只按权重粗略判断放不放得下，用在搜索结果里。
-func fit(size int64, cards []card) api.HubFit {
+func fit(size int64, vision bool, cards []card) api.HubFit {
 	switch {
 	case size <= 0:
 		return api.HubFit{State: api.FitUnknown, Text: "上游没有给出大小"}
 	case len(cards) == 0:
 		return api.HubFit{State: api.FitUnknown, Text: "现在没有可用的加速卡"}
 	}
-	need := func(n int) int64 { return size/int64(n) + baseOverhead + minPool }
+	need := func(n int) int64 { return size/int64(n) + overheadOf(vision) + minPool }
 	best := maxFree(cards)
 	if best.free >= need(1)+best.slack() {
 		return api.HubFit{State: api.FitCard, Text: "一张卡放得下"}
@@ -287,7 +296,11 @@ func (e *estimator) run(out *api.Recommendation) error {
 	}
 	e.cards = e.world.cards(req)
 	e.chat = h.Type == "" || h.Type == "chat"
-	e.overhead = baseOverhead
+	vision := h.Vision != nil && *h.Vision
+	e.overhead = overheadOf(vision)
+	if vision {
+		out.Notes = append(out.Notes, fmt.Sprintf("模型能看图，每张卡多留了 %s 处理图片", gib(visionExtra)))
+	}
 	if e.ev.MemoryOverhead != "" {
 		if x, err := catalog.ParseSize(e.ev.MemoryOverhead); err == nil {
 			e.overhead = max(e.overhead, x)

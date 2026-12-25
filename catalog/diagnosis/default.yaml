@@ -58,7 +58,7 @@ rules:
   - code: oom
     title: 显存不足
     sources: [container]
-    patterns: ['(?i)cuda out of memory', 'OutOfMemoryError', '(?i)no available memory for the cache blocks', '(?i)no GPU memory for the KV cache', '(?i)larger than the maximum number of tokens that can be stored in kv cache', '(?i)not enough memory']
+    patterns: ['(?i)cuda out of memory', 'OutOfMemoryError', '(?i)no available memory for the cache blocks', '(?i)no GPU memory for the KV cache', '(?i)larger than the maximum number of tokens that can be stored in kv cache', '(?i)larger than the available kv cache memory', '(?i)not enough memory']
     advice: 增加每副本的卡数，或减小最大上下文长度（vLLM 是 --max-model-len，SGLang 是 --context-length）。
     suggestion: { label: 每副本卡数加倍后重试, devices_factor: 2 }
   - code: host_oom
@@ -77,7 +77,7 @@ rules:
     title: 需要执行模型仓库里的代码
     sources: [container]
     no_retry: true
-    patterns: ['(?i)trust_remote_code=True', '(?i)contains custom code which must be executed']
+    patterns: ['(?i)(?:argument|option|set|setting|with)\s+`?trust_remote_code=True', '(?i)contains custom code which must be executed']
     advice: 这个模型要运行仓库自带的代码。确认来源可信后，在部署里打开“远程代码”。
   - code: unsupported_arch
     title: 架构不支持

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -217,12 +218,13 @@ func (s *Server) lookupMS(ctx context.Context, src source, ref api.ModelRef) (mo
 var variantRe = regexp.MustCompile(`\.(fp16|bf16|fp32)[-.]`)
 
 // weightSize 估算权重大小：有 safetensors 时只算它，避免把重复的格式和精度算两遍。
+// 子目录里自带 config.json 的是模型的另一个组件，例如语音合成的 speech_tokenizer/，要一起加载。
 // 只有 GGUF 时大小是 0：里面通常是多种量化，加起来没有意义。
 func weightSize(files map[string]int64) (size int64, gguf bool) {
 	var st, variant, other int64
 	for n, sz := range files {
 		switch {
-		case strings.HasSuffix(n, ".safetensors") && !strings.Contains(n, "/"):
+		case strings.HasSuffix(n, ".safetensors") && (path.Dir(n) == "." || files[path.Dir(n)+"/config.json"] > 0):
 			if variantRe.MatchString(n) {
 				variant += sz
 			} else {

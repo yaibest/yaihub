@@ -315,8 +315,8 @@ func hubFit(m *api.HubModel, cards []card) api.HubFit {
 	if m.Fit.State != "" {
 		return m.Fit
 	}
-	f := fit(m.SizeBytes, cards)
-	if least := m.Params * 2; f.State == api.FitNone && least > 0 && least < m.SizeBytes && fit(least, cards).State != api.FitNone {
+	f := fit(m.SizeBytes, m.Vision, cards)
+	if least := m.Params * 2; f.State == api.FitNone && least > 0 && least < m.SizeBytes && fit(least, m.Vision, cards).State != api.FitNone {
 		return api.HubFit{State: api.FitUnknown, Text: "仓库里可能有几份重复的权重，点开后按权重细算"}
 	}
 	return f

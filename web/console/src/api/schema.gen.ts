@@ -2212,9 +2212,15 @@ export interface components {
             metrics?: components["schemas"]["EngineStats"];
         };
         EngineStats: {
-            /** Format: double */
+            /**
+             * Format: double
+             * @description 引擎没有这个指标时不返回
+             */
             waiting?: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description 引擎没有这个指标时不返回
+             */
             running?: number;
             /**
              * Format: double

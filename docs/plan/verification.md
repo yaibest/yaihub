@@ -30,7 +30,7 @@
 | S-01 | 进行中 | 逐项核对 go-nvml API，支持表见 `s01-go-nvml.md`；用官方模拟库测盘点、拓扑、健康、Xid、MIG；三台 GeForce 真机上与 `nvidia-smi` 一致 | 真实发生的 Xid；数据中心卡的 ECC、NVLink、MIG |
 | S-02 | 进行中 | Docker 25.0.5、27.5.1、28.5.2、29.10.2 上用模拟 CDI 文件实测，容器只看到分配的设备；最低版本已写进 13 号文档 | 真实 NVIDIA CDI；`--gpus` 方式没有真卡可测 |
 | S-03 | 完成 | 公开小模型实测两个源：`local_dir`、续传、Xet 开关、镜像站、sha256、代理、速度，数据见 `s03-downloader.md` | — |
-| S-04 | 进行中 | vLLM、SGLang 在 5090 上真实启动；vLLM-Omni 读源码得出，见 [报告](../spikes/s04-engines.md) | vLLM-Omni 实跑；30B 模型冷启动时间 |
+| S-04 | 进行中 | vLLM、SGLang 在 5090 上真实启动；vLLM-Omni 在 5070 Ti 上真实启动，见 [报告](../spikes/s04-engines.md) | 30B 模型冷启动时间 |
 | S-05 | 完成 | 流式和 WebSocket 的 p50、p99、资源占用都有正式记录，见 [报告](../spikes/s05-gateway-baseline.md) | — |
 | S-06 | 进行中 | `dind:Check` 逐项去掉权限；`dind:Adopt`、`Lifecycle`、`Upgrade` 验证管理和接管；最少权限见报告 | 容器里读取真实 NVML；是否需要 `--pid host` |
 | S-07 | 完成 | `dind:Firewall`：允许的来源能访问，其他来源不能；节点代理停止和重启后都有效；与 Docker 规则共存见报告 | — |
@@ -76,7 +76,7 @@
 | 1A-F7 | 完成 | 导入、校验、直接部署 → `dind:Commands`；导入到共享目录，另一台不用再导入就能启动 → `dind:SharedImport`、`TestImportToSharedDir`；共享目录里的文件从不删除 → `TestImportedInSharedDir`；符号链接越界和重复版本被拒绝 → `TestImportSymlink` | 测试里用复制代替真实的 NFS |
 | 1A-G1 | 完成 | `TestParseErrorsNameTheLine`、`TestBuiltinCatalog` | — |
 | 1A-G2 | 完成 | `TestBuildArgs`、`TestEdges` | — |
-| 1A-G3 | 进行中 | 配置已写好，参数和指标名对过源码；内置的 vLLM、SGLang 在 5090（580 驱动）上部署并调用，vLLM 另测了两张卡，见 [S-04](../spikes/s04-engines.md#真机上测到的) | vLLM-Omni 的真机冒烟测试 |
+| 1A-G3 | 完成 | 配置已写好，参数和指标名对过源码；内置的 vLLM、SGLang 在 5090（580 驱动）上部署并调用，vLLM 另测了两张卡；vLLM-Omni 在 5070 Ti 上部署、合成，见 [S-04](../spikes/s04-engines.md#真机上测到的) | — |
 | 1A-G4 | 完成 | `TestDeriveImage`；`TestE2EDerivedImage`：真实构建、容器里能导入、第二个副本复用、失败归类、预览里可见 | apt 依赖没有真实构建过 |
 | 1A-H1 | 完成 | `TestPlaceRules`，每条规则一个用例；平台外占用从上报到避开 → `TestOtherMemory` | — |
 | 1A-H2 | 完成 | `TestWaitReason` | — |
@@ -160,7 +160,7 @@
 | 2-C1 | 完成 | 依次启动 → `dind:Shared`、`TestStartLock`；超预算告警 → `dind:Shared`、`TestOverBudget`；预算换算 → `TestMemoryFraction`；95% 上限 → `TestSharedCard`；不能限制显存时要确认 → `TestSharedNeedsConfirm`；5090 上按进程读显存、平台外占用与 `nvidia-smi` 一致，避开被占的卡，超预算有告警；vLLM 和 SGLang 同时跑在一张 5090 上，加压 40 秒 833 次全部成功，见 [S-04](../spikes/s04-engines.md#真机上测到的)；额外显存 → `TestMemoryOverhead`、`TestPreviewAndEnvChecks`，真机上 SGLang 不再超预算 | 只在 RTX 5090、小模型上测过；换模型或关掉图捕获时，SGLang 的额外显存可能要调 |
 | 2-C2 | 完成 | 按会话数选、满了立即拒绝 → `TestSessionBalanceAndLimit`；滚动更新不断、到时限先通知 → `TestSessionsSurviveRollout`、`TestDrainSessions`；通知不打断消息 → `TestFrameBoundary` | 真实语音模型属于 2-C5 |
 | 2-C3 | 完成 | 过期、篡改、换服务、换接口、停用密钥都被拒绝，日志没有令牌 → `TestClientSecrets` | 签发后不能单独作废一个令牌，只能停用密钥 |
-| 2-C4 | 进行中 | 上传、查看、删除、落盘是密文、副本重启后补上、谁上传谁使用 → `TestVoiceLifecycle`、`TestVoices`；S3 → 签名对过 AWS 公开的 3 个例子，用 MinIO 实测存、取、删、错误密钥 | 真实 vLLM-Omni 没有注册过音色；没有连过 AWS；不检查音频时长 |
+| 2-C4 | 完成 | 上传、查看、删除、落盘是密文、副本重启后补上、谁上传谁使用 → `TestVoiceLifecycle`、`TestVoices`；S3 → 签名对过 AWS 公开的 3 个例子，用 MinIO 实测存、取、删、错误密钥；真实引擎见 2-I3 | 没有连过 AWS；不检查音频时长 |
 | 2-C5 | 搁置 | — | 需要 NVIDIA 机器和真实语音模型 |
 | 2-D1 | 完成 | 见文末“压测逐条” | 真卡；语音两个工具没有经过节点代理和网关跑过；没有内置对话数据集（设计提到，完成标准没有要求） |
 | 2-D2 | 完成 | **生成档案**：`TestBenchmark`（端到端）、`TestBenchmarkAuto`（控制面）。**键变化时过期**：`TestConfigKey`（端口、密钥、代理、修订号不影响；参数、环境变量、镜像、引擎版本、模型版本、卡数影响）、`TestProfileExpires`、`TestBenchmarkAuto`（改 `--max-num-seqs` 后标为过期并写明原因）。**瓶颈判断**：`internal/bench` 的表驱动测试覆盖设计表的各行；端到端得出“显存和算力都没用满，却已经压不上去”，与假引擎限并发 4 一致。**回归对比**：`TestCompare`、`TestBenchmarkControls` | “显存满”“算力满”两种瓶颈只用构造的数据验证，没有真实引擎的数据 |
@@ -183,6 +183,9 @@
 | 2-H5 | 完成 | `TestHubAndRecommend`、`TestFit`、`TestHubFit`；`easy.test.tsx`：筛选、粘贴地址、上游不通时仍能部署；真机：ModelScope 和 hf-mirror 都能搜，标注和两台机器剩余的显存一致 | — |
 | 2-H6 | 完成 | `TestKVBytes`、`TestWeightSize`、`TestRecommendTiers`、`TestHubAndRecommend`；真机：Qwen3-0.6B 给三档，Qwen3-8B 说明差多少并给出两个替代，GGUF 仓库仍能自定义部署。**显存误差**：4090 D 上用“均衡”档部署 Qwen3-0.6B，估算 5.0 GiB，空闲时 4.58 GiB，6 个 1.44 万 token 的请求压满时 4.66 GiB，高估约 7%；估算并发 1.1，引擎报 1.31 | 只测过一个小模型、共享一张卡；整卡和更大的模型在 2-H11 测 |
 | 2-H7 | 完成 | `easy.test.tsx`：就绪后的三个入口，有请求后不再显示；启动阶段和下载进度沿用部署详情已有的测试；真机：显示拉镜像、加载等阶段和进度，约 6 分钟就绪，经网关调用成功 | — |
+| 2-I1 | 完成 | 各种写法的地址、表单以外的全部请求、分片的实时消息 → `internal/gateway/media_test.go`，另有 15 秒模糊测试；设置域名 → `TestMediaDomains`。真机（vLLM 0.35.0）：内网、云主机元数据、公网、`file:` 地址都返回 400；加了域名后能用；从允许的域名跳转时，引擎没有跟过去 | 域名解析到内网地址时会放行，设计里写明了 |
+| 2-I2 | 进行中 | 识别能不能看图 → `TestVision`、`TestVisionOnService`；体验页选图、拖入、缩小，调用代码 → 控制台测试和浏览器实测，生成的 curl 真的跑过。真机：4090 D 上部署 Qwen3-VL-2B-Instruct-FP8，形状和颜色回答正确，并发 6 路 18 次全部成功。**显存**：按启动日志，默认图片大小需要 6.7–7.1 GiB，现在推荐至少 7.3 GiB，高估 3%–9% → `TestRecommendTiers` | 跑起来的那次限制了图片大小；默认大小只看了启动日志，没有跑成过，两台机器剩余的显存都不够。8B 没有测 |
+| 2-I3 | 完成 | 真机（5070 Ti，和别人的程序共享一张卡，Qwen3-TTS-12Hz-0.6B）：<br>**整段**：wav、mp3 都正常返回<br>**流式**：首块 52–101 毫秒<br>**音色**：第一次使用时自动注册，副本重启后不用任何操作就能再用<br>**压测**：并发 1、2、4 共 60 个请求，0 出错，实时率中位数 0.36–0.37<br>**显存**：推荐至少 4.7 GiB，实际 4.4 GiB<br>过程中改了内置的 vLLM-Omni 配置，见 [S-04](../spikes/s04-engines.md#vllm-omni-v0340) → `TestOmniStageBudget`、`TestEngineStatsMissing`、`TestGatewayMetricsOptional`、`TestWeightSize`、`TestDiagnose` | 压测工具和副本在同一台机器，每档 20 秒，数字只作参考；没有人听过克隆的声音像不像；没有测整卡独占和其他语音模型 |
 
 ## 压测逐条
 
@@ -204,4 +207,4 @@
 |---|---|---|
 | GuideLLM v0.9.0，官方镜像 | 对话：端到端；向量：直接对假引擎 | 对话见上；向量 143 个请求，0 出错 |
 | vLLM v0.35.0，官方 CPU 镜像 | 识别、重排：直接对假引擎 | 各 30 个请求，0 出错，结果都用我们的代码解析并重算过 |
-| vLLM-Omni v0.34.0，**不是官方镜像** | 合成：在 vLLM 镜像里装同版本的 Python 包，直接对假引擎 | 10 个请求，0 出错，已解析。官方镜像压缩后 14.5 GB，没有下载 |
+| vLLM-Omni v0.34.0，**不是官方镜像** | 合成：在 vLLM 镜像里装同版本的 Python 包，直接对假引擎 | 10 个请求，0 出错，已解析。2026-12-25 又用官方镜像压过真实模型，见 2-I3 |

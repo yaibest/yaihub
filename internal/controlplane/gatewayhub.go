@@ -360,7 +360,7 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 		}
 		x.AdapterModels[a.Name] = m
 	}
-	if m := rev.Engine.Metrics; m.Path != "" {
+	if m := rev.Engine.Metrics; m != nil && (m.Map[catalog.MetricWaiting] != "" || m.Map[catalog.MetricRunning] != "") {
 		x.Metrics = &pb.GwMetrics{Path: m.Path, Waiting: m.Map[catalog.MetricWaiting], Running: m.Map[catalog.MetricRunning]}
 	}
 	if v := rev.Engine.Voices; v != nil {

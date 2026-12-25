@@ -1882,9 +1882,13 @@ type EngineStats struct {
 	KvUsage     *float64 `json:"kvUsage,omitempty"`
 	MemoryBytes int64    `json:"memoryBytes,omitempty,omitzero"`
 	Preemptions float64  `json:"preemptions,omitempty,omitzero"`
-	Running     float64  `json:"running,omitempty,omitzero"`
-	TtftP95     float64  `json:"ttftP95,omitempty,omitzero"`
-	Waiting     float64  `json:"waiting,omitempty,omitzero"`
+
+	// Running 引擎没有这个指标时不返回
+	Running *float64 `json:"running,omitempty"`
+	TtftP95 float64  `json:"ttftP95,omitempty,omitzero"`
+
+	// Waiting 引擎没有这个指标时不返回
+	Waiting *float64 `json:"waiting,omitempty"`
 }
 
 // EngineVersion defines model for EngineVersion.
