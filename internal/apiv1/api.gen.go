@@ -438,6 +438,36 @@ func (e DeviceLinkType) Valid() bool {
 	}
 }
 
+// Defines values for EngineParamType.
+const (
+	ParamBool   EngineParamType = "bool"
+	ParamEnum   EngineParamType = "enum"
+	ParamFloat  EngineParamType = "float"
+	ParamInt    EngineParamType = "int"
+	ParamText   EngineParamType = "text"
+	ParamTokens EngineParamType = "tokens"
+)
+
+// Valid indicates whether the value is a known member of the EngineParamType enum.
+func (e EngineParamType) Valid() bool {
+	switch e {
+	case ParamBool:
+		return true
+	case ParamEnum:
+		return true
+	case ParamFloat:
+		return true
+	case ParamInt:
+		return true
+	case ParamText:
+		return true
+	case ParamTokens:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EngineVersionSpecMultiNodeServeFrom.
 const (
 	All    EngineVersionSpecMultiNodeServeFrom = "all"
@@ -450,6 +480,30 @@ func (e EngineVersionSpecMultiNodeServeFrom) Valid() bool {
 	case All:
 		return true
 	case Leader:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HubFitState.
+const (
+	FitCard    HubFitState = "card"
+	FitCards   HubFitState = "cards"
+	FitNone    HubFitState = "none"
+	FitUnknown HubFitState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the HubFitState enum.
+func (e HubFitState) Valid() bool {
+	switch e {
+	case FitCard:
+		return true
+	case FitCards:
+		return true
+	case FitNone:
+		return true
+	case FitUnknown:
 		return true
 	default:
 		return false
@@ -759,6 +813,27 @@ func (e Phase) Valid() bool {
 	case PhasePreflight:
 		return true
 	case PhaseReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RecommendOptionTier.
+const (
+	TierBalanced    RecommendOptionTier = "balanced"
+	TierLean        RecommendOptionTier = "lean"
+	TierPerformance RecommendOptionTier = "performance"
+)
+
+// Valid indicates whether the value is a known member of the RecommendOptionTier enum.
+func (e RecommendOptionTier) Valid() bool {
+	switch e {
+	case TierBalanced:
+		return true
+	case TierLean:
+		return true
+	case TierPerformance:
 		return true
 	default:
 		return false
@@ -1761,6 +1836,40 @@ type Engine struct {
 	Versions    []string `json:"versions"`
 }
 
+// EngineParam defines model for EngineParam.
+type EngineParam struct {
+	Flag string `json:"flag"`
+	Help string `json:"help,omitempty,omitzero"`
+
+	// Inverted 参数的含义和 key 相反
+	Inverted bool `json:"inverted,omitempty,omitzero"`
+
+	// Key 用途的名字；换引擎和预设靠它对应
+	Key     string              `json:"key"`
+	Max     *float64            `json:"max,omitzero"`
+	Min     *float64            `json:"min,omitzero"`
+	Options []EngineParamOption `json:"options,omitempty,omitzero"`
+
+	// Portable 换引擎时带不带过去，默认带
+	Portable *bool           `json:"portable,omitzero"`
+	Suggest  []string        `json:"suggest,omitempty,omitzero"`
+	Title    string          `json:"title"`
+	Type     EngineParamType `json:"type"`
+}
+
+// EngineParamType defines model for EngineParam.Type.
+type EngineParamType string
+
+// EngineParamOption defines model for EngineParamOption.
+type EngineParamOption struct {
+	// Key 各引擎通用的名字
+	Key   string `json:"key"`
+	Title string `json:"title"`
+
+	// Value 真实的取值；不写就是 key
+	Value string `json:"value,omitempty,omitzero"`
+}
+
 // EngineStats defines model for EngineStats.
 type EngineStats struct {
 	CpuPercent      float64 `json:"cpuPercent,omitempty,omitzero"`
@@ -1813,10 +1922,13 @@ type EngineVersionSpec struct {
 	MemoryBudgetArgs []string          `json:"memory_budget_args,omitempty,omitzero"`
 
 	// MemoryOverhead 额外显存：显存参数管不到的部分，换算前先从预算里减掉，例如 2Gi
-	MemoryOverhead  string            `json:"memory_overhead,omitempty,omitzero"`
-	Metrics         *EngineMetrics    `json:"metrics,omitempty"`
-	MultiNode       *EngineMultiNode  `json:"multi_node,omitempty"`
-	Name            string            `json:"name"`
+	MemoryOverhead string           `json:"memory_overhead,omitempty,omitzero"`
+	Metrics        *EngineMetrics   `json:"metrics,omitempty"`
+	MultiNode      *EngineMultiNode `json:"multi_node,omitempty"`
+	Name           string           `json:"name"`
+
+	// Params 控制台参数表单的字段；不写就只有文本框
+	Params          []EngineParam     `json:"params,omitempty,omitzero"`
 	ProgressMarkers map[string]string `json:"progress_markers,omitempty,omitzero"`
 	Ready           *EngineReady      `json:"ready,omitempty"`
 
@@ -2028,6 +2140,52 @@ type Hint struct {
 	Message string `json:"message"`
 }
 
+// HubFit defines model for HubFit.
+type HubFit struct {
+	// State 一张卡放得下、要多张空闲的卡、放不下、不知道
+	State HubFitState `json:"state"`
+	Text  string      `json:"text"`
+}
+
+// HubFitState 一张卡放得下、要多张空闲的卡、放不下、不知道
+type HubFitState string
+
+// HubModel defines model for HubModel.
+type HubModel struct {
+	Description string `json:"description,omitempty,omitzero"`
+	Downloads   int64  `json:"downloads,omitempty,omitzero"`
+	Fit         HubFit `json:"fit"`
+
+	// Gated 要先在网站上申请授权
+	Gated   bool   `json:"gated,omitempty,omitzero"`
+	Id      string `json:"id"`
+	License string `json:"license,omitempty,omitzero"`
+	Likes   int64  `json:"likes,omitempty,omitzero"`
+
+	// Params 参数量
+	Params int64 `json:"params,omitempty,omitzero"`
+
+	// Recipe 匹配到的模型配方
+	Recipe string `json:"recipe,omitempty,omitzero"`
+
+	// Safetensors 有 safetensors 权重
+	Safetensors bool        `json:"safetensors,omitempty,omitzero"`
+	SizeBytes   int64       `json:"sizeBytes,omitempty,omitzero"`
+	Source      ModelSource `json:"source"`
+	Title       string      `json:"title,omitempty,omitzero"`
+	Type        string      `json:"type,omitempty,omitzero"`
+	UpdatedAt   time.Time   `json:"updatedAt,omitempty,omitzero"`
+}
+
+// HubPage defines model for HubPage.
+type HubPage struct {
+	Items []HubModel `json:"items"`
+	More  bool       `json:"more,omitempty,omitzero"`
+
+	// Total 上游没有给出总数时是 -1
+	Total int64 `json:"total"`
+}
+
 // Identity 企业账号登录。本地账号始终可用
 type Identity struct {
 	// DefaultRole 没有匹配任何用户组时的角色；空表示不允许登录
@@ -2231,7 +2389,10 @@ type ModelHints struct {
 	Architecture   string `json:"architecture,omitempty,omitzero"`
 	AttentionHeads int    `json:"attentionHeads,omitempty,omitzero"`
 	ContextLength  int    `json:"contextLength,omitempty,omitzero"`
-	Layers         int    `json:"layers,omitempty,omitzero"`
+
+	// KvBytesPerToken 每个 token 占多少 KV 缓存；结构特殊、算不准时没有
+	KvBytesPerToken int64 `json:"kvBytesPerToken,omitempty,omitzero"`
+	Layers          int   `json:"layers,omitempty,omitzero"`
 
 	// Recipe 模型配方，只用来预填，不拦截
 	Recipe           Recipe         `json:"recipe,omitempty,omitzero"`
@@ -2558,6 +2719,18 @@ type PoolInput struct {
 	Version  int64       `json:"version,omitempty,omitzero"`
 }
 
+// Preset 按用途选的一组配置，不写引擎的参数名
+type Preset struct {
+	// Concurrency 推荐配置的目标：同时放得下几个用满上下文的请求
+	Concurrency float64 `json:"concurrency"`
+	Description string  `json:"description"`
+	Name        string  `json:"name"`
+	Title       string  `json:"title"`
+
+	// Values 参数表单的 key → 值
+	Values map[string]string `json:"values"`
+}
+
 // Project defines model for Project.
 type Project struct {
 	ApiKeys     int       `json:"apiKeys,omitempty,omitzero"`
@@ -2654,6 +2827,52 @@ type RecipeArgs struct {
 	Args   []string `json:"args"`
 	Engine string   `json:"engine"`
 	Note   string   `json:"note,omitempty,omitzero"`
+}
+
+// RecommendInput defines model for RecommendInput.
+type RecommendInput struct {
+	// Engine 不填按模型类型选
+	Engine        string   `json:"engine,omitempty,omitzero"`
+	EngineVersion string   `json:"engineVersion,omitempty,omitzero"`
+	Model         ModelRef `json:"model"`
+	Name          string   `json:"name,omitempty,omitzero"`
+
+	// Preset 不填用 general
+	Preset  string `json:"preset,omitempty,omitzero"`
+	Project string `json:"project,omitempty,omitzero"`
+}
+
+// RecommendOption defines model for RecommendOption.
+type RecommendOption struct {
+	// Concurrency 估算能同时放下几个用满上下文的请求；算不准时没有
+	Concurrency   float64         `json:"concurrency,omitempty,omitzero"`
+	ContextLength int             `json:"contextLength,omitempty,omitzero"`
+	Input         DeploymentInput `json:"input"`
+
+	// MemoryBytes 每张卡预计占用的显存
+	MemoryBytes int64               `json:"memoryBytes,omitempty,omitzero"`
+	Placement   PlacementPreview    `json:"placement"`
+	Reasons     []string            `json:"reasons"`
+	Tier        RecommendOptionTier `json:"tier"`
+	Title       string              `json:"title"`
+}
+
+// RecommendOptionTier defines model for RecommendOption.Tier.
+type RecommendOptionTier string
+
+// Recommendation defines model for Recommendation.
+type Recommendation struct {
+	// Alternatives 放不下时，同系列里放得下的
+	Alternatives  []HubModel        `json:"alternatives"`
+	Engine        string            `json:"engine"`
+	EngineVersion string            `json:"engineVersion"`
+	Model         ModelHints        `json:"model"`
+	Notes         []string          `json:"notes"`
+	Options       []RecommendOption `json:"options"`
+	Preset        string            `json:"preset"`
+
+	// Problem 给不出推荐的原因，例如放不下、差多少
+	Problem string `json:"problem,omitempty,omitzero"`
 }
 
 // Replica defines model for Replica.
@@ -3067,6 +3286,25 @@ type ListEventsParams struct {
 	Watch  bool   `form:"watch,omitempty" json:"watch,omitempty,omitzero"`
 }
 
+// SearchHubParams defines parameters for SearchHub.
+type SearchHubParams struct {
+	// Source huggingface 或 modelscope，默认 modelscope
+	Source ModelSource `form:"source,omitempty" json:"source,omitempty,omitzero"`
+	Q      string      `form:"q,omitempty" json:"q,omitempty,omitzero"`
+
+	// Owner 只看这个组织的
+	Owner string `form:"owner,omitempty" json:"owner,omitempty,omitzero"`
+
+	// Type chat、embedding、rerank、asr、tts
+	Type string `form:"type,omitempty" json:"type,omitempty,omitzero"`
+
+	// Sort hot（默认）、downloads、updated
+	Sort string `form:"sort,omitempty" json:"sort,omitempty,omitzero"`
+
+	// Page 从 1 开始
+	Page int `form:"page,omitempty" json:"page,omitempty,omitzero"`
+}
+
 // LoginJSONBody defines body for Login for application/json ContentType.
 type LoginJSONBody struct {
 	Password string `json:"password"`
@@ -3129,6 +3367,9 @@ type CreateDeploymentJSONRequestBody = DeploymentInput
 
 // PreviewDeploymentJSONRequestBody defines body for PreviewDeployment for application/json ContentType.
 type PreviewDeploymentJSONRequestBody = DeploymentInput
+
+// RecommendDeploymentJSONRequestBody defines body for RecommendDeployment for application/json ContentType.
+type RecommendDeploymentJSONRequestBody = RecommendInput
 
 // UpdateDeploymentJSONRequestBody defines body for UpdateDeployment for application/json ContentType.
 type UpdateDeploymentJSONRequestBody = DeploymentInput
@@ -3276,6 +3517,9 @@ type ServerInterface interface {
 	// PreviewDeployment 预计放置、等价命令和提示
 	// (POST /deployments/preview)
 	PreviewDeployment(w http.ResponseWriter, r *http.Request)
+	// RecommendDeployment 按模型、预设和现在剩余的显存给出几档配置；只推荐，不拦截
+	// (POST /deployments/recommend)
+	RecommendDeployment(w http.ResponseWriter, r *http.Request)
 
 	// (DELETE /deployments/{name})
 	DeleteDeployment(w http.ResponseWriter, r *http.Request, name ObjectName)
@@ -3333,6 +3577,9 @@ type ServerInterface interface {
 	// ListEvents 事件；watch=true 时以 SSE 持续推送
 	// (GET /events)
 	ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams)
+	// SearchHub 搜索上游的模型仓库，并估算现有机器放不放得下；只查询，不存放
+	// (GET /hub/models)
+	SearchHub(w http.ResponseWriter, r *http.Request, params SearchHubParams)
 	// Login 登录
 	// (POST /login)
 	Login(w http.ResponseWriter, r *http.Request)
@@ -3420,6 +3667,9 @@ type ServerInterface interface {
 
 	// (PUT /pools/{name})
 	UpdatePool(w http.ResponseWriter, r *http.Request, name ObjectName)
+	// ListPresets 内置的预设
+	// (GET /presets)
+	ListPresets(w http.ResponseWriter, r *http.Request)
 
 	// (GET /projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -4057,6 +4307,20 @@ func (siw *ServerInterfaceWrapper) PreviewDeployment(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewDeployment(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecommendDeployment operation middleware
+func (siw *ServerInterfaceWrapper) RecommendDeployment(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecommendDeployment(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4747,6 +5011,104 @@ func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// SearchHub operation middleware
+func (siw *ServerInterfaceWrapper) SearchHub(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchHubParams
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source", r.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "owner" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "owner", r.URL.Query(), &params.Owner, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "owner"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "owner", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "type", r.URL.Query(), &params.Type, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "type"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "type", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchHub(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Login operation middleware
 func (siw *ServerInterfaceWrapper) Login(w http.ResponseWriter, r *http.Request) {
 
@@ -5390,6 +5752,20 @@ func (siw *ServerInterfaceWrapper) UpdatePool(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdatePool(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPresets operation middleware
+func (siw *ServerInterfaceWrapper) ListPresets(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPresets(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6275,6 +6651,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/benchmarks/{id}/cancel", wrapper.CancelBenchmark)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/deployments/{name}/capacity", wrapper.GetDeploymentCapacity)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity-profiles", wrapper.ListCapacityProfiles)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hub/models", wrapper.SearchHub)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/presets", wrapper.ListPresets)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/deployments/recommend", wrapper.RecommendDeployment)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/recipes", wrapper.ListRecipes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/services", wrapper.ListServices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/services", wrapper.CreateService)

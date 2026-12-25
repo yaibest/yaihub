@@ -85,7 +85,7 @@ export function OverviewPage() {
           <>
             <PageHead title={headline(data)} sub={`${data.replicasWanted} 个副本里 ${data.replicasReady} 个正常，${total} 台节点里 ${data.nodes.online ?? 0} 台在线。`}>
               <LinkBtn to={href('nodes') + '?add=1'} icon={PlusIcon} need="node.add">添加节点</LinkBtn>
-              <LinkBtn to={href('deploy-new')} icon={PlusIcon} kind="primary" need="deployment.write">新建部署</LinkBtn>
+              <LinkBtn to={href('hub')} icon={PlusIcon} kind="primary" need="deployment.write">新建部署</LinkBtn>
             </PageHead>
             <Metrics>
               <TrendMetric label="推理请求" series={data.requests} unit="次/秒" />

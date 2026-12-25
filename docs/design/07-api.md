@@ -159,6 +159,9 @@ yaihub model import ./DeepSeek-R1/ --name deepseek-ai/DeepSeek-R1   # 离线导�
 yaihub backup -o backup.tar           # 备份数据库、CA、凭据、音色（1b）
 yaihub restore backup.tar
 yaihub apply -f qwen4.yaml            # 创建或更新，返回差异
+yaihub hub search qwen3               # 搜索模型仓库，标明放不放得下
+yaihub deploy recommend Qwen/Qwen3-8B # 按现有机器给出几档配置，可以直接存成 YAML
+yaihub deploy copy 旧名 新名           # 复制一个部署的配置
 yaihub deploy ls
 yaihub deploy logs qwen4-35b-a3b -f   # 跟随全部副本的日志
 yaihub deploy rollback qwen4-35b-a3b --to 3

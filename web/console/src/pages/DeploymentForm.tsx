@@ -3,31 +3,40 @@
 import { X } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api } from '../api/client.ts'
-import { useEngines, useEngineVersions, useNodes, useSecrets, useServices } from '../api/hooks.ts'
+import { useDeployments, useEngines, useEngineVersions, useNodes, usePresets, useSecrets, useServices } from '../api/hooks.ts'
 import { useFreshQuery, useQuery, type Query } from '../api/query.ts'
-import type { Adapter, Deployment, DeploymentInput, DeploymentPreview, Engine, Level, ModelHints, PlacementPreview } from '../api/types.ts'
-import { defaultName, EMPTY_FORM, formLayout, fromDeployment, NAME_RULE, toInput, type DeploymentForm } from '../lib/deploymentForm.ts'
+import type { Adapter, Deployment, DeploymentInput, DeploymentPreview, Engine, Level, ModelHints, PlacementPreview, Service } from '../api/types.ts'
+import { defaultName, EMPTY_FORM, formLayout, freeName, fromDeployment, NAME_RULE, toInput, type DeploymentForm } from '../lib/deploymentForm.ts'
+import { readDraft } from '../lib/draft.ts'
 import { bytes, kindLabel, sourceLabel } from '../lib/format.ts'
 import { crossNodeHint, devicesPerReplica } from '../lib/layout.ts'
+import { deployHref, modelFrom } from '../lib/hub.ts'
+import { keyTitle, switchEngine } from '../lib/params.ts'
 import { can, useUser } from '../lib/permissions.ts'
 import { go, href } from '../lib/router.ts'
-import { badPair, fromLines } from '../lib/text.ts'
+import { badPair, fromLines, toLines } from '../lib/text.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
 import { Btn, Callout, Code, Empty, Load, Note, PageHead, Panel, Segmented, Spinner } from '../ui/basic.tsx'
 import { Check, Field, Input, Select, Textarea } from '../ui/form.tsx'
-import { act, errorText, saveDeployment, toast, withShared } from '../ui/dialog.tsx'
+import { act, saveDeployment } from '../ui/dialog.tsx'
+import { createDeployment } from '../ui/deployments.tsx'
+import { ParamForm, PresetPicker } from '../ui/ParamForm.tsx'
 import { ProjectField, useDefaultProject } from '../ui/project.tsx'
 import { LEVEL_STATUS, WARN } from '../ui/status.tsx'
 
 const SOURCES = [['huggingface', 'Hugging Face'], ['modelscope', 'ModelScope'], ['local', '本地路径']] as const
 
-export function DeploymentFormPage({ name }: { name?: string }) {
+export function DeploymentFormPage({ name, query }: { name?: string; query?: URLSearchParams }) {
   const engines = useEngines()
   const { role } = useUser()
   if (!can(role, 'deployment.write')) return <PageHead title="没有权限" sub="新建和编辑部署需要运维或管理员角色。" />
   return (
     <Load query={engines}>
-      {(list) => (name ? <Edit name={name} engines={list} /> : <Editor engines={list} />)}
+      {(list) => {
+        if (name) return <Edit name={name} engines={list} />
+        const from = query?.get('from')
+        return from ? <Copy name={from} revision={Number(query?.get('revision')) || undefined} engines={list} /> : <Editor engines={list} seed={query && seedFrom(query)} />
+      }}
     </Load>
   )
 }
@@ -37,19 +46,59 @@ function Edit({ name, engines }: { name: string; engines: readonly Engine[] }) {
   return <Load query={query}>{(d) => <Editor key={generation} engines={engines} current={d} onReload={reload} />}</Load>
 }
 
+/** 打开新建表单时已经填好的内容：来自推荐、模型页或已有的部署。 */
+interface Seed {
+  form: Partial<DeploymentForm>
+  /** 表单没有的字段从这里带过去。 */
+  base?: Pick<Deployment, 'spec'>
+  service?: string
+  preset?: string
+  copyOf?: string
+  /** 可以顺便加进去的服务。 */
+  join?: readonly Service[]
+}
+
+function seedFrom(query: URLSearchParams): Seed | undefined {
+  const draft = readDraft(query.get('draft'))
+  if (draft) return { form: fromDeployment(draft.input), base: { spec: draft.input.spec }, service: draft.service, preset: draft.preset }
+  const ref = modelFrom(query)
+  return ref && { form: { source: ref.source, modelId: ref.id, revision: ref.revision ?? '', name: defaultName(ref.id) } }
+}
+
+/** 复制：打开填好的表单，名字自动不重复。也能从旧修订复制。 */
+function Copy({ name, revision, engines }: { name: string; revision?: number; engines: readonly Engine[] }) {
+  const { query } = useFreshQuery(`copy/${name}/${revision ?? ''}`, async (): Promise<Seed> => {
+    const [d, all, services, revisions] = await Promise.all([
+      api('get', '/deployments/{name}', { path: { name } }),
+      api('get', '/deployments'),
+      api('get', '/services'),
+      revision ? api('get', '/deployments/{name}/revisions', { path: { name } }) : [],
+    ])
+    const spec = revisions.find((r) => r.number === revision)?.spec ?? d.spec
+    const next = freeName(name, all.map((x) => x.name))
+    return { form: { ...fromDeployment({ ...d, spec }), name: next }, base: { spec }, copyOf: name, join: services.filter((s) => s.spec.targets.some((t) => t.deployment === name)) }
+  })
+  return <Load query={query}>{(seed) => <Editor engines={engines} seed={seed} />}</Load>
+}
+
 const Step = ({ n, title, children }: { n: number; title: string; children: ReactNode }) => (
   <Panel title={<span className="row"><span className="step" aria-hidden>{n}</span>{title}</span>}>{children}</Panel>
 )
 
-function Editor({ engines, current, onReload }: { engines: readonly Engine[]; current?: Deployment; onReload?: () => void }) {
+function Editor({ engines, current, seed: initial, onReload }: { engines: readonly Engine[]; current?: Deployment; seed?: Seed; onReload?: () => void }) {
   // 打开表单时的版本；后台刷新不会改掉正在编辑的内容
   const [base] = useState(current)
+  const [seed] = useState(initial)
   const [typed, setForm] = useState<DeploymentForm>(() =>
-    current ? fromDeployment(current) : { ...EMPTY_FORM, engine: engines[0]?.name ?? '', engineVersion: engines[0]?.versions[0] ?? '' })
-  const [nameTouched, setNameTouched] = useState(false)
-  const [service, setService] = useState<string>()
+    current ? fromDeployment(current) : { ...EMPTY_FORM, engine: engines[0]?.name ?? '', engineVersion: engines[0]?.versions[0] ?? '', ...seed?.form })
+  const [nameTouched, setNameTouched] = useState(Boolean(seed?.copyOf))
+  const [service, setService] = useState(seed?.service)
+  const [join, setJoin] = useState<readonly string[]>([])
+  const [preset, setPreset] = useState(seed?.preset)
+  // 换引擎、填预设之后要告诉用户的事
+  const [notes, setNotes] = useState<readonly string[]>([])
   // 配方只用来预填：用户改过启动参数之后就不再动它
-  const [argsTouched, setArgsTouched] = useState(Boolean(base))
+  const [argsTouched, setArgsTouched] = useState(Boolean(base ?? seed?.base))
   const identified = useIdentify(typed)
   const recipe = identified.query.data?.recipe
   const advised = recipe?.engines.find((e) => e.engine === typed.engine)
@@ -67,7 +116,13 @@ function Editor({ engines, current, onReload }: { engines: readonly Engine[]; cu
     value: form[key],
     onChange: (e: { target: { value: string } }) => set({ [key]: e.target.value }),
   })
+  const setArgs = (args: readonly string[]) => {
+    setArgsTouched(true)
+    set({ args: fromLines(args) })
+  }
   const nodes = useNodes().data ?? []
+  const deployments = useDeployments().data ?? []
+  const presets = usePresets().data ?? []
   const secrets = useSecrets().data ?? []
   const services = useServices().data ?? []
   const versions = useEngineVersions(form.engine || null).data
@@ -78,13 +133,15 @@ function Editor({ engines, current, onReload }: { engines: readonly Engine[]; cu
   const version = versions?.find((v) => v.name === form.engineVersion)?.spec
   const image = version?.image
 
-  const input = useMemo(() => toInput(form, base), [form, base])
+  const input = useMemo(() => toInput(form, base ?? seed?.base), [form, base, seed])
   const serviceName = service ?? form.name
   const badSelector = badPair(form.selector) ?? badPair(form.env) ?? badPair(form.envSecrets)
   const problem = !form.modelId.trim()
     ? '先填写模型。'
     : !NAME_RULE.test(form.name)
       ? '部署名只能用小写字母、数字、点和短横线，且以字母或数字开头和结尾。'
+      : !base && deployments.some((d) => d.name === form.name)
+      ? `部署名 ${form.name} 已被占用，请换一个。`
       : !form.engine || !form.engineVersion
         ? '先选择引擎版本。'
         : badSelector
@@ -97,6 +154,28 @@ function Editor({ engines, current, onReload }: { engines: readonly Engine[]; cu
                 ? '优先级在 -100 到 100 之间。'
                 : undefined
 
+  /** 换引擎时，表单里的参数换成新引擎的写法；换不过去的列出来。 */
+  const pickEngine = async (next: Engine) => {
+    if (next.name === form.engine) return
+    const to = next.versions[0] ?? ''
+    const oldArgs = form.args
+    // 配方的参数整套都在时，换成新引擎的那一套
+    const recipeArgs = advised?.args.every((a) => toLines(oldArgs).includes(a)) ? advised.args : []
+    set({ engine: next.name, engineVersion: to })
+    setNotes([])
+    if (!argsTouched || !version || !oldArgs.trim()) return
+    const target = (await api('get', '/engines/{engine}/versions', { path: { engine: next.name } }).catch(() => []))?.find((v) => v.name === to)?.spec
+    if (!target) return
+    const { args, lost, kept } = switchEngine(version, target, toLines(oldArgs).filter((a) => !recipeArgs.includes(a)))
+    const nextArgs = [...args, ...(recipeArgs.length ? (recipe?.engines.find((e) => e.engine === next.name)?.args ?? []) : [])]
+    // 等待期间用户又改过，就不覆盖
+    setForm((now) => (now.engine === next.name && now.args === oldArgs ? { ...now, args: fromLines(nextArgs) } : now))
+    setNotes([
+      ...(lost.length ? [`${lost.join('、')}没有带过来：${next.title} 没有对应的参数，或含义不同。`] : []),
+      ...(kept.length ? [`${kept.join('、')}不在参数表单里，原样留着。请确认 ${next.title} 认识它。`] : []),
+    ])
+  }
+
   const submit = async () => {
     if (base) {
       const ok = await act(
@@ -107,23 +186,14 @@ function Editor({ engines, current, onReload }: { engines: readonly Engine[]; cu
       if (ok) go(href('deployments', base.name))
       return
     }
-    const ok = await act(() => withShared((confirmShared) => api('post', '/deployments', { body: { ...input, confirmShared } })), `已创建部署 ${input.name}`)
-    if (!ok) return
-    // 服务已经存在时不改它的分流，只提示用户去“服务”页调整
-    if (serviceName.trim()) {
-      if (services.some((s) => s.name === serviceName.trim())) toast(`服务 ${serviceName} 已存在，没有改动它的分流。可以到“服务”页把新部署加进去。`, 7000)
-      else
-        await api('post', '/services', { body: { name: serviceName.trim(), project: input.project, spec: { targets: [{ deployment: input.name, weight: 100 }] } } }).catch((e: unknown) =>
-          toast(`部署已创建，但服务 ${serviceName} 创建失败：${errorText(e)}`, 7000))
-    }
-    go(href('deployments', input.name))
+    await createDeployment(input, serviceName.trim(), services, join)
   }
 
   return (
     <>
       <PageHead
         crumb={base ? { to: href('deployments', base.name), text: base.name } : { to: href('deployments'), text: '部署' }}
-        title={base ? `编辑 ${base.name}` : '新建部署'}
+        title={base ? `编辑 ${base.name}` : seed?.copyOf ? `复制 ${seed.copyOf}` : '自定义部署'}
         sub={base ? '保存后产生新修订，并滚动更新全部副本。' : '右侧实时显示节点代理将要执行的命令。识别结果只做提示，不会阻止部署。'}
       />
       {base && current && current.version !== base.version && (
@@ -151,12 +221,13 @@ function Editor({ engines, current, onReload }: { engines: readonly Engine[]; cu
                 </Field>
               </div>
             )}
+            {!base && form.modelId.trim() && <p className="hint">不想自己填？<a href={deployHref({ source: form.source, id: form.modelId.trim(), revision: form.revision.trim() || undefined })}>按现有机器推荐配置</a></p>}
             <Identify {...identified} onUse={(tp) => set({ tp: String(tp) })} perReplica={form.shared ? undefined : perReplica} />
           </Step>
           <Step n={2} title="引擎">
             <div className="options">
               {engines.map((e) => (
-                <button key={e.name} type="button" className="option" aria-pressed={e.name === form.engine} onClick={() => set({ engine: e.name, engineVersion: e.versions[0] ?? '' })}>
+                <button key={e.name} type="button" className="option" aria-pressed={e.name === form.engine} onClick={() => void pickEngine(e)}>
                   <b>{e.title}</b><span>{e.description ?? `${e.versions.length} 个版本`}</span>
                 </button>
               ))}
@@ -209,10 +280,22 @@ function Editor({ engines, current, onReload }: { engines: readonly Engine[]; cu
             </Field>
           </Step>
           <Step n={4} title="启动参数">
+            {version && (
+              <>
+                <PresetPicker presets={presets} spec={version} args={toLines(form.args)} current={preset} onPick={(name, args, skipped) => {
+                  setPreset(name)
+                  setArgs(args)
+                  setNotes(skipped.length ? [`${engine?.title ?? form.engine} 没有这些参数，已跳过：${skipped.map(keyTitle).join('、')}。`] : [])
+                }} />
+                <ParamForm key={`${form.engine}/${form.engineVersion}`} spec={version} args={toLines(form.args)} shared={form.shared} onChange={setArgs} />
+              </>
+            )}
+            {notes.map((text) => <Note key={text} status={WARN}>{text}</Note>)}
+            {version?.params?.length ? <h3 className="subhead">原始参数</h3> : null}
             <Textarea aria-label="启动参数" value={form.args} onChange={(e) => { setArgsTouched(true); set({ args: e.target.value }) }} placeholder="--max-model-len=32768" />
             {advised && !argsTouched && <Note>已按模型配方“{recipe?.title}”预填，可以随意修改。{advised.note}</Note>}
             {advised && argsTouched && <Note>模型配方“{recipe?.title}”建议 <code>{advised.args.join(' ')}</code>。{advised.note} <button type="button" className="link" onClick={() => setArgsTouched(false)}>用配方的参数</button></Note>}
-            <p className="hint">每行一个，原样传给引擎，平台不校验。和平台生成的参数重复时，以这里为准。</p>
+            <p className="hint">{version?.params?.length ? '和上面的表单是同一份内容，改哪边都行。' : ''}每行一个，原样传给引擎，平台不校验。和平台生成的参数重复时，以这里为准。</p>
           </Step>
           <Step n={5} title="名字">
             <Field label="部署名" hint={base ? '部署名不能修改。' : undefined}>
@@ -224,6 +307,11 @@ function Editor({ engines, current, onReload }: { engines: readonly Engine[]; cu
                 <Input value={serviceName} onChange={(e) => setService(e.target.value)} />
               </Field>
             )}
+            {seed?.join?.map((s) => (
+              <Check key={s.name} checked={join.includes(s.name)} onChange={(on) => setJoin(on ? [...join, s.name] : join.filter((x) => x !== s.name))}>
+                也加进服务 {s.name}，权重先为 0：不分流量，之后到“服务”页调整，用来和 {seed.copyOf} 对比
+              </Check>
+            ))}
           </Step>
           <Advanced form={form} set={set} bind={bind} />
         </div>

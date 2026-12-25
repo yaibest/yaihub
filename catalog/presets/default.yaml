@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# 内置预设：按用途选的一组配置。values 里写参数表单的 key，不写引擎的参数名；引擎没有的 key 会跳过。
+# concurrency 是推荐配置的目标：同时放得下几个用满上下文的请求。
+kind: Presets
+presets:
+  - name: general
+    title: 通用对话
+    description: 日常对话和问答，延迟和吞吐均衡
+    concurrency: 4
+    values: { context_length: "32768" }
+  - name: low-latency
+    title: 低延迟
+    description: 实时对话、语音 Agent；限制并发，换更快的首 token
+    concurrency: 4
+    values: { context_length: "16384", max_concurrency: "16", performance_mode: low_latency }
+  - name: throughput
+    title: 高吞吐
+    description: 批量处理、离线任务；单个请求会慢一些
+    concurrency: 16
+    values: { context_length: "16384", performance_mode: throughput }
+  - name: long-context
+    title: 长文档
+    description: 长文档、长代码；上下文长，并发少
+    concurrency: 1
+    values: { context_length: "131072" }
+  - name: small-memory
+    title: 省显存
+    description: 和别的业务共用一张卡，够用就行
+    concurrency: 1
+    values: { context_length: "8192", max_concurrency: "8" }

@@ -9,10 +9,12 @@ import { UserContext } from './lib/permissions.ts'
 import { useRoute } from './lib/router.ts'
 import { AuditPage } from './pages/Audit.tsx'
 import { BenchmarkPage, BenchmarksPage } from './pages/Benchmarks.tsx'
+import { DeployPage } from './pages/Deploy.tsx'
 import { DeploymentPage } from './pages/Deployment.tsx'
 import { DeploymentFormPage } from './pages/DeploymentForm.tsx'
 import { DeploymentsPage } from './pages/Deployments.tsx'
 import { EnginesPage } from './pages/Engines.tsx'
+import { HubPage } from './pages/Hub.tsx'
 import { KeysPage } from './pages/Keys.tsx'
 import { LoginPage, PasswordPage } from './pages/Login.tsx'
 import { ModelPage, ModelsPage } from './pages/Models.tsx'
@@ -41,8 +43,12 @@ export function Page() {
       return <ServicesPage />
     case 'deployments':
       return name ? <DeploymentPage key={name} name={name} tab={args[1] ?? 'replicas'} /> : <DeploymentsPage />
+    case 'hub':
+      return <HubPage />
+    case 'deploy':
+      return <DeployPage key={`deploy?${query}`} query={query} />
     case 'deploy-new':
-      return <DeploymentFormPage key="new" />
+      return <DeploymentFormPage key={`new?${query}`} query={query} />
     case 'deploy-edit':
       return name ? <DeploymentFormPage key={name} name={name} /> : <DeploymentsPage />
     case 'models':

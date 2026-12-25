@@ -29,6 +29,51 @@ aliases:
   --pp-size: [--pipeline-parallel-size]
   --dp-size: [--data-parallel-size]
   --dist-init-addr: [--nccl-init-addr]
+params:                 # 控制台的参数表单，见 docs/design/03-engines.md#参数表单
+  - key: context_length
+    title: 上下文长度
+    help: 单个请求最多多少 token，包括输入和输出。越大越占显存，能同时处理的请求越少。
+    flag: --context-length
+    type: tokens
+    suggest: ["8192", "32768", "131072"]
+  - key: max_concurrency
+    title: 最大并发请求
+    help: 最多同时处理几个请求。调大提高吞吐，单个请求会变慢。
+    flag: --max-running-requests
+    type: int
+    min: 1
+    suggest: ["16", "64", "256"]
+  - key: memory_fraction
+    title: 显存占比
+    help: 权重和 KV 缓存占启动前空闲显存的多少，0 到 1。共享一张卡时由显存预算换算，不用填。
+    flag: --mem-fraction-static
+    type: float
+    min: 0.1
+    max: 0.98
+    portable: false
+  - key: batch_tokens
+    title: 单批 token 数
+    help: 一批里最多处理多少输入 token。调大提高吞吐，但会拖慢正在输出的请求。
+    flag: --max-prefill-tokens
+    type: tokens
+    portable: false
+  - key: quantization
+    title: 量化方式
+    help: 一般不用填，引擎会从模型里读出来。
+    flag: --quantization
+    type: text
+  - key: dtype
+    title: 权重精度
+    help: 不填时按模型自带的精度。
+    flag: --dtype
+    type: enum
+    options: [{ key: auto, title: 自动 }, { key: bfloat16, title: bfloat16 }, { key: float16, title: float16 }]
+  - key: prefix_cache
+    title: 前缀缓存
+    help: 多个请求开头相同时，复用算过的部分。默认打开。
+    flag: --disable-radix-cache
+    type: bool
+    inverted: true
 remote_code_args: [--trust-remote-code]
 adapters:
   args: [--enable-lora, --lora-paths]

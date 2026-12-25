@@ -183,6 +183,11 @@ func TestPreview(t *testing.T) {
 	if !strings.Contains(df, "FROM harbor.corp/e/x:v1") || strings.Contains(cmd, "preview-") {
 		t.Error(df, cmd)
 	}
+	// 2-H2：端口取自这台节点的区间，和真正启动时一致。
+	in.Settings.ReplicaPorts, in.Settings.DistPorts = "23000-24999", "27000-28999"
+	if cmd, _, err = Preview(in.Member, in.Spec, in.Engine, in.Settings, ""); err != nil || !strings.Contains(cmd, "23000") || strings.Contains(cmd, "20000") {
+		t.Errorf("没有用节点的端口区间：%v\n%s", err, cmd)
+	}
 }
 
 func TestRewriteImage(t *testing.T) {

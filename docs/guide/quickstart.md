@@ -20,7 +20,9 @@ cd compose
 
 ## 3. 部署模型
 
-把下面的内容存成 `qwen.yaml`：
+**在控制台**：打开“部署”，点“新建部署”，搜索 `Qwen3-0.6B`，点“部署”。平台按现在剩余的显存给出几档配置，默认选“均衡”，再点一次“部署”即可。平台会同时建好同名的服务，下一步的 `model` 填这个服务名。
+
+**用命令行**：把下面的内容存成 `qwen.yaml`：
 
 ```yaml
 kind: Deployment
@@ -43,7 +45,7 @@ docker compose cp server:/yaihub ./yaihub
 ./yaihub deploy get qwen3-0.6b
 ```
 
-也可以在控制台“新建部署”里填写同样的内容。首次启动要下载镜像和模型，进度显示在部署详情里。
+首次启动要下载镜像和模型，进度显示在部署详情里。
 
 ## 4. 调用
 
@@ -55,4 +57,4 @@ curl http://<本机地址>:8000/v1/chat/completions \
   -d '{"model": "qwen", "messages": [{"role": "user", "content": "你好"}]}'
 ```
 
-`model` 写的是**服务名** `qwen`，不是模型名。OpenAI SDK 把 `base_url` 设成 `http://<本机地址>:8000/v1` 即可。
+`model` 写的是**服务名**（上面的 YAML 里是 `qwen`），不是模型名。OpenAI SDK 把 `base_url` 设成 `http://<本机地址>:8000/v1` 即可。

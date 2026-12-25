@@ -5,6 +5,7 @@ import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, Dep
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
 import { createState, type MockState } from './data.ts'
+import { PRESETS, recommend, searchHub } from './deploy.ts'
 
 const PREFIX = '/api/v1'
 const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 }
@@ -275,7 +276,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
       return none()
     }
     if (root === 'playground') return playground(parts.slice(1).join('/'), req)
-    const reading = method === 'GET' || path === '/deployments/preview' || path === '/models/identify'
+    const reading = method === 'GET' || path === '/deployments/preview' || path === '/deployments/recommend' || path === '/models/identify'
     const adminOnly = ['users'].includes(root) || (!reading && ['secrets', 'settings', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
     const connectivity = root === 'nodes' && sub === 'actions'
     if (adminOnly) need('admin')
@@ -417,7 +418,17 @@ export function createMock(options: { delay?: number } = {}): Mock {
         }
         return json(v)
       }
+      case 'hub':
+        await sleep(options.delay ?? 0)
+        return json(searchHub(q))
+      case 'presets':
+        return json(PRESETS)
       case 'deployments': {
+        if (name === 'recommend') {
+          need('operator')
+          await sleep(options.delay ?? 0)
+          return json(recommend(await body(), state.deployments.map((d) => d.name)))
+        }
         if (name === 'preview') {
           await sleep(options.delay ?? 0)
           return json(preview(await body()))

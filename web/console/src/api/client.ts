@@ -105,7 +105,7 @@ export function onMutation(fn: () => void): () => void {
   mutationListeners.add(fn)
   return () => mutationListeners.delete(fn)
 }
-const READ_ONLY_POSTS = new Set<string>(['/login', '/deployments/preview', '/models/identify', '/node-tokens', '/auth/oidc/exchange', '/settings/test'])
+const READ_ONLY_POSTS = new Set<string>(['/login', '/deployments/preview', '/deployments/recommend', '/models/identify', '/node-tokens', '/auth/oidc/exchange', '/settings/test'])
 
 export async function api<M extends Method, P extends PathsWith<M>>(
   method: M,

@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0
+// 省事的部署：参数表单、预设、模型广场、推荐配置、复制（2-H1 到 2-H7）。
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { PARAMS, PRESETS } from '../mock/deploy.ts'
+import type { EngineParam, EngineVersion } from '../src/api/types.ts'
+import { freeName } from '../src/lib/deploymentForm.ts'
+import { parseModel } from '../src/lib/hub.ts'
+import { applyPreset, changedFrom, fromBudget, rangeHint, readParam, switchEngine, writeParam } from '../src/lib/params.ts'
+import { choose, openApp, panel, rowAction, useMockServer } from './helpers.tsx'
+
+const vllm = PARAMS.vllm as EngineVersion['spec']
+const sglang = PARAMS.sglang as EngineVersion['spec']
+const param = (spec: EngineVersion['spec'], key: string): EngineParam => {
+  const p = spec.params?.find((x) => x.key === key)
+  if (!p) throw new Error(`没有 ${key}`)
+  return p
+}
+const preset = (name: string) => {
+  const p = PRESETS.find((x) => x.name === name)
+  if (!p) throw new Error(`没有预设 ${name}`)
+  return p
+}
+
+describe('参数表单和文本框是同一份内容', () => {
+  const context = param(vllm, 'context_length')
+  it('认得三种写法，重复时以最后一个为准', () => {
+    expect(['--max-model-len=8192', '--max-model-len 8192'].map((a) => readParam(vllm, [a], context))).toEqual(['8192', '8192'])
+    expect(readParam(vllm, ['--max-model-len', '8192', '--x'], context)).toBe('8192')
+    expect(readParam(vllm, ['--max-model-len=1', '--max-model-len=2'], context)).toBe('2')
+    expect(readParam(vllm, ['--max-model-lens=1'], context)).toBe('')
+  })
+  it('改值时留在原位、去掉重复的，清空时去掉，其他参数不动', () => {
+    expect(writeParam(vllm, ['--a', '--max-model-len', '1', '--b=2', '--max-model-len=3'], context, '9')).toEqual(['--a', '--max-model-len=9', '--b=2'])
+    expect(writeParam(vllm, ['--a'], context, '9')).toEqual(['--a', '--max-model-len=9'])
+    expect(writeParam(vllm, ['--a', '--max-model-len=1'], context, '')).toEqual(['--a'])
+  })
+  it('含义相反的开关、选项的通用名字', () => {
+    const cache = param(vllm, 'prefix_cache')
+    expect(readParam(vllm, [], cache)).toBe('')
+    expect(writeParam(vllm, [], cache, 'false')).toEqual(['--no-enable-prefix-caching'])
+    expect(readParam(vllm, ['--no-enable-prefix-caching'], cache)).toBe('false')
+    expect(writeParam(vllm, ['--no-enable-prefix-caching'], cache, 'true')).toEqual([])
+    const mode = param(vllm, 'performance_mode')
+    expect(writeParam(vllm, [], mode, 'low_latency')).toEqual(['--performance-mode=interactivity'])
+    expect(readParam(vllm, ['--performance-mode=interactivity'], mode)).toBe('low_latency')
+    expect(readParam(vllm, ['--performance-mode=warp'], mode)).toBe('warp')
+  })
+  it('超出范围只提示；显存占比由预算换算', () => {
+    const memory = param(vllm, 'memory_fraction')
+    expect([rangeHint(memory, '0.9'), rangeHint(memory, '1.5'), rangeHint(memory, '')]).toEqual([undefined, '一般不大于 0.98', undefined])
+    const spec = { ...vllm, memory_budget_args: ['--gpu-memory-utilization={{memory_fraction}}'] }
+    expect([fromBudget(spec, memory), fromBudget(spec, context), fromBudget(vllm, memory)]).toEqual([true, false, false])
+  })
+  it('换引擎时换参数名，换不过去的列出来，不认识的原样留着', () => {
+    expect(switchEngine(vllm, sglang, ['--max-model-len=8192', '--performance-mode=throughput', '--gpu-memory-utilization=0.8', '--no-enable-prefix-caching', '--mine=1'])).toEqual({
+      args: ['--mine=1', '--context-length=8192', '--disable-radix-cache'], lost: ['性能侧重', '显存占比'], kept: ['--mine'],
+    })
+  })
+  it('换预设时清掉上一个预设填的，留着用户自己改的', () => {
+    const first = applyPreset(vllm, ['--mine=1'], preset('low-latency'))
+    expect(first.args).toEqual(['--mine=1', '--max-model-len=16384', '--max-num-seqs=16', '--performance-mode=interactivity'])
+    expect(applyPreset(vllm, first.args, preset('general'), preset('low-latency')).args).toEqual(['--mine=1', '--max-model-len=32768'])
+    const edited = writeParam(vllm, first.args, param(vllm, 'max_concurrency'), '20')
+    expect(changedFrom(vllm, edited, preset('low-latency')).map((p) => p.key)).toEqual(['max_concurrency'])
+    expect(applyPreset(vllm, edited, preset('general'), preset('low-latency')).args).toContain('--max-num-seqs=20')
+    expect(applyPreset(sglang, [], preset('low-latency')).skipped).toEqual(['performance_mode'])
+  })
+})
+
+it('粘贴的内容能认成模型', () => {
+  const ms = (id: string, revision?: string) => ({ source: 'modelscope', id, ...(revision ? { revision } : {}) })
+  const hf = (id: string, revision?: string) => ({ ...ms(id, revision), source: 'huggingface' })
+  const cases: [string, unknown][] = [
+    ['https://modelscope.cn/models/Qwen/Qwen3-8B', ms('Qwen/Qwen3-8B')],
+    ['https://www.modelscope.cn/models/Qwen/Qwen3-8B/files?x=1', ms('Qwen/Qwen3-8B')],
+    ['https://huggingface.co/Qwen/Qwen3-8B/tree/v1', hf('Qwen/Qwen3-8B', 'v1')],
+    ['hf-mirror.com/Qwen/Qwen3-8B', hf('Qwen/Qwen3-8B')],
+    ['https://huggingface.co/datasets/a/b', undefined],
+    ['https://example.com/a/b', undefined],
+    ['/data/models/x', { source: 'local', id: '/data/models/x' }],
+    [' Qwen/Qwen3-8B ', ms('Qwen/Qwen3-8B')],
+    ['v1.org/model', ms('v1.org/model')],
+    ['Qwen3 8B', undefined],
+    ['', undefined],
+  ]
+  expect(cases.map(([text]) => parseModel(text, 'modelscope'))).toEqual(cases.map(([, want]) => want))
+})
+it('名字被占用时加后缀', () => {
+  expect(freeName('a', [])).toBe('a')
+  expect(freeName('a', ['a', 'a-2'])).toBe('a-3')
+  expect(freeName('x'.repeat(63), ['x'.repeat(63)])).toHaveLength(63)
+})
+
+let server: ReturnType<typeof useMockServer>
+beforeEach(() => {
+  server = useMockServer()
+})
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const writes = () => server.calls.filter((c) => c.method !== 'GET' && !/preview|identify|recommend/.test(c.path))
+const args = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: '启动参数' }).value
+
+describe('模型广场', () => {
+  it('从“新建部署”进来，搜索、筛选，点“部署”看推荐，一次点击就部署', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/deployments')
+    await user.click(await screen.findByRole('link', { name: '新建部署' }))
+    const results = await panel('ModelScope')
+    expect(results.queryByText('Qwen/Qwen3-Embedding-0.6B')).toBeNull() // 没搜索时先看对话模型
+    expect(results.getAllByText('有配方').length).toBeGreaterThan(0)
+    await user.type(screen.getByLabelText('搜索或粘贴模型'), 'qwen3 b')
+    await waitFor(() => expect(server.calls.some((c) => c.path.includes('q=qwen3+b') || c.path.includes('q=qwen3%20b'))).toBe(true))
+    await waitFor(async () => expect((await panel('ModelScope')).getByText('Qwen/Qwen3-Embedding-0.6B')).toBeTruthy())
+    expect((await panel('ModelScope')).getByText(/放不下：约需/)).toBeTruthy()
+    await user.click(screen.getByRole('checkbox', { name: '只看现在放得下的' }))
+    expect((await panel('ModelScope')).queryByText('Qwen/Qwen3-235B-A22B')).toBeNull()
+    const line = (await panel('ModelScope')).getByText('Qwen/Qwen3-8B').closest('tr') as HTMLElement
+    await user.click(within(line).getByRole('link', { name: '部署' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: '部署 Qwen/Qwen3-8B' })).toBeTruthy()
+    const options = within(await screen.findByRole('group', { name: '推荐配置' }))
+    expect(options.getAllByRole('button').map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false'])
+    expect(screen.getByText(/满足“通用对话”/)).toBeTruthy()
+    await waitFor(() => expect((button('部署') as HTMLButtonElement).disabled).toBe(false))
+    await user.click(button('部署'))
+    await waitFor(() => expect(location.hash).toBe('#/deployments/qwen3-8b'))
+    expect(writes().map((c) => c.path)).toEqual(['/deployments', '/services'])
+    expect(writes()[0]?.body).toMatchObject({ name: 'qwen3-8b', spec: { model: { source: 'modelscope', id: 'Qwen/Qwen3-8B' }, args: ['--max-model-len=32768'] } })
+  })
+  it('粘贴网页地址直接进入推荐，不拿去搜索', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/hub')
+    await user.click(await screen.findByLabelText('搜索或粘贴模型'))
+    await user.paste('https://huggingface.co/Qwen/Qwen3-0.6B')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(location.hash).toBe('#/deploy?source=huggingface&model=Qwen%2FQwen3-0.6B'))
+    expect(server.calls.some((c) => c.path.includes('huggingface.co'))).toBe(false)
+  })
+  it('上游不通时说明原因，仍能用仓库名和已缓存的模型部署', async () => {
+    const handle = server.mock.handle
+    server.mock.handle = async (req) => req.url.includes('/hub/models') ? new Response(JSON.stringify({ code: 'unavailable', message: '控制面无法搜索 https://modelscope.cn：超时' }), { status: 502, headers: { 'Content-Type': 'application/json' } }) : handle(req)
+    openApp('zhang', '#/hub?q=corp/finance-llm')
+    expect(await screen.findByText(/控制面无法搜索/)).toBeTruthy()
+    expect((button('部署这个模型') as HTMLButtonElement).disabled).toBe(false)
+    const own = await panel('已经在节点上')
+    expect(own.getByRole('link', { name: '部署' }).getAttribute('href')).toBe('#/deploy?source=imported&model=corp%2Ffinance-llm&revision=v3')
+  })
+  it('只读用户能搜索，不能部署', async () => {
+    openApp('viewer', '#/hub')
+    const line = (await panel('ModelScope')).getByText('Qwen/Qwen3-8B').closest('tr') as HTMLElement
+    expect(within(line).getByRole<HTMLButtonElement>('button', { name: '部署' }).disabled).toBe(true)
+  })
+})
+
+describe('推荐配置', () => {
+  it('换用途重新算；带着选中的那一档去自定义，内容都填好', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/deploy?source=modelscope&model=Qwen%2FQwen3-8B')
+    await user.click(await screen.findByRole('button', { name: /^长文档/ }))
+    const group = within(await screen.findByRole('group', { name: '推荐配置' }))
+    await waitFor(() => expect(group.getAllByText('131,072 token').length).toBe(2))
+    await user.click(group.getByRole('button', { name: /^省资源/ }))
+    await user.click(button('自定义'))
+    expect(await screen.findByRole('heading', { level: 1, name: '自定义部署' })).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('仓库名').value).toBe('Qwen/Qwen3-8B')
+    expect(screen.getByLabelText<HTMLInputElement>('显存预算').value).toBe('19Gi')
+    expect(args()).toBe('--max-model-len=8192')
+    expect(await screen.findByText(/和“长文档”不同的：上下文长度/)).toBeTruthy()
+    await user.click(button('还原'))
+    expect(args()).toBe('--max-model-len=131072')
+  })
+  it('放不下时说明差多少，给出同系列放得下的，也能照样自定义', async () => {
+    openApp('zhang', '#/deploy?source=modelscope&model=Qwen%2FQwen3-235B-A22B')
+    expect(await screen.findByText(/放不下：约需/)).toBeTruthy()
+    expect(screen.getAllByRole('link', { name: '换成这个' })[0]?.getAttribute('href')).toBe('#/deploy?source=modelscope&model=Qwen%2FQwen3-8B')
+    expect(screen.queryByRole('button', { name: '部署' })).toBeNull()
+    await userEvent.setup().click(button('仍然自定义部署'))
+    expect(await screen.findByLabelText<HTMLInputElement>('仓库名').then((x) => x.value)).toBe('Qwen/Qwen3-235B-A22B')
+  })
+  it('地址里没有模型时回到模型广场', async () => {
+    openApp('zhang', '#/deploy')
+    expect(await screen.findByRole('link', { name: '去模型广场选一个' })).toBeTruthy()
+  })
+})
+
+describe('自定义表单', () => {
+  const open = async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/deploy-new?source=modelscope&model=org%2Fprivate-x')
+    await screen.findByRole('heading', { level: 1, name: '自定义部署' })
+    await screen.findByLabelText('上下文长度')
+    return user
+  }
+  it('表单和文本框双向同步，预设能换', async () => {
+    const user = await open()
+    await user.type(screen.getByLabelText('上下文长度'), '4096')
+    expect(args()).toBe('--max-model-len=4096')
+    await user.type(screen.getByRole('textbox', { name: '启动参数' }), '\n--max-num-seqs 7')
+    expect(screen.getByLabelText<HTMLInputElement>('最大并发请求').value).toBe('7')
+    await user.click(await screen.findByRole('button', { name: /^低延迟/ }))
+    expect(args().split('\n')).toEqual(['--max-model-len=16384', '--max-num-seqs=16', '--performance-mode=interactivity'])
+    await choose(user, screen.getByRole('combobox', { name: '性能侧重' }), '高吞吐')
+    expect(args()).toContain('--performance-mode=throughput')
+  })
+  it('共享一张卡时不显示显存占比；换引擎时换参数名并说明；没有 params 的引擎只有文本框', async () => {
+    const user = await open()
+    expect(screen.getByLabelText('显存占比')).toBeTruthy()
+    await user.click(button('和其他副本共享一张卡'))
+    expect(screen.queryByLabelText('显存占比')).toBeNull()
+    await user.click(await screen.findByRole('button', { name: /^低延迟/ }))
+    await user.click(button(/^SGLang/))
+    await waitFor(() => expect(args().split('\n')).toEqual(['--context-length=16384', '--max-running-requests=16']))
+    expect(screen.getByText(/性能侧重没有带过来/)).toBeTruthy()
+    await user.click(button(/^自定义你自己的镜像/))
+    await waitFor(() => expect(screen.queryByLabelText('上下文长度')).toBeNull())
+    expect(screen.getByRole('textbox', { name: '启动参数' })).toBeTruthy()
+  })
+})
+
+describe('复制部署', () => {
+  it('从列表复制：名字不重复，其余照旧，能以权重 0 加进原来的服务', async () => {
+    const user = userEvent.setup()
+    const from = server.mock.state.deployments.find((d) => d.name === 'qwen4-35b-a3b')
+    if (from) from.spec.settings = { httpsProxy: 'http://proxy:1' }
+    openApp('zhang', '#/deployments')
+    await rowAction(user, 'qwen4-35b-a3b', '复制')
+    expect(await screen.findByRole('heading', { level: 1, name: '复制 qwen4-35b-a3b' })).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('部署名').value).toBe('qwen4-35b-a3b-2')
+    await user.click(screen.getByRole('checkbox', { name: /也加进服务 qwen4，/ }))
+    await user.clear(screen.getByLabelText(/^服务名/))
+    await user.click(button('创建部署'))
+    await waitFor(() => expect(location.hash).toBe('#/deployments/qwen4-35b-a3b-2'))
+    const made = server.mock.state.deployments.find((d) => d.name === 'qwen4-35b-a3b-2')
+    expect(made?.spec.settings).toEqual({ httpsProxy: 'http://proxy:1' }) // 表单没有的字段也带过来
+    expect(made?.spec.args).toEqual(from?.spec.args)
+    expect(writes().map((c) => [c.method, c.path])).toEqual([['POST', '/deployments'], ['PUT', '/services/qwen4']])
+    expect(server.mock.state.services.find((s) => s.name === 'qwen4')?.spec.targets).toContainEqual({ deployment: 'qwen4-35b-a3b-2', weight: 0 })
+  })
+  it('从旧修订复制，用的是那份修订的配置', async () => {
+    openApp('zhang', '#/deployments/glm-5.3-flash/revisions')
+    await userEvent.setup().click((await panel('修订记录')).getByRole('link', { name: '复制成新部署' }))
+    await screen.findByRole('heading', { level: 1, name: '复制 glm-5.3-flash' })
+    expect(args()).toBe('--max-model-len=16384')
+  })
+})
+
+it('已缓存和导入的模型有“部署”按钮，来源和版本带过去', async () => {
+  openApp('zhang', '#/models')
+  const line = (await screen.findByRole('link', { name: 'corp/finance-llm' })).closest('tr') as HTMLElement
+  expect(within(line).getByRole('link', { name: '部署' }).getAttribute('href')).toBe('#/deploy?source=imported&model=corp%2Ffinance-llm&revision=v3')
+  location.hash = '#/models/m8'
+  expect(await screen.findByRole('link', { name: '部署' })).toBeTruthy()
+})
+
+it('刚就绪的部署给出体验、调用代码、新建密钥；有请求以后不再显示', async () => {
+  const user = userEvent.setup()
+  const d = server.mock.state.deployments.find((x) => x.name === 'qwen4-35b-a3b')
+  const s = server.mock.state.services.find((x) => x.name === 'qwen4')
+  Object.assign(d ?? {}, { revision: 1, createdAt: new Date().toISOString() })
+  Object.assign(s ?? {}, { requestsPerMinute: 0 })
+  openApp('admin', '#/deployments/qwen4-35b-a3b')
+  expect(await screen.findByRole('heading', { name: '已就绪，可以调用了' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: '去体验' }).getAttribute('href')).toBe('#/playground?service=qwen4')
+  expect(screen.getByRole('link', { name: '新建密钥' }).getAttribute('href')).toBe('#/keys')
+  await user.click(button('调用代码'))
+  expect((await screen.findByRole('dialog')).textContent).toContain('chat/completions')
+  await user.keyboard('{Escape}')
+  Object.assign(s ?? {}, { requestsPerMinute: 12 })
+  location.hash = '#/overview'
+  await screen.findByRole('heading', { level: 1, name: /件事/ })
+  location.hash = '#/deployments/qwen4-35b-a3b'
+  await screen.findByRole('heading', { level: 1, name: /qwen4-35b-a3b/ })
+  await waitFor(() => expect(screen.queryByRole('heading', { name: '已就绪，可以调用了' })).toBeNull())
+})

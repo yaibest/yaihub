@@ -55,7 +55,7 @@ function Playground({ services, initial }: { services: readonly Service[]; initi
               {mode === 'asr' && <Asr key={service.name} model={service.name} />}
               {mode === 'tts' && <Tts key={service.name} model={service.name} project={service.project} onInput={setInput} />}
             </>
-          ) : <Empty>还没有{MODES.find(([m]) => m === mode)?.[1]}类的服务。<a href={href('deploy-new')}>新建部署</a></Empty>}
+          ) : <Empty>还没有{MODES.find(([m]) => m === mode)?.[1]}类的服务。<a href={href('hub')}>新建部署</a></Empty>}
         </Panel>
         {service && (
           <Panel title="同样的请求，用代码调用" actions={<Segmented label="语言" value={language} options={[['curl', 'curl'], ['python', 'Python']]} onChange={setLanguage} />}>

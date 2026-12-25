@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Plus, Server, Upload } from 'lucide-react'
+import { Plus, Rocket, Server, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
 import { useDeployments, useModels, useNodes, useSecrets } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { CacheAction, CacheEntry, ModelVersion, Node } from '../api/types.ts'
 import { bytes, duration, shortHash, sourceLabel } from '../lib/format.ts'
+import { deployHref } from '../lib/hub.ts'
 import { go, href } from '../lib/router.ts'
 import { toLines } from '../lib/text.ts'
-import { Ago, Btn, Callout, DeploymentName, Empty, Load, Meter, Note, PageHead, Panel, Segmented } from '../ui/basic.tsx'
+import { Ago, Btn, Callout, DeploymentName, Empty, LinkBtn, Load, Meter, Note, PageHead, Panel, Segmented } from '../ui/basic.tsx'
 import { Check, Choices, Field, FieldGroup, Input, Search, Select, Textarea, Toolbar, useSearch } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { cacheStatus, OK, Status, StatusIcon, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
+import { ModelTabs } from './Hub.tsx'
 
 const ACTIVE = new Set<CacheEntry['state']>(['queued', 'downloading', 'verifying', 'failed'])
 
@@ -40,6 +42,9 @@ export function CacheProgress({ cache }: { cache: CacheEntry }) {
   return <span className="small muted">{cache.verifiedAt ? <>完整，<Ago at={cache.verifiedAt} />校验过</> : '—'}</span>
 }
 
+/** 来源、仓库名和版本直接带过去，不用重填。 */
+const modelDeployHref = (m: ModelVersion) => deployHref({ source: m.source, id: m.name, revision: m.revision })
+
 export function ModelsPage() {
   const query = useModels()
   const [open, setOpen] = useState<'add' | 'import'>()
@@ -55,6 +60,7 @@ export function ModelsPage() {
             <PageHead
               title={items.length ? `${items.length} 个模型版本，缓存共 ${bytes(total)}` : '模型'}
               sub="模型按提交版本缓存在各节点，文件逐个校验过。每个部署在运行节点之外默认再保留 1 份热备缓存，节点故障时替代副本可以跳过下载。"
+              tabs={<ModelTabs current="models" />}
             >
               <Btn icon={Upload} need="model.write" onClick={() => setOpen('import')}>导入本地模型</Btn>
               <Btn icon={Plus} kind="primary" need="model.write" onClick={() => setOpen('add')}>添加模型</Btn>
@@ -70,7 +76,7 @@ export function ModelsPage() {
               </Panel>
             )}
             {items.length > 0 && <Toolbar><Search label="搜索模型、节点" /></Toolbar>}
-            <ListTable items={items.filter((m) => match(m.name, m.revision, ...m.caches.map((c) => c.node)))} unit="个模型版本" empty={items.length ? '没有符合条件的模型' : '还没有模型。部署时会自动下载，也可以提前添加。'} head={<tr><th>模型</th><th className="num">大小</th><th>缓存位置</th><th>热备</th><th>被使用</th></tr>}>
+            <ListTable items={items.filter((m) => match(m.name, m.revision, ...m.caches.map((c) => c.node)))} unit="个模型版本" empty={items.length ? '没有符合条件的模型' : '还没有模型。部署时会自动下载，也可以提前添加。'} head={<tr><th>模型</th><th className="num">大小</th><th>缓存位置</th><th>热备</th><th>被使用</th><th><span className="sr-only">操作</span></th></tr>}>
               {(m) => (
                 <tr key={m.id} className="click" onClick={(e) => !(e.target as Element).closest('a') && go(href('models', m.id))}>
                   <td><a className="entity" href={href('models', m.id)}>{m.name}</a><div className="small muted nowrap"><span className="tag">{sourceLabel(m.source)}</span> <span className="mono">{shortHash(m.revision)}</span></div></td>
@@ -78,6 +84,7 @@ export function ModelsPage() {
                   <td><div className="row gap-1.5!">{m.caches.map((c) => { const info = cacheStatus(c); return <span className="tag" key={c.node}><StatusIcon info={info} size={14} />{c.node} {info.text}</span> })}{m.caches.length === 0 && <span className="muted small">没有缓存</span>}</div></td>
                   <td><Standby model={m} /></td>
                   <td className="small">{m.usedBy?.length ? m.usedBy.map((name) => <div key={name}><a href={href('deployments', name)}>{name}</a></div>) : <span className="muted">无</span>}</td>
+                  <td className="nowrap text-right"><LinkBtn small to={modelDeployHref(m)} need="deployment.write">部署</LinkBtn></td>
                 </tr>
               )}
             </ListTable>
@@ -154,6 +161,7 @@ export function ModelPage({ id }: { id: string }) {
                 ['热备', <Standby key="s" model={m} />],
               ]}
             >
+              <LinkBtn kind="primary" icon={Rocket} to={modelDeployHref(m)} need="deployment.write">部署</LinkBtn>
               <Btn icon={Server} need="model.write" onClick={() => setWarm(true)}>预热到节点</Btn>
               <Btn need="model.write" disabled={complete.length === 0} onClick={verifyAll}>重新校验</Btn>
               <Btn kind="danger" need="model.write" disabled={used} title={used ? '有部署在使用，不能删除' : undefined} onClick={remove}>删除</Btn>

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+// 把推荐的配置带进自定义表单。只放在内存里：刷新后没有了，退回到只带模型。
+import type { DeploymentInput } from '../api/types.ts'
+
+export interface Draft {
+  input: DeploymentInput
+  preset?: string
+  service?: string
+}
+let last: { id: string; draft: Draft } | undefined
+let count = 0
+
+/** 返回写进地址的编号。 */
+export function saveDraft(draft: Draft): string {
+  last = { id: String(++count), draft }
+  return last.id
+}
+export const readDraft = (id: string | null): Draft | undefined => (id && last?.id === id ? last.draft : undefined)

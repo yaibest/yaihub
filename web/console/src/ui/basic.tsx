@@ -190,7 +190,7 @@ export async function copy(text: string): Promise<void> {
 export function Code({ text, fixed }: { text: string; fixed?: boolean }) {
   return (
     <div className="code">
-      <pre className={fixed ? 'fixed' : undefined}>{text}</pre>
+      <pre className={fixed ? 'capped' : undefined}>{text}</pre>
       <Btn small icon={Copy} onClick={() => copy(text)}>复制</Btn>
     </div>
   )
