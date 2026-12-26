@@ -17,6 +17,7 @@ import (
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/bench"
+	"github.com/yaibest/yaihub/internal/node/launch"
 	"github.com/yaibest/yaihub/internal/testdb"
 	"github.com/yaibest/yaihub/test/fake-engine/engine"
 	"github.com/yaibest/yaihub/test/simnode"
@@ -158,6 +159,59 @@ func benchCluster(t *testing.T, replicas int) (*cluster, *loadTool) {
 		return len(ns) == 2 && ns[0].State == api.NodeOnline && ns[1].State == api.NodeOnline
 	})
 	return c, tool
+}
+
+// 压测镜像有好几 GB：优先用已有镜像的节点，不往磁盘快满的节点上拉。
+func TestBenchmarkNode(t *testing.T) {
+	t.Parallel()
+	tools, err := bench.Tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := tools[0].Image
+	for name, x := range map[string]struct {
+		free int64
+		have bool
+		want string
+	}{
+		"磁盘快满就不用": {100 << 30, false, "gpu-01"},
+		"已有镜像照样用": {100 << 30, true, "gpu-02"},
+		"磁盘够就用":   {900 << 30, false, "gpu-02"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCluster(t, nil)
+			tool := newLoadTool()
+			var have []api.ImageEntry
+			if x.have {
+				full, err := launch.Normalize(image)
+				if err != nil {
+					t.Fatal(err)
+				}
+				have = []api.ImageEntry{{Ref: full}}
+			}
+			c.node(simnode.Config{Name: "gpu-01", Devices: 1, Command: tool.command})
+			c.node(simnode.Config{Name: "gpu-02", Devices: 1, Command: tool.command, Disk: 1 << 40, DiskFree: x.free, Images: have})
+			var w *World
+			eventually(t, 5*time.Second, "两台节点在线，盘点已上报", func() bool {
+				var err error
+				if w, err = c.s.loadWorld(t.Context(), c.s.db); err != nil {
+					t.Fatal(err)
+				}
+				for _, n := range w.Nodes {
+					if n.State != api.NodeOnline || n.Inventory.Disk.TotalBytes == 0 {
+						return false
+					}
+				}
+				return len(w.Nodes) == 2
+			})
+			under := &Replica{Members: []*Member{{Node: "gpu-01"}}}
+			got, _, err := c.s.prepareBench(t.Context(), w, &benchRun{id: "x", doc: api.Benchmark{Id: "x"}}, &bench.Tool{Image: image}, nil, []*Replica{under}, []string{"http://gw"})
+			if err != nil || got != x.want {
+				t.Errorf("用了 %q，应为 %q：%v", got, x.want, err)
+			}
+		})
+	}
 }
 
 func (c *cluster) bench(id string) (b api.Benchmark) {

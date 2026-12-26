@@ -76,3 +76,36 @@ func TestStandbyCache(t *testing.T) {
 	c.admin.ok("PUT", "/deployments/demo", api.DeploymentInput{Name: "demo", Replicas: ptr(1), Spec: sp, Version: d.Version}, nil)
 	eventually(t, 20*time.Second, "按部署的设置备两台", func() bool { return online() == 3 })
 }
+
+// 磁盘快满的节点不新增热备；副本重新启动时，已有的热备留着，不会清掉又重新下载。
+func TestStandbyKeepsDisk(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.fakeEngine()
+	c.node(simnode.Config{Name: "gpu-01", Devices: 1})
+	c.node(simnode.Config{Name: "gpu-02", Devices: 1, Disk: 1 << 40, DiskFree: 100 << 30}) // 用了九成
+	sp := localSpec()
+	sp.Model = api.ModelRef{Source: api.SourceHuggingFace, Id: "o/m", Revision: strings.Repeat("a", 40)}
+	wants := func() (n int) {
+		if err := c.s.db.QueryRow(t.Context(), `SELECT count(*) FROM cache_wants WHERE reason='standby'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	c.admin.ok("POST", "/nodes/gpu-02/actions", map[string]any{"action": "cordon"}, nil)
+	c.admin.ok("POST", "/deployments", api.DeploymentInput{Name: "demo", Replicas: ptr(1), Spec: sp}, nil)
+	c.waitState("demo", api.DepRunning)
+	time.Sleep(500 * time.Millisecond)
+	if n := wants(); n != 0 {
+		t.Fatalf("磁盘快满的节点不应当做热备，实际 %d 台", n)
+	}
+	c.node(simnode.Config{Name: "gpu-03", Devices: 1})
+	eventually(t, 10*time.Second, "磁盘够的节点做热备", func() bool { return wants() == 1 })
+	c.admin.ok("POST", "/deployments/demo/replicas/"+c.replicas("demo")[0].Id+"/restart", nil, nil)
+	for range 40 { // 重启期间每 50 毫秒看一次
+		if wants() != 1 {
+			t.Fatal("副本重启时热备被取消了")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

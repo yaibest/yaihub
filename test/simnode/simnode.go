@@ -45,6 +45,8 @@ type Config struct {
 	OtherMemory             map[int]int64 // 卡的编号 → 平台外占用；随指标上报
 	ReplicaPorts, DistPorts string        // 加入时指定的端口区间
 	Disk                    int64
+	DiskFree                int64                                               // 默认是 Disk 的四分之三
+	Images                  []api.ImageEntry                                    // 本地已有的镜像
 	Engine                  func(*engine.Config)                                // 调整进程内假引擎的参数
 	Command                 func(typ string, args []byte) (data any, err error) // 处理模拟节点不认识的指令，例如压测
 }
@@ -93,6 +95,9 @@ func Join(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	if cfg.Disk == 0 {
 		cfg.Disk = 4 << 40
+	}
+	if cfg.DiskFree == 0 {
+		cfg.DiskFree = cfg.Disk / 4 * 3
 	}
 	csr, keyPEM, err := pki.NewCSR(cfg.Name)
 	if err != nil {
@@ -528,7 +533,7 @@ func (n *Node) reports() (*pb.InventoryReport, *pb.CacheReport, *pb.StatusReport
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	inv, _ := json.Marshal(api.Inventory{Hostname: n.cfg.Name, CpuCores: 64, MemoryBytes: 512 << 30, DriverVersion: "580.0", MaxCuda: "13.4", DockerVersion: "29.0", Arch: "amd64",
-		Disk: api.Disk{Path: "/var/lib/yaihub", TotalBytes: n.cfg.Disk, FreeBytes: n.cfg.Disk * 3 / 4}})
+		Disk: api.Disk{Path: "/var/lib/yaihub", TotalBytes: n.cfg.Disk, FreeBytes: n.cfg.DiskFree}})
 	devs, _ := json.Marshal(n.devices)
 	es := []api.CacheEntry{}
 	c := &pb.CacheReport{}
@@ -550,7 +555,8 @@ func (n *Node) reports() (*pb.InventoryReport, *pb.CacheReport, *pb.StatusReport
 		x := proto.Clone(n.members[k].Status).(*pb.MemberStatus)
 		s.Members = append(s.Members, x)
 	}
-	return &pb.InventoryReport{InventoryJson: inv, DevicesJson: devs, DataAddress: n.cfg.Address, ImagesJson: []byte("[]")}, c, s
+	images, _ := json.Marshal(slices.Concat([]api.ImageEntry{}, n.cfg.Images))
+	return &pb.InventoryReport{InventoryJson: inv, DevicesJson: devs, DataAddress: n.cfg.Address, ImagesJson: images}, c, s
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -213,7 +213,7 @@ func (s *Server) planStandby(w *World, wants []cacheWant, running map[string]map
 		delete(have, d.Name)
 		v := d.Revisions[d.Revision]
 		n := 0
-		if v != nil && v.ModelID != "" && !d.Deleting && d.Want > 0 && len(running[v.ModelID]) > 0 {
+		if v != nil && v.ModelID != "" && !d.Deleting && d.Want > 0 {
 			env, _ := s.effective(nil, &v.Spec)
 			n = deref(env.StandbyCaches)
 			if v.Spec.StandbyCaches != nil {
@@ -233,12 +233,14 @@ func (s *Server) planStandby(w *World, wants []cacheWant, running map[string]map
 				drop(x)
 			}
 		}
-		if len(chosen) >= n {
+		// 副本重启、重新调度时会有一会儿没有节点在运行：这时不新增，但已有的留着，免得清掉后又重新下载。
+		if len(chosen) >= n || len(running[v.ModelID]) == 0 {
 			continue
 		}
 		var cand []string
 		for _, name := range catalog.SortedKeys(w.Nodes) {
-			if !chosen[name] && usable(name) {
+			// 磁盘快满的节点不新增热备：刚下载完就要清理别的缓存，来回折腾。
+			if !chosen[name] && usable(name) && (state[v.ModelID][name] == api.CacheComplete || !s.diskTight(w.Nodes[name])) {
 				cand = append(cand, name)
 			}
 		}
@@ -265,6 +267,13 @@ func (s *Server) planStandby(w *World, wants []cacheWant, running map[string]map
 		}
 	}
 	return keep
+}
+
+// diskTight 表示节点放模型的磁盘已超过高水位。
+func (s *Server) diskTight(n *Node) bool {
+	env, _ := s.effective(n, nil)
+	d := n.Inventory.Disk
+	return d.TotalBytes > 0 && (d.TotalBytes-d.FreeBytes)*100 > d.TotalBytes*int64(env.CacheHighWatermark)
 }
 
 // matches 判断节点以后能不能运行这个修订：标签满足，且有合适的卡，不管现在是否空闲。

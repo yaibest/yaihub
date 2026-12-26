@@ -39,12 +39,12 @@
 
 | 编号 | 状态 | 怎么验证的 | 还差什么 |
 |---|---|---|---|
-| 1A-A1 | 进行中 | `make build`；`tools/check-license.sh`；CI 配置在 `.github/workflows/ci.yml` | 还没有远程仓库，CI 没有真正运行过 |
-| 1A-A2 | 进行中 | OpenAPI、proto 覆盖全部资源；`make check-generate` | CI 没有真正运行过 |
+| 1A-A1 | 完成 | `make build`；`tools/check-license.sh`；CI（`.github/workflows/ci.yml`）在每个 PR 和主干上运行，PR #1、#2 都是检查全过后合并 | — |
+| 1A-A2 | 完成 | OpenAPI、proto 覆盖全部资源；`make check-generate`，CI 在每个 PR 上检查 | — |
 | 1A-A3 | 进行中 | 每种模拟行为 → `TestEnvironment`、`TestFailures`、`TestFailTimesAndUntil`、`TestLifecycle`、`TestHangAndQueue`；参数和端口错误 → `TestUnknownArgument`、`TestPortInUse`；五类接口 → `TestEndpoints`、`TestRealtime`；指标名和日志标志 → `TestLifecycle` 按引擎目录逐个核对 | 依据是 vLLM v0.35.0 的 CPU 镜像和源码，没有和显卡版对过 |
 | 1A-A4 | 完成 | 盘点、健康、指标、分配，任意数量和拓扑，注入 Xid、ECC、掉卡、超时、崩溃 → `TestFakePlugin` | — |
 | 1A-A5 | 完成 | `make dev` 起停整套环境，端到端测试每次都用它；说明在 `docs/dev/README.md` | — |
-| 1A-A6 | 进行中 | `test/e2e`：起停环境、提交 YAML、发请求、注入故障 | 合并到主干时自动运行已写进 CI，没有真正运行过 |
+| 1A-A6 | 完成 | `test/e2e`：起停环境、提交 YAML、发请求、注入故障；PR #2 合并后在主干自动运行并通过 | — |
 | 1A-B1 | 完成 | `TestMigrateUpDownUp`；表结构见 `internal/store/migrations` | — |
 | 1A-B2 | 完成 | `TestEndToEnd`、`TestOptimisticLock` | — |
 | 1A-B3 | 完成 | `TestCLI`：先显示差异、确认后执行、重复提交无变化；`TestE2EFlow` | — |
@@ -136,7 +136,7 @@
 | 1B-10 | 完成 | 推送重试：`TestNearLimitAndWebhook`、`TestChannelsDeliverAndRetry`；日志轮转见 verify-main<br>webhook 重试：`TestNearLimitAndWebhook`、`TestChannelsDeliverAndRetry`；日志轮转写在 compose 和节点启动命令里 | — |
 | 1B-11 | 进行中 | 策略见 [版本兼容](../dev/compatibility.md)；`TestMigrateFromPhase1` | 0.1.0 之前没有“上一版”，组合测试从 0.2.0 开始才有意义 |
 | 1B-12 | 完成 | 四页能打开；审计日志服务端分页 → 服务端 `TestEndToEnd`、页面 `lists.test.tsx`；导出 CSV；按角色禁用：“角色”两条、`lib.test.ts` 权限表 | 用户的创建、停用没有页面测试，服务端有 |
-| 1B-13 | 进行中 | `tools/scan.sh` 生成 SBOM 并扫描，见 [漏洞记录](../dev/vulnerabilities.md) | 还没有发过版 |
+| 1B-13 | 进行中 | `tools/scan.sh` 生成 SBOM 并扫描，见 [漏洞记录](../dev/vulnerabilities.md) | 发版已跑通一次（v0.1.0-rc.1），还没有正式版 |
 | 1B-14 | 完成 | 见下方“规模测试” | 网关 p99 见 1A-I10 |
 | 1B-15 | 进行中 | [威胁模型](../dev/threat-model.md)，五类风险各有测试或措施 | 等项目负责人评审 |
 | 1B-16 | 待开始 | — | 等项目负责人确认 |

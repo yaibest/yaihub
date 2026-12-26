@@ -692,6 +692,7 @@ func TestNodeLossMigratesReplicas(t *testing.T) {
 	eventually(t, 5*time.Second, "可以调用", func() bool { code, _ := c.chat(key.Key, "svc"); return code == 200 })
 	dead := c.replicas("demo")[0].Members[0].Node
 	nodes[dead].Kill()
+	time.Sleep(200 * time.Millisecond) // 让网关发现空闲连接已断开；正好在断开的瞬间发出的请求可能已执行，按设计不重发
 	// 引擎已经没了：网关自己换到另一个副本，调用方看不到错误。
 	for range 20 {
 		if code, b := c.chat(key.Key, "svc"); code != 200 {
