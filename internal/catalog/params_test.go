@@ -93,3 +93,73 @@ func TestCheckParams(t *testing.T) {
 		}
 	}
 }
+
+// 每组只改一个参数：并发、单批 token 数取现在的值两边最近的，性能侧重只试高吞吐。
+func TestTuneCandidates(t *testing.T) { // 2-H10
+	for _, c := range []struct {
+		engine string
+		args   []string
+		want   string
+	}{
+		{"vllm", nil, "最大并发请求 64 | 最大并发请求 256 | 单批 token 数 16384 | 单批 token 数 65536 | 性能侧重 高吞吐"},
+		{"vllm", []string{"--max-num-seqs", "64", "--performance-mode=throughput"}, "最大并发请求 16 | 最大并发请求 256 | 单批 token 数 16384 | 单批 token 数 65536"},
+		{"vllm", []string{"--max-num-seqs=16", "--max-num-batched-tokens=65536"}, "最大并发请求 64 | 单批 token 数 16384 | 单批 token 数 131072 | 性能侧重 高吞吐"},
+		{"vllm", []string{"--max_num_seqs=8", "--max-num-seqs=1000"}, "最大并发请求 256 | 最大并发请求 2000 | 单批 token 数 16384 | 单批 token 数 65536 | 性能侧重 高吞吐"},
+		{"sglang", nil, "最大并发请求 64 | 最大并发请求 256 | 单批 token 数 16384 | 单批 token 数 65536"},
+		{"vllm-omni", nil, ""},
+	} {
+		got := TuneCandidates(builtin(t, c.engine), c.args)
+		if len(got) == 0 || got[0].Title != "现在的配置" || len(got) > MaxTuning {
+			t.Fatalf("%s %v：第一组应是现在的配置：%+v", c.engine, c.args, got)
+		}
+		var titles []string
+		for _, x := range got[1:] {
+			titles = append(titles, x.Title)
+			if len(x.Values) != 1 {
+				t.Errorf("%s 不止改了一个参数：%v", x.Title, x.Values)
+			}
+		}
+		if s := strings.Join(titles, " | "); s != c.want {
+			t.Errorf("%s %v：\n得到 %s\n应为 %s", c.engine, c.args, s, c.want)
+		}
+	}
+}
+
+func TestSetParams(t *testing.T) { // 2-H10
+	ev := builtin(t, "vllm")
+	for _, c := range []struct {
+		args          []string
+		values        map[string]string
+		want, skipped string
+	}{
+		{[]string{"--max-num-seqs", "64", "--foo", "a", "b"}, map[string]string{"max_concurrency": "16"}, "--foo a b --max-num-seqs=16", ""},
+		{[]string{"--max_num_seqs=8", "--foo", "--max-num-seqs=9"}, map[string]string{"max_concurrency": "16"}, "--foo --max-num-seqs=16", ""},
+		{[]string{"--performance-mode=interactivity"}, map[string]string{"performance_mode": "throughput"}, "--performance-mode=throughput", ""},
+		{[]string{"--no-enable-prefix-caching", "--foo"}, map[string]string{"prefix_cache": "true"}, "--foo", ""},
+		{[]string{"--foo"}, nil, "--foo", ""},
+		{nil, map[string]string{"warp": "9"}, "", "warp"},
+	} {
+		before := slices.Clone(c.args)
+		out, skipped := SetParams(ev, c.args, c.values)
+		if strings.Join(out, " ") != c.want || strings.Join(skipped, " ") != c.skipped {
+			t.Errorf("%v %v：得到 %v，跳过 %v", c.args, c.values, out, skipped)
+		}
+		if !slices.Equal(before, c.args) {
+			t.Errorf("改动了传入的参数：%v", c.args)
+		}
+	}
+	for _, c := range []struct {
+		key, want string
+		args      []string
+	}{
+		{"max_concurrency", "9", []string{"--max_num_seqs=8", "--max-num-seqs", "9"}},
+		{"max_concurrency", "", []string{"--foo"}},
+		{"performance_mode", "low_latency", []string{"--performance-mode=interactivity"}},
+		{"prefix_cache", "false", []string{"--no-enable-prefix-caching"}},
+	} {
+		i := slices.IndexFunc(ev.Params, func(p api.EngineParam) bool { return p.Key == c.key })
+		if got := ReadParam(ev, c.args, &ev.Params[i]); got != c.want {
+			t.Errorf("%s %v 读成 %q，应为 %q", c.key, c.args, got, c.want)
+		}
+	}
+}

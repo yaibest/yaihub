@@ -193,6 +193,7 @@ var permissions = map[string]api.Role{
 	"GET /deployments/{name}/replicas": api.RoleViewer, "POST /deployments/{name}/replicas/{id}/restart": api.RoleOperator,
 	"GET /deployments/{name}/logs": api.RoleViewer, "GET /deployments/{name}/metrics": api.RoleViewer,
 	"GET /benchmarks": api.RoleViewer, "POST /benchmarks": api.RoleOperator, "GET /benchmarks/{id}": api.RoleViewer, "DELETE /benchmarks/{id}": api.RoleOperator, "POST /benchmarks/{id}/cancel": api.RoleOperator,
+	"GET /tunings": api.RoleViewer, "POST /tunings": api.RoleOperator, "GET /tunings/{id}": api.RoleViewer, "DELETE /tunings/{id}": api.RoleOperator, "POST /tunings/{id}/cancel": api.RoleOperator, "POST /tunings/{id}/apply": api.RoleOperator,
 	"GET /deployments/{name}/capacity": api.RoleViewer, "GET /capacity-profiles": api.RoleViewer, "GET /recipes": api.RoleViewer, "GET /presets": api.RoleViewer, "POST /presets": api.RoleOperator, "PUT /presets/{name}": api.RoleOperator, "DELETE /presets/{name}": api.RoleOperator,
 	"GET /hub/models": api.RoleViewer, "POST /deployments/recommend": api.RoleOperator, "POST /deployments/import-command": api.RoleOperator,
 	"GET /services": api.RoleViewer, "POST /services": api.RoleOperator, "GET /services/{name}": api.RoleViewer, "PUT /services/{name}": api.RoleOperator, "DELETE /services/{name}": api.RoleOperator,

@@ -73,6 +73,7 @@ var projectObjects = []struct{ path, param, what, query string }{
 	{"/voices/{name}", "name", "音色", `SELECT project FROM voices WHERE lower(name)=lower($1)`},
 	{"/presets/{name}", "name", "预设", `SELECT project FROM presets WHERE name=$1`},
 	{"/benchmarks/{id}", "id", "压测", `SELECT ` + benchProject + ` FROM benchmarks b WHERE id=$1`},
+	{"/tunings/{id}", "id", "调优", `SELECT ` + tuneProject + ` FROM tunings t WHERE id=$1`},
 	{"/projects/{name}", "name", "项目", `SELECT name FROM projects WHERE name=$1`},
 }
 

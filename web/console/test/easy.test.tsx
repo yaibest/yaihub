@@ -8,7 +8,7 @@ import type { EngineParam, EngineVersion } from '../src/api/types.ts'
 import { freeName } from '../src/lib/deploymentForm.ts'
 import { parseModel } from '../src/lib/hub.ts'
 import { applyPreset, changedFrom, fromBudget, presetsFor, rangeHint, readParam, switchEngine, toPreset, writeParam } from '../src/lib/params.ts'
-import { choose, openApp, panel, rowAction, useMockServer } from './helpers.tsx'
+import { choose, confirmBox, openApp, panel, rowAction, useMockServer } from './helpers.tsx'
 
 const vllm = PARAMS.vllm as EngineVersion['spec']
 const sglang = PARAMS.sglang as EngineVersion['spec']
@@ -349,4 +349,55 @@ it('刚就绪的部署给出体验、调用代码、新建密钥；有请求以�
   location.hash = '#/deployments/qwen4-35b-a3b'
   await screen.findByRole('heading', { level: 1, name: /qwen4-35b-a3b/ })
   await waitFor(() => expect(screen.queryByRole('heading', { name: '已就绪，可以调用了' })).toBeNull())
+})
+
+describe('自动调优', () => {
+  it('先看计划、去掉不想试的，开始后看进度，停止后结果还在', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/deployments/qwen4-35b-a3b/capacity')
+    await user.click((await panel('自动调优')).getByRole('button', { name: '自动调优' }))
+    const box = within(await screen.findByRole('dialog', { name: '自动调优 qwen4-35b-a3b' }))
+    expect(await box.findByText('36 分钟')).toBeTruthy()
+    expect(box.getByText(/占用 gpu-02 上的 2 张卡/)).toBeTruthy()
+    await user.click(box.getByRole('checkbox', { name: '最大并发请求 16' }))
+    expect(box.getByText('27 分钟')).toBeTruthy()
+    await user.click(box.getByRole('button', { name: '开始' }))
+    await waitFor(() => expect(location.hash).toMatch(/^#\/tune\/t/))
+    const sent = writes().map((c) => c.body as { candidates?: { title: string }[] }).find((b) => b.candidates)
+    expect(sent?.candidates?.map((c) => c.title)).toEqual(['现在的配置', '最大并发请求 256', '单批 token 数 16384'])
+    expect(await screen.findByText('第 1 组，共 3 组：现在的配置')).toBeTruthy()
+    await user.click(button('停止'))
+    await user.click((await confirmBox('停止调优？')).getByRole('button', { name: '停止' }))
+    expect((await screen.findAllByText('没有试')).length).toBe(3)
+  })
+  it('看各组对比，把推荐的一组用上；部署又改过时说明原因', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/tune/t1')
+    expect(await screen.findByRole('heading', { name: /推荐“单批 token 数 16384”，吞吐比现在多 18%/ })).toBeTruthy()
+    expect(screen.getByText('启动失败：显存不足。CUDA out of memory')).toBeTruthy()
+    expect(screen.getByText('+18%')).toBeTruthy()
+    const use = async () => {
+      await user.click(await screen.findByRole('button', { name: '用这组' })) // 只有测出结果、又不是现在的配置才有
+      await user.click((await confirmBox('把“单批 token 数 16384”用到 qwen4-35b-a3b 上？')).getByRole('button', { name: '用这组' }))
+    }
+    await use()
+    await waitFor(() => expect(location.hash).toBe('#/deployments/qwen4-35b-a3b'))
+    expect(server.mock.state.deployments.find((d) => d.name === 'qwen4-35b-a3b')?.spec.args).toContain('--max-num-batched-tokens=16384')
+    location.hash = '#/tune/t1'
+    await use()
+    expect(await screen.findByText(/在调优之后又改过/)).toBeTruthy()
+  })
+  it('没有空闲的卡时说明原因，不能开始；只读用户不能调优', async () => {
+    const user = userEvent.setup()
+    const d = server.mock.state.deployments.find((x) => x.name === 'qwen4-35b-a3b')
+    if (d) d.state = 'waiting'
+    const { unmount } = openApp('zhang', '#/deployments/qwen4-35b-a3b/capacity')
+    await user.click((await panel('自动调优')).getByRole('button', { name: '自动调优' }))
+    const box = within(await screen.findByRole('dialog', { name: '自动调优 qwen4-35b-a3b' }))
+    expect(await box.findByText(/现在不能开始/)).toBeTruthy()
+    expect(box.getByRole<HTMLButtonElement>('button', { name: '开始' }).disabled).toBe(true)
+    unmount()
+    openApp('viewer', '#/deployments/qwen4-35b-a3b/capacity')
+    expect((await panel('自动调优')).getByRole<HTMLButtonElement>('button', { name: '自动调优' }).disabled).toBe(true)
+  })
 })

@@ -27,6 +27,13 @@ aliases:
   --nnodes: [-n]
   --node-rank: [-r]
 remote_code_args: [--trust-remote-code]
+params:
+  - key: max_concurrency
+    title: 最大并发请求
+    flag: --max-num-seqs
+    type: int
+    min: 1
+    suggest: ["2", "8"]
 memory_budget_args:
   - --gpu-memory-utilization={{memory_fraction}}
 env:

@@ -26,6 +26,7 @@ import { PoolPage, PoolsPage } from './pages/Pools.tsx'
 import { ProjectPage, ProjectsPage } from './pages/Projects.tsx'
 import { ServicesPage } from './pages/Services.tsx'
 import { SettingsPage } from './pages/Settings.tsx'
+import { TuningPage } from './pages/Tuning.tsx'
 import { UsagePage } from './pages/Usage.tsx'
 import { UsersPage } from './pages/Users.tsx'
 import { VoicesPage } from './pages/Voices.tsx'
@@ -65,6 +66,8 @@ export function Page() {
       return <VoicesPage />
     case 'bench':
       return name ? <BenchmarkPage key={name} id={name} /> : <BenchmarksPage deployment={query.get('deployment') ?? undefined} />
+    case 'tune':
+      return name ? <TuningPage key={name} id={name} /> : <BenchmarksPage />
     case 'projects':
       return name ? <ProjectPage key={name} name={name} /> : <ProjectsPage />
     case 'pools':

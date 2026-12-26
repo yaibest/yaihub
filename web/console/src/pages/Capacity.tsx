@@ -14,6 +14,7 @@ import { headroomText } from '../ui/deployments.tsx'
 import { ENABLED, Status, WARN } from '../ui/status.tsx'
 import { BenchmarkTable, capacityText, sloText, StartBenchmark } from './Benchmarks.tsx'
 import { Placement } from './DeploymentForm.tsx'
+import { TuningPanel } from './Tuning.tsx'
 import { Metric, Metrics } from '../ui/metric.tsx'
 
 const UNITS = { tokens: 'token/秒', requests: '请求/秒' } as const
@@ -75,6 +76,7 @@ export function CapacityTab({ d }: { d: Deployment }) {
       <Panel title="压测记录" actions={<StartBenchmark deployment={d.name} />}>
         <Load query={runs}>{(items) => (items.length ? <BenchmarkTable items={items} /> : <Empty>还没有压测过</Empty>)}</Load>
       </Panel>
+      <TuningPanel d={d} />
     </>
   )
 }
