@@ -550,3 +550,18 @@ func TestShortageText(t *testing.T) {
 		t.Fatalf("应跨过放得下和放不下的分界：%d", short)
 	}
 }
+
+// 仓库带有自己的代码时，在下载之前就提醒。
+func TestRemoteCodeHint(t *testing.T) {
+	for config, want := range map[string]bool{
+		`{"architectures":["NanbeigeForCausalLM"],"auto_map":{"AutoConfig":"configuration_nanbeige.NanbeigeConfig"}}`: true,
+		`{"architectures":["Qwen3ForCausalLM"]}`:                 false,
+		`{"architectures":["Qwen3ForCausalLM"],"auto_map":null}`: false,
+		`{"architectures":["Qwen3ForCausalLM"],"auto_map":{}}`:   false,
+	} {
+		var h api.ModelHints
+		if readConfig([]byte(config), &h); h.RemoteCode != want || (len(h.Warnings) > 0) != want {
+			t.Errorf("%s：%v %v", config, h.RemoteCode, h.Warnings)
+		}
+	}
+}

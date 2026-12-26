@@ -2473,7 +2473,10 @@ type ModelHints struct {
 	Layers          int   `json:"layers,omitempty,omitzero"`
 
 	// Recipe 模型配方，只用来预填，不拦截
-	Recipe           Recipe         `json:"recipe,omitempty,omitzero"`
+	Recipe Recipe `json:"recipe,omitempty,omitzero"`
+
+	// RemoteCode 仓库带有自己的代码，引擎没有内置支持它时要打开 trustRemoteCode
+	RemoteCode       bool           `json:"remoteCode,omitempty,omitzero"`
 	Revision         string         `json:"revision,omitempty,omitzero"`
 	SizeBytes        int64          `json:"sizeBytes,omitempty,omitzero"`
 	SuggestedDevices int            `json:"suggestedDevices,omitempty,omitzero"`

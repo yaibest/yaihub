@@ -538,7 +538,8 @@ func (c *configFields) kvBytes() int64 {
 func readConfig(raw []byte, h *api.ModelHints) {
 	var c struct {
 		configFields
-		Text configFields `json:"text_config"`
+		Text configFields   `json:"text_config"`
+		Auto map[string]any `json:"auto_map"` // 指向仓库里的 .py 文件
 	}
 	if json.Unmarshal(raw, &c) != nil {
 		h.Warnings = append(h.Warnings, "config.json 不是合法的 JSON")
@@ -546,6 +547,9 @@ func readConfig(raw []byte, h *api.ModelHints) {
 	}
 	vision := hasVision(raw, 2)
 	h.Vision = &vision
+	if h.RemoteCode = len(c.Auto) > 0; h.RemoteCode {
+		h.Warnings = append(h.Warnings, "这个仓库带有自己的代码。引擎没有内置支持它时，要打开“远程代码”才能启动；只对信任的来源打开")
+	}
 	pick := func(a, b int) int {
 		if a > 0 {
 			return a

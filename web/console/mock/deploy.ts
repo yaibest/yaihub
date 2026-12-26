@@ -40,7 +40,7 @@ export function recommend(input: RecommendInput, taken: readonly string[], prese
   const size = (HUB.find((m) => m.id === id)?.sizeBytes ?? 4 * GB)
   const preset = presets.find((p) => p.name === input.preset) ?? PRESETS[0]
   const target = Number(preset?.values.context_length ?? 32768)
-  const model = { type: 'chat' as const, architecture: 'Qwen3ForCausalLM', vision: id.includes('-VL-'), sizeBytes: size, contextLength: 131072, warnings: [] }
+  const model = { type: 'chat' as const, architecture: 'Qwen3ForCausalLM', vision: id.includes('-VL-'), sizeBytes: size, contextLength: 131072, ...(id.includes('MiniCPM') ? { remoteCode: true, warnings: ['这个仓库带有自己的代码。引擎没有内置支持它时，要打开“远程代码”才能启动；只对信任的来源打开'] } : { warnings: [] }) }
   const base = { model, engine: 'vllm', engineVersion: 'v0.35.0', preset: preset?.name ?? 'general', notes: [] }
   if (/private/.test(id)) return { ...base, model: { warnings: ['读不到 config.json'] }, options: [], problem: '读不到模型大小，算不出推荐配置。可以自定义部署，由引擎判断能不能运行', alternatives: [] }
   if (fit(size).state === 'none') {

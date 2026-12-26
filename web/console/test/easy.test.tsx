@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PARAMS, PRESETS } from '../mock/deploy.ts'
-import type { EngineParam, EngineVersion } from '../src/api/types.ts'
+import type { DeploymentInput, EngineParam, EngineVersion } from '../src/api/types.ts'
 import { freeName } from '../src/lib/deploymentForm.ts'
 import { parseModel } from '../src/lib/hub.ts'
 import { applyPreset, changedFrom, fromBudget, presetsFor, rangeHint, readParam, switchEngine, toPreset, writeParam } from '../src/lib/params.ts'
@@ -222,6 +222,17 @@ describe('推荐配置', () => {
     expect(screen.queryByRole('button', { name: '部署' })).toBeNull()
     await userEvent.setup().click(button('仍然自定义部署'))
     expect(await screen.findByLabelText<HTMLInputElement>('仓库名').then((x) => x.value)).toBe('Qwen/Qwen3-235B-A22B')
+  })
+  it('仓库带有自己的代码时提醒，用户勾选信任后才打开', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/deploy?source=modelscope&model=OpenBMB/MiniCPM4.1-8B')
+    const trust = await screen.findByRole('checkbox', { name: /我信任这个仓库/ })
+    expect(screen.getByText(/这个仓库带有自己的代码/)).toBeTruthy()
+    const sent = () => server.calls.findLast((c) => c.path === '/deployments/preview')?.body as DeploymentInput | undefined
+    await waitFor(() => expect(sent()?.name).toBe('minicpm4.1-8b'))
+    expect(sent()?.spec.trustRemoteCode).toBeUndefined()
+    await user.click(trust)
+    await waitFor(() => expect(sent()?.spec.trustRemoteCode).toBe(true))
   })
   it('地址里没有模型时回到模型广场', async () => {
     openApp('zhang', '#/deploy')
