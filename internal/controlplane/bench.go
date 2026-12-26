@@ -22,6 +22,7 @@ import (
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/bench"
+	"github.com/yaibest/yaihub/internal/node/launch"
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/store"
 	"github.com/yaibest/yaihub/internal/wire"
@@ -778,14 +779,39 @@ func (s *Server) tokenizerRef(ctx context.Context, in *api.BenchmarkInput, rev *
 	return &ref, nil
 }
 
+type nodeImages struct {
+	Name   string           `db:"name"`
+	Images []api.ImageEntry `db:"images"`
+}
+
+// hasImage 判断节点上有没有某个镜像，按节点的镜像地址改写规则比较。
+func (s *Server) hasImage(n *Node, have []api.ImageEntry, image string) bool {
+	env, _ := s.effective(n, nil)
+	ref, err := launch.RewriteImage(image, env.ImageRewrites)
+	if err != nil {
+		return false
+	}
+	full, err := launch.Normalize(ref)
+	return err == nil && slices.ContainsFunc(have, func(e api.ImageEntry) bool { return e.Ref == full })
+}
+
 // prepareBench 选一台节点运行压测容器，并在上面拉好镜像和 tokenizer。优先选不承载被测副本的节点，避免抢 CPU。
 func (s *Server) prepareBench(ctx context.Context, w *World, r *benchRun, tool *bench.Tool, ref *api.ModelRef, under []*Replica, targets []string) (name, target string, err error) {
 	type cand struct {
 		name string
-		key  [4]int
+		key  [5]int // 依次比较：承载被测副本、已有别的压测、没有压测镜像、占着卡的副本数、CPU
 	}
 	online := s.nodes.online()
+	rows, err := store.Many[nodeImages](ctx, s.db, `SELECT name, images FROM nodes`)
+	if err != nil {
+		return "", "", err
+	}
+	images := map[string][]api.ImageEntry{}
+	for _, x := range rows {
+		images[x.Name] = x.Images
+	}
 	var cs []cand
+	var tight []string
 	for name, n := range w.Nodes {
 		if !slices.Contains(online, name) || n.State != api.NodeOnline || n.Maintenance || n.Busy != "" {
 			continue
@@ -793,6 +819,13 @@ func (s *Server) prepareBench(ctx context.Context, w *World, r *benchRun, tool *
 		c := cand{name: name}
 		if ref != nil && ref.Source == api.SourceImported && !w.Cached[name][wire.ModelID(*ref)] {
 			continue // 已导入的模型不能下载，只能用有它的节点
+		}
+		if !s.hasImage(n, images[name], tool.Image) {
+			if s.diskTight(n) {
+				tight = append(tight, name)
+				continue // 压测镜像有好几 GB，拉下来会把磁盘占满
+			}
+			c.key[2] = 1
 		}
 		if slices.ContainsFunc(under, func(x *Replica) bool { return x.on(name) }) {
 			c.key[0] = 1
@@ -802,11 +835,11 @@ func (s *Server) prepareBench(ctx context.Context, w *World, r *benchRun, tool *
 		}
 		for _, x := range w.Replicas {
 			if x.on(name) && x.holdsDevices() {
-				c.key[2]++
+				c.key[3]++
 			}
 		}
 		if cpu, ok := average(s.metrics.points(nodeObj(name), "cpu_percent", time.Now().Unix()-120)); ok {
-			c.key[3] = int(cpu)
+			c.key[4] = int(cpu)
 		}
 		cs = append(cs, c)
 	}
@@ -814,6 +847,10 @@ func (s *Server) prepareBench(ctx context.Context, w *World, r *benchRun, tool *
 		return cmp.Or(slices.Compare(a.key[:], b.key[:]), strings.Compare(a.name, b.name))
 	})
 	if len(cs) == 0 {
+		if len(tight) > 0 {
+			slices.Sort(tight)
+			return "", "", fmt.Errorf("没有可以运行压测容器的节点：%s 的磁盘已超过清理水位，又没有压测镜像 %s。请先清理磁盘", strings.Join(tight, "、"), tool.Image)
+		}
 		return "", "", errors.New("没有可以运行压测容器的节点。节点要在线、不在维护；已导入的模型还要求节点上有它的缓存")
 	}
 	// 前几台都不行时，最后再试承载被测副本的节点。

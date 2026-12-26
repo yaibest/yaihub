@@ -82,15 +82,10 @@ const maxLogLines = 200
 var errorLine = regexp.MustCompile(`(?i)error|exception|traceback|fatal|failed|panic`)
 
 // echoLine 是引擎启动时回显的全部参数。它不是报错，却什么词都有，例如 nccl_port 和 timeout，匹配时跳过。
-var echoLine = regexp.MustCompile(`server_args=|non-default args`)
+var echoLine = regexp.MustCompile(`server_args=|non-default args|Initializing an? \S+ LLM engine`)
 
 // Diagnose 按规则顺序匹配，第一条命中的规则生效；都不命中时归为“未归类”。
 func Diagnose(rules []Rule, source string, phase api.Phase, lines []string) Diagnosed {
-	// 在全部日志里匹配，只保存最后 200 行：引擎多进程依次抛错时，根因可能在更前面。
-	tail := lines
-	if len(tail) > maxLogLines {
-		tail = tail[len(tail)-maxLogLines:]
-	}
 	for i := range rules {
 		r := &rules[i]
 		if len(r.Sources) > 0 && !slices.Contains(r.Sources, source) {
@@ -115,15 +110,12 @@ func Diagnose(rules []Rule, source string, phase api.Phase, lines []string) Diag
 		if len(r.res) > 0 && len(matched) == 0 {
 			continue
 		}
-		if len(matched) > 5 {
-			matched = matched[len(matched)-5:]
-		}
 		arg := ""
 		if len(groups) > 1 {
 			arg = groups[1]
 		}
 		sub := func(s string) string { return strings.ReplaceAll(s, "$1", arg) }
-		d := Diagnosed{Diagnosis: api.Diagnosis{Code: r.Code, Title: r.Title, Advice: sub(r.Advice), Matched: matched, Log: tail, Phase: phase}, NoRetry: r.NoRetry, NewPort: r.NewPort}
+		d := Diagnosed{Diagnosis: api.Diagnosis{Code: r.Code, Title: r.Title, Advice: sub(r.Advice), Matched: ends(matched), Log: excerpt(lines, matched), Phase: phase}, NoRetry: r.NoRetry, NewPort: r.NewPort}
 		if s := r.Suggestion; s != nil {
 			o := api.Suggestion{Label: sub(s.Label), DevicesFactor: s.DevicesFactor}
 			for _, a := range s.SetArgs {
@@ -144,11 +136,35 @@ func Diagnose(rules []Rule, source string, phase api.Phase, lines []string) Diag
 			matched = append(matched, l)
 		}
 	}
+	log := excerpt(lines, matched)
 	if len(matched) == 0 {
-		matched = lines
+		matched = lines[max(0, len(lines)-5):]
 	}
-	if len(matched) > 5 {
-		matched = matched[len(matched)-5:]
+	return Diagnosed{Diagnosis: api.Diagnosis{Code: "unknown", Title: "未归类的失败", Advice: "下面是最早和最后的报错，原因通常在最早的那几行。请查看完整日志，或把等价命令复制到节点上手动复现。", Matched: ends(matched), Log: log, Phase: phase}}
+}
+
+// ends 留下最早 3 行和最后 2 行。引擎有多个进程时，根因在最早的报错里，后面多是其他进程跟着退出。
+func ends(xs []string) []string {
+	if len(xs) <= 5 {
+		return xs
 	}
-	return Diagnosed{Diagnosis: api.Diagnosis{Code: "unknown", Title: "未归类的失败", Advice: "下面是最后一段报错日志。请查看完整日志，或把等价命令复制到节点上手动复现。", Matched: matched, Log: tail, Phase: phase}}
+	return slices.Concat(xs[:3], xs[len(xs)-2:])
+}
+
+// excerpt 保存最多 200 行日志：最后一段，加上最早一处报错的前后文。
+func excerpt(lines, matched []string) []string {
+	if len(lines) <= maxLogLines {
+		return lines
+	}
+	tail := lines[len(lines)-maxLogLines:]
+	if len(matched) == 0 {
+		return tail
+	}
+	at := slices.Index(lines, matched[0])
+	if at < 0 || at >= len(lines)-maxLogLines {
+		return tail
+	}
+	head := lines[max(0, at-10):min(at+60, len(lines))]
+	rest := lines[len(lines)-(maxLogLines-len(head)-1):]
+	return slices.Concat(head, []string{"……中间的日志已省略……"}, rest)
 }

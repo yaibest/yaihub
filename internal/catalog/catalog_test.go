@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -235,6 +236,19 @@ func TestDiagnose(t *testing.T) {
 	}
 	if d := Diagnose(rules, SourceContainer, "", []string{"Worker proc VllmWorker-1 died unexpectedly", "torch.OutOfMemoryError: CUDA out of memory."}); d.Code != "oom" {
 		t.Errorf("显存不足归类成了 %s", d.Code)
+	}
+	// 引擎有多个进程时，根因在最前面，后面是别的进程跟着退出：根因和它的前后文要留下。
+	many := []string{"INFO start"}
+	many = append(many, "ValueError: 真正的原因")
+	for i := range 600 {
+		many = append(many, fmt.Sprintf("ERROR 跟着退出 %d", i))
+	}
+	d := Diagnose(rules, SourceContainer, api.PhaseLoad, many)
+	if len(d.Matched) != 5 || d.Matched[0] != many[1] || d.Matched[4] != many[601] {
+		t.Errorf("没有留下最早和最后的报错：%v", d.Matched)
+	}
+	if len(d.Log) != 200 || d.Log[1] != many[1] || d.Log[199] != many[601] {
+		t.Errorf("日志没有留下最早的报错：%d 行，%v", len(d.Log), d.Log[:3])
 	}
 	long := make([]string, 500)
 	if d := Diagnose(rules, SourceContainer, api.PhaseLoad, long); len(d.Log) != 200 {
