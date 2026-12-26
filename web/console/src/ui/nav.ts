@@ -29,7 +29,7 @@ const NAV: NavGroup[] = [
       { page: 'deployments', text: '部署', also: ['deploy-new', 'deploy-edit'] },
       { page: 'hub', text: '模型', also: ['models', 'deploy'] },
       { page: 'engines', text: '引擎' },
-      { page: 'bench', text: '压测' },
+      { page: 'bench', text: '压测', also: ['tune'] },
     ],
   },
   {

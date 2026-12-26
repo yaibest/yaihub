@@ -32,7 +32,7 @@ const format = 1
 // Tables 是要备份的表，按外键依赖排序。
 var Tables = []string{"cluster", "users", "projects", "project_members", "pools", "node_tokens", "nodes", "devices", "models", "cache_entries", "cache_wants", "engines", "engine_versions",
 	"deployments", "revisions", "replicas", "members", "gateways", "services", "api_keys", "secrets", "events", "audit_logs", "ship_cursors", "usage_minutes",
-	"voices", "voice_trash", "voice_usage", "node_upgrades", "benchmarks", "capacity_profiles", "presets"}
+	"voices", "voice_trash", "voice_usage", "node_upgrades", "benchmarks", "capacity_profiles", "presets", "tunings"}
 
 // Skipped 是不备份的表：都是临时数据，丢了不影响使用。
 var Skipped = []string{"sessions", "deliveries", "login_flows", "usage_batches", "traffic_shapes", "metric_minutes", "controllers", "goose_db_version"}

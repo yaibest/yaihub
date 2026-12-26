@@ -868,6 +868,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tunings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTunings"];
+        put?: never;
+        /** 自动调优：依次试几组参数，用临时部署压测，不动线上的副本 */
+        post: operations["createTuning"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tunings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getTuning"];
+        put?: never;
+        post?: never;
+        delete: operations["deleteTuning"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tunings/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停止调优，清掉临时部署；已经试完的结果保留 */
+        post: operations["cancelTuning"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tunings/{id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把其中一组参数用到部署上，产生新修订并滚动更新 */
+        post: operations["applyTuning"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/capacity-profiles": {
         parameters: {
             query?: never;
@@ -2948,6 +3021,94 @@ export interface components {
             title: string;
             suggestion?: string;
         };
+        TuningCandidateInput: {
+            title?: string;
+            /** @description 参数表单的 key → 值；空表示现在的配置 */
+            values: {
+                [key: string]: string;
+            };
+        };
+        TuningInput: {
+            deployment: string;
+            /** @description 要试的几组，最多 6 组；不填由平台按引擎的参数表单给出 */
+            candidates?: components["schemas"]["TuningCandidateInput"][];
+            load?: components["schemas"]["BenchmarkLoad"];
+            slo?: components["schemas"]["SloTarget"][];
+            /** @description 压到多少并发为止，默认 512 */
+            maxConcurrency?: number;
+            /** @description 每档压多少秒，默认 30 */
+            levelSeconds?: number;
+            /** @description 每组预热多少秒，默认 15 */
+            warmupSeconds?: number;
+            /** @description 只给出要试的几组、预计时长和占用的卡，不开始 */
+            dryRun?: boolean;
+        };
+        TuningApply: {
+            /** @description candidates 的下标 */
+            index: number;
+        };
+        TuningCandidate: {
+            title: string;
+            values: {
+                [key: string]: string;
+            };
+            /** @description 部署的完整启动参数 */
+            args: string[];
+            /** @enum {string} */
+            state: "pending" | "starting" | "measuring" | "done" | "failed" | "skipped";
+            /** @description 失败的原因 */
+            message?: string;
+            /** @description 临时部署 */
+            deployment?: string;
+            /** @description 压测编号 */
+            benchmark?: string;
+            /**
+             * Format: double
+             * @description 启动用了多久
+             */
+            startSeconds?: number;
+            capacity?: components["schemas"]["Capacity"];
+            /**
+             * Format: double
+             * @description 安全容量那一档，毫秒
+             */
+            ttftP95?: number;
+            /**
+             * Format: double
+             * @description 安全容量那一档，毫秒
+             */
+            tpotP95?: number;
+            /**
+             * Format: double
+             * @description 吞吐比现在的配置多百分之几
+             */
+            gain?: number;
+        };
+        Tuning: {
+            id: string;
+            project?: string;
+            deployment: string;
+            /** @description 以哪个修订为基础 */
+            revision?: number;
+            state: components["schemas"]["BenchmarkState"];
+            /** @description 进度、结论或失败原因 */
+            message?: string;
+            candidates: components["schemas"]["TuningCandidate"][];
+            /** @description 推荐的那一组；0 是现在的配置 */
+            best?: number;
+            slo?: components["schemas"]["SloTarget"][];
+            input?: components["schemas"]["TuningInput"];
+            estimatedMinutes?: number;
+            placement?: components["schemas"]["PlacementPreview"];
+            warnings: string[];
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
         BenchmarkComparison: {
             metric: string;
             title: string;
@@ -4847,6 +5008,148 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeploymentCapacity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTunings: {
+        parameters: {
+            query?: {
+                deployment?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tuning"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTuning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TuningInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tuning"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTuning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tuning"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTuning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelTuning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tuning"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    applyTuning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TuningApply"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deployment"];
                 };
             };
             default: components["responses"]["Error"];

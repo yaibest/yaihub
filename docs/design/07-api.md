@@ -54,6 +54,7 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 审计日志 | `/audit-logs` | 查询、导出（1b）。用 `limit` 和 `offset` 分页，符合条件的总数在响应头 `X-Total-Count` 里 |
 | 资源池 | `/pools` | 增删改查、节点归属、池级配置（第 2 阶段） |
 | 压测 | `/benchmarks` | 创建、查看报告、停止（第 2 阶段） |
+| 自动调优 | `/tunings` | 先看计划（`dryRun`）、开始、停止、把一组参数用上（第 2 阶段） |
 | 容量 | `/deployments/{name}/capacity`、`/capacity-profiles` | 余量、扩容建议、容量档案（第 2 阶段） |
 | 模型配方 | `/recipes` | 按模型推荐的启动参数，只用来预填（第 2 阶段）。解析器的名字只对照过引擎源码 |
 | 事件 | `/events` | 按对象和时间查询，支持订阅 |
@@ -164,6 +165,7 @@ yaihub deploy recommend Qwen/Qwen3-8B # 按现有机器给出几档配置，可�
 yaihub deploy copy 旧名 新名           # 复制一个部署的配置
 yaihub deploy import -f run.sh        # 把 docker run、vllm serve 换成部署的 YAML
 yaihub preset ls                      # 列出预设；用 apply 提交 kind: Preset 来新建
+yaihub tune run qwen4-35b-a3b         # 自动调优：用临时部署依次试几组参数
 yaihub deploy ls
 yaihub deploy logs qwen4-35b-a3b -f   # 跟随全部副本的日志
 yaihub deploy rollback qwen4-35b-a3b --to 3

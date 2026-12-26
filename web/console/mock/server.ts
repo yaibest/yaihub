@@ -2,7 +2,7 @@
 // 假控制面：按 OpenAPI 的形状回答，开发服务器和测试共用。只用于开发，不进产物。
 import { parse } from 'yaml'
 import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, UsageRow, Voice } from './types.ts'
-import type { Preset } from '../src/api/types.ts'
+import type { Preset, Tuning, TuningInput } from '../src/api/types.ts'
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
 import { createState, type MockState } from './data.ts'
@@ -627,6 +627,42 @@ export function createMock(options: { delay?: number } = {}): Mock {
         }
         if (sub === 'cancel') b.state = 'cancelled'
         return json(b)
+      }
+      case 'tunings': {
+        if (method === 'GET' && !name) return json(state.tunings.filter((t) => (q.get('deployment') ?? t.deployment) === t.deployment))
+        if (method === 'POST' && !name) {
+          const input = await body<TuningInput>()
+          const d = find(state.deployments, (x) => x.name === input.deployment, `部署 ${input.deployment}`)
+          const given = input.candidates ?? [{ title: '现在的配置', values: {} }, { title: '最大并发请求 16', values: { max_concurrency: '16' } }, { title: '最大并发请求 256', values: { max_concurrency: '256' } }, { title: '单批 token 数 16384', values: { batch_tokens: '16384' } }]
+          const t: Tuning = {
+            id: `t${++nextId}`, project: d.project, deployment: d.name, revision: d.revision, state: 'pending', warnings: [], slo: [{ metric: 'ttft', max: 1000 }], estimatedMinutes: given.length * 9, placement: { node: 'gpu-02', devices: [2, 3] }, createdBy: user.name, createdAt: new Date().toISOString(),
+            message: d.state === 'waiting' ? '现在不能开始：需要 2 张同节点、同型号的加速卡，当前最多 0 张空闲' : undefined,
+            candidates: given.map((c) => ({ title: c.title ?? '', values: c.values, args: [...(d.spec.args ?? []), ...Object.values(c.values)], state: 'pending' })),
+          }
+          if (input.dryRun) return json(t, 201)
+          const [first] = t.candidates
+          if (first) first.state = 'starting'
+          Object.assign(t, { state: 'running', message: `第 1 组，共 ${given.length} 组：现在的配置`, startedAt: t.createdAt })
+          state.tunings.unshift(t)
+          return json(t, 201)
+        }
+        const t = find(state.tunings, (x) => x.id === name, '这次调优')
+        if (method === 'DELETE') {
+          state.tunings = state.tunings.filter((x) => x !== t)
+          return none()
+        }
+        if (sub === 'cancel') {
+          Object.assign(t, { state: 'cancelled', message: '已取消', finishedAt: new Date().toISOString() })
+          for (const c of t.candidates) if (c.state !== 'done' && c.state !== 'failed') c.state = 'skipped'
+        }
+        if (sub === 'apply') {
+          const d = find(state.deployments, (x) => x.name === t.deployment, `部署 ${t.deployment}`)
+          if (d.revision !== t.revision) throw new Fail(409, 'conflict', `部署 ${d.name} 在调优之后又改过，请重新调优`)
+          d.spec.args = t.candidates[(await body<{ index: number }>()).index]?.args
+          d.revision++
+          return json(d)
+        }
+        return json(t)
       }
       case 'node-upgrades': {
         if (method === 'GET') return json(state.upgrades)

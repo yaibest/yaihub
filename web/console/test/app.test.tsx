@@ -214,7 +214,7 @@ it('导出 CSV 带令牌和筛选条件', async () => {
 
 const PAGES = ['hub', 'deploy?source=modelscope&model=Qwen%2FQwen3-8B', 'deploy-new', 'deploy-new?from=qwen4-35b-a3b', 'overview', 'services', 'deployments', 'models', 'models/m2', 'models/m4', 'nodes', 'nodes/gpu-01', 'nodes/gpu-01/inventory', 'nodes/gpu-02/caches', 'nodes/gpu-02/checks', 'nodes/gpu-01/metrics',
   'nodes/gpu-02/config', 'deployments/qwen3.8-27b', 'deployments/qwen4-35b-a3b/metrics', 'deployments/qwen4-35b-a3b/yaml', 'engines', 'playground', 'keys', 'users', 'audit', 'usage', 'settings', 'settings/platform',
-  'settings/environment', 'settings/secrets', 'settings/delivery', 'users/roles', 'users/identity', 'settings/identity', 'settings/channels', 'settings/logs', 'projects', 'projects/speech', 'pools', 'pools/prod', 'voices', 'bench', 'bench/b2',
+  'settings/environment', 'settings/secrets', 'settings/delivery', 'users/roles', 'users/identity', 'settings/identity', 'settings/channels', 'settings/logs', 'projects', 'projects/speech', 'pools', 'pools/prod', 'voices', 'bench', 'bench/b2', 'tune/t1',
   'deployments/qwen4-35b-a3b/capacity', 'deployments/glm-5.3-flash/capacity', 'deployments/qwen3-asr-1.7b']
 it('在页面之间切换', async () => {
   openApp('admin', '#/overview')

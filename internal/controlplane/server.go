@@ -72,6 +72,7 @@ type Server struct {
 	presets  []api.Preset
 	hubPages hubCache
 	bench    benchManager
+	tune     tuneManager
 	started  time.Time
 
 	nodes    *nodeHub

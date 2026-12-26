@@ -123,7 +123,27 @@ func TestBenchCommands(t *testing.T) {
 	if out := must(t, "", "capacity", "demo", "--target=30000"); !strings.Contains(out, "需要 4 个副本") || !strings.Contains(out, "有效") {
 		t.Errorf("容量：%s", out)
 	}
+
+	// 自动调优：先看计划，确认后用空着的那张卡依次试；模拟的工具每次结果相同，所以不推荐换。
+	if _, err := cli(t, "n\n", "tune", "run", "demo"); err == nil {
+		t.Fatal("没有确认就开始调优了")
+	}
+	if _, err := cli(t, "", "tune", "run", "demo", "--yes", "--try=warp=9"); err == nil {
+		t.Fatal("引擎没有的参数应该报错")
+	}
+	if out := must(t, "y\n", "tune", "run", "demo", "--seconds=5", "--max-concurrency=2", "--try=max_concurrency=8"); !strings.Contains(out, "最大并发请求 8") || !strings.Contains(out, "← 推荐") {
+		t.Errorf("调优结果：%s", out)
+	}
+	tid := strings.Fields(strings.Split(must(t, "", "tune", "ls", "demo"), "\n")[1])[0]
+	if out := must(t, "", "tune", "show", tid); !strings.Contains(out, "现在的配置") {
+		t.Errorf("查看调优：%s", out)
+	}
 	hang.Store(true)
+	third := strings.TrimSpace(must(t, "", "tune", "run", "demo", "--yes", "--detach"))
+	must(t, "", "tune", "cancel", third)
+	if out := must(t, "", "tune", "ls"); !strings.Contains(out, "已取消") {
+		t.Errorf("取消调优后：%s", out)
+	}
 	second := strings.TrimSpace(must(t, "", "bench", "run", "demo", "--yes", "--detach", "--warmup=0"))
 	must(t, "", "bench", "cancel", second)
 	if out := must(t, "", "bench", "ls"); !strings.Contains(out, "已取消") {
@@ -132,5 +152,12 @@ func TestBenchCommands(t *testing.T) {
 	must(t, "", "bench", "rm", id)
 	if out := must(t, "", "bench", "ls"); strings.Contains(out, id) {
 		t.Errorf("没有删掉：%s", out)
+	}
+	if out := must(t, "", "tune", "apply", tid, "--number=2", "--yes"); !strings.Contains(out, "修订 2") {
+		t.Errorf("用上一组：%s", out)
+	}
+	must(t, "", "tune", "rm", tid)
+	if out := must(t, "", "tune", "ls"); strings.Contains(out, tid) {
+		t.Errorf("没有删掉调优：%s", out)
 	}
 }

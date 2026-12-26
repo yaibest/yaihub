@@ -65,6 +65,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     help: 一步最多处理多少 token。调大提高吞吐，但会拖慢正在输出的请求。
     flag: --max-num-batched-tokens
     type: tokens
+    suggest: ["4096", "16384", "65536"]
     portable: false
   - key: quantization
     title: 量化方式

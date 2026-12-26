@@ -65,13 +65,9 @@ func (x *benchFlags) request(pos []string) (api.BenchmarkInput, error) {
 		}
 		in.Levels = append(in.Levels, n)
 	}
-	for _, v := range list(x.slo) {
-		k, n, _ := strings.Cut(v, "=")
-		limit, err := strconv.ParseFloat(n, 64)
-		if err != nil {
-			return in, fmt.Errorf("--slo 要写成 指标=数值，例如 ttft=800，得到 %q", v)
-		}
-		in.Slo = append(in.Slo, api.SloTarget{Metric: api.SloMetric(k), Max: limit})
+	var err error
+	if in.Slo, err = parseSLO(x.slo); err != nil {
+		return in, err
 	}
 	in.LevelSeconds, in.WarmupSeconds, in.MaxConcurrency = x.seconds, &x.warmup, x.most
 	in.Load = api.BenchmarkLoad{InputTokens: x.input, OutputTokens: x.output, SharedPrefixTokens: x.prefix}
@@ -83,6 +79,18 @@ func (x *benchFlags) request(pos []string) (api.BenchmarkInput, error) {
 	}
 	in.Language, in.Voice = api.BenchmarkInputLanguage(x.language), x.voice
 	return in, nil
+}
+
+func parseSLO(s string) (out []api.SloTarget, err error) {
+	for _, v := range list(s) {
+		k, n, _ := strings.Cut(v, "=")
+		limit, err := strconv.ParseFloat(n, 64)
+		if err != nil {
+			return nil, fmt.Errorf("--slo 要写成 指标=数值，例如 ttft=800，得到 %q", v)
+		}
+		out = append(out, api.SloTarget{Metric: api.SloMetric(k), Max: limit})
+	}
+	return out, nil
 }
 
 func (x *benchFlags) run(ctx context.Context, s *session, pos []string) error {

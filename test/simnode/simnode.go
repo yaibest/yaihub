@@ -48,6 +48,7 @@ type Config struct {
 	DiskFree                int64                                               // 默认是 Disk 的四分之三
 	Images                  []api.ImageEntry                                    // 本地已有的镜像
 	Engine                  func(*engine.Config)                                // 调整进程内假引擎的参数
+	EngineArgs              func(args []string, e *engine.Config)               // 同上，按部署的启动参数调整
 	Command                 func(typ string, args []byte) (data any, err error) // 处理模拟节点不认识的指令，例如压测
 }
 
@@ -508,6 +509,9 @@ func (n *Node) advance(x *Member, now time.Time) {
 		ec := engine.Config{Served: x.Desired.Deployment, APIKey: x.Status.EngineKey, Tokens: 8, Adapters: adapters, ResponseStore: true}
 		if n.cfg.Engine != nil {
 			n.cfg.Engine(&ec)
+		}
+		if n.cfg.EngineArgs != nil {
+			n.cfg.EngineArgs(spec.Args, &ec)
 		}
 		x.Engine = engine.New(ec)
 		ln, err := net.Listen("tcp", n.cfg.Address+":0")

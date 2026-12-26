@@ -177,6 +177,19 @@ paths:
   /deployments/{name}/capacity:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
     get: { operationId: getDeploymentCapacity, tags: [benchmarks], summary: 容量档案、余量、趋势和扩容建议, parameters: [{ name: target, in: query, description: 目标负载，单位同返回的 unit；不填用最近 24 小时的峰值, schema: { type: number, format: double } }, { $ref: '#/components/parameters/minutes' }], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentCapacity' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /tunings:
+    get: { operationId: listTunings, tags: [benchmarks], parameters: [{ name: deployment, in: query, schema: { type: string } }], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Tuning' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createTuning, tags: [benchmarks], summary: 自动调优：依次试几组参数，用临时部署压测，不动线上的副本, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TuningInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Tuning' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /tunings/{id}:
+    parameters: [{ $ref: '#/components/parameters/objectId' }]
+    get: { operationId: getTuning, tags: [benchmarks], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Tuning' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteTuning, tags: [benchmarks], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /tunings/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/objectId' }]
+    post: { operationId: cancelTuning, tags: [benchmarks], summary: 停止调优，清掉临时部署；已经试完的结果保留, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Tuning' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /tunings/{id}/apply:
+    parameters: [{ $ref: '#/components/parameters/objectId' }]
+    post: { operationId: applyTuning, tags: [benchmarks], summary: 把其中一组参数用到部署上，产生新修订并滚动更新, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TuningApply' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Deployment' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /capacity-profiles:
     get: { operationId: listCapacityProfiles, tags: [benchmarks], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CapacityProfile' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /hub/models:
@@ -1035,6 +1048,58 @@ components:
         lowerBound: { type: boolean, description: 没有压到上限，实际容量不低于这个值 }
         unstable: { type: boolean, description: 复测差距超过 10% }
     Bottleneck: { type: object, required: [kind, title], properties: { kind: { type: string, enum: [memory, compute, config, none], x-enum-varnames: [BottleneckMemory, BottleneckCompute, BottleneckConfig, BottleneckNone] }, title: { type: string }, suggestion: { type: string } } }
+    TuningCandidateInput: { type: object, required: [values], additionalProperties: false, properties: { title: { type: string }, values: { type: object, additionalProperties: { type: string }, description: 参数表单的 key → 值；空表示现在的配置 } } }
+    TuningInput:
+      type: object
+      required: [deployment]
+      additionalProperties: false
+      properties:
+        deployment: { type: string }
+        candidates: { type: array, items: { $ref: '#/components/schemas/TuningCandidateInput' }, description: 要试的几组，最多 6 组；不填由平台按引擎的参数表单给出 }
+        load: { $ref: '#/components/schemas/BenchmarkLoad' }
+        slo: { type: array, items: { $ref: '#/components/schemas/SloTarget' } }
+        maxConcurrency: { type: integer, description: 压到多少并发为止，默认 512 }
+        levelSeconds: { type: integer, description: 每档压多少秒，默认 30 }
+        warmupSeconds: { type: integer, x-go-type-skip-optional-pointer: false, description: 每组预热多少秒，默认 15 }
+        dryRun: { type: boolean, description: 只给出要试的几组、预计时长和占用的卡，不开始 }
+    TuningApply: { type: object, required: [index], additionalProperties: false, properties: { index: { type: integer, description: candidates 的下标 } } }
+    TuningCandidate:
+      type: object
+      required: [title, values, args, state]
+      properties:
+        title: { type: string }
+        values: { type: object, additionalProperties: { type: string } }
+        args: { type: array, items: { type: string }, description: 部署的完整启动参数 }
+        state: { type: string, enum: [pending, starting, measuring, done, failed, skipped], x-enum-varnames: [TunePending, TuneStarting, TuneMeasuring, TuneDone, TuneFailed, TuneSkipped] }
+        message: { type: string, description: 失败的原因 }
+        deployment: { type: string, description: 临时部署 }
+        benchmark: { type: string, description: 压测编号 }
+        startSeconds: { type: number, format: double, description: 启动用了多久 }
+        capacity: { $ref: '#/components/schemas/Capacity' }
+        ttftP95: { type: number, format: double, description: 安全容量那一档，毫秒 }
+        tpotP95: { type: number, format: double, description: 安全容量那一档，毫秒 }
+        gain: { type: number, format: double, x-go-type-skip-optional-pointer: false, description: 吞吐比现在的配置多百分之几 }
+    Tuning:
+      type: object
+      required: [id, deployment, state, candidates, warnings, createdAt]
+      properties:
+        id: { type: string }
+        project: { type: string }
+        deployment: { type: string }
+        revision: { type: integer, description: 以哪个修订为基础 }
+        state: { $ref: '#/components/schemas/BenchmarkState' }
+        message: { type: string, description: 进度、结论或失败原因 }
+        candidates: { type: array, items: { $ref: '#/components/schemas/TuningCandidate' } }
+        best: { type: integer, x-go-type-skip-optional-pointer: false, description: 推荐的那一组；0 是现在的配置 }
+        slo: { type: array, items: { $ref: '#/components/schemas/SloTarget' } }
+        input: { $ref: '#/components/schemas/TuningInput' }
+        estimatedMinutes: { type: integer }
+        placement: { $ref: '#/components/schemas/PlacementPreview' }
+        warnings: { type: array, items: { type: string } }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
     BenchmarkComparison: { type: object, required: [metric, title, before, after], properties: { metric: { type: string }, title: { type: string }, unit: { type: string }, before: { type: number, format: double }, after: { type: number, format: double }, change: { type: number, format: double, description: 变化的百分比 }, worse: { type: boolean, description: 变差超过 5% } } }
     Benchmark:
       type: object

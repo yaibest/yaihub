@@ -3,7 +3,7 @@
 import {
   CircleCheck, CirclePause, CircleX, Clock, Info, Pin, RefreshCw, TriangleAlert, WifiOff, type LucideIcon,
 } from 'lucide-react'
-import type { Benchmark, CacheEntry, Deployment, Device, Level, Node, NodeUpgrade, Replica, Service } from '../api/types.ts'
+import type { Benchmark, CacheEntry, Deployment, Device, Level, Node, NodeUpgrade, Replica, Service, TuningCandidate } from '../api/types.ts'
 
 export type Tone = 'good' | 'warn' | 'serious' | 'critical' | 'muted'
 export interface StatusInfo {
@@ -101,6 +101,14 @@ export const BENCH_STATUS: Record<Benchmark['state'], StatusInfo> = {
   succeeded: s('good', CircleCheck, '完成'),
   failed: s('critical', CircleX, '失败'),
   cancelled: s('muted', CirclePause, '已取消'),
+}
+export const TUNE_STATUS: Record<TuningCandidate['state'], StatusInfo> = {
+  pending: s('muted', Clock, '等待'),
+  starting: s('muted', RefreshCw, '启动中'),
+  measuring: s('muted', RefreshCw, '压测中'),
+  done: s('good', CircleCheck, '完成'),
+  failed: s('critical', CircleX, '失败'),
+  skipped: s('muted', CirclePause, '没有试'),
 }
 export const UPGRADE_STATUS: Record<NodeUpgrade['state'], StatusInfo> = {
   canary: s('muted', RefreshCw, '正在升级第一批'),

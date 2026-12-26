@@ -105,6 +105,8 @@ export function onMutation(fn: () => void): () => void {
   mutationListeners.add(fn)
   return () => mutationListeners.delete(fn)
 }
+/** 只试算、不落库的请求。 */
+const isDryRun = (body: unknown): boolean => typeof body === 'object' && body !== null && 'dryRun' in body && body.dryRun === true
 const READ_ONLY_POSTS = new Set<string>(['/login', '/deployments/preview', '/deployments/recommend', '/models/identify', '/node-tokens', '/auth/oidc/exchange', '/settings/test'])
 
 export async function api<M extends Method, P extends PathsWith<M>>(
@@ -122,7 +124,7 @@ export async function api<M extends Method, P extends PathsWith<M>>(
       : { body: JSON.stringify(options.body), headers: { 'Content-Type': 'application/json' } }),
   })
   const data = res.status === 204 ? undefined : await res.json()
-  if (method !== 'get' && !READ_ONLY_POSTS.has(path as string)) mutationListeners.forEach((fn) => fn())
+  if (method !== 'get' && !READ_ONLY_POSTS.has(path as string) && !isDryRun(options?.body)) mutationListeners.forEach((fn) => fn())
   return data as ResultOf<paths[P][M]>
 }
 

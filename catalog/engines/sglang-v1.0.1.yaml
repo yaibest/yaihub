@@ -56,6 +56,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     help: 一批里最多处理多少输入 token。调大提高吞吐，但会拖慢正在输出的请求。
     flag: --max-prefill-tokens
     type: tokens
+    suggest: ["8192", "16384", "65536"]
     portable: false
   - key: quantization
     title: 量化方式

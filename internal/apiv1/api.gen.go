@@ -990,6 +990,36 @@ func (e SloMetric) Valid() bool {
 	}
 }
 
+// Defines values for TuningCandidateState.
+const (
+	TuneDone      TuningCandidateState = "done"
+	TuneFailed    TuningCandidateState = "failed"
+	TuneMeasuring TuningCandidateState = "measuring"
+	TunePending   TuningCandidateState = "pending"
+	TuneSkipped   TuningCandidateState = "skipped"
+	TuneStarting  TuningCandidateState = "starting"
+)
+
+// Valid indicates whether the value is a known member of the TuningCandidateState enum.
+func (e TuningCandidateState) Valid() bool {
+	switch e {
+	case TuneDone:
+		return true
+	case TuneFailed:
+		return true
+	case TuneMeasuring:
+		return true
+	case TunePending:
+		return true
+	case TuneSkipped:
+		return true
+	case TuneStarting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpgradeNodeState.
 const (
 	UpgradeDone    UpgradeNodeState = "done"
@@ -3160,6 +3190,105 @@ type Suggestion struct {
 	SetArgs       []string `json:"setArgs,omitempty,omitzero"`
 }
 
+// Tuning defines model for Tuning.
+type Tuning struct {
+	// Best 推荐的那一组；0 是现在的配置
+	Best             *int              `json:"best,omitempty"`
+	Candidates       []TuningCandidate `json:"candidates"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	CreatedBy        string            `json:"createdBy,omitempty,omitzero"`
+	Deployment       string            `json:"deployment"`
+	EstimatedMinutes int               `json:"estimatedMinutes,omitempty,omitzero"`
+	FinishedAt       time.Time         `json:"finishedAt,omitempty,omitzero"`
+	Id               string            `json:"id"`
+	Input            TuningInput       `json:"input,omitempty,omitzero"`
+
+	// Message 进度、结论或失败原因
+	Message   string           `json:"message,omitempty,omitzero"`
+	Placement PlacementPreview `json:"placement,omitempty,omitzero"`
+	Project   string           `json:"project,omitempty,omitzero"`
+
+	// Revision 以哪个修订为基础
+	Revision  int            `json:"revision,omitempty,omitzero"`
+	Slo       []SloTarget    `json:"slo,omitempty,omitzero"`
+	StartedAt time.Time      `json:"startedAt,omitempty,omitzero"`
+	State     BenchmarkState `json:"state"`
+	Warnings  []string       `json:"warnings"`
+}
+
+// TuningApply defines model for TuningApply.
+type TuningApply struct {
+	// Index candidates 的下标
+	Index int `json:"index"`
+}
+
+// TuningCandidate defines model for TuningCandidate.
+type TuningCandidate struct {
+	// Args 部署的完整启动参数
+	Args []string `json:"args"`
+
+	// Benchmark 压测编号
+	Benchmark string `json:"benchmark,omitempty,omitzero"`
+
+	// Capacity 安全容量：在目标内能承受的最大负载。压一个副本时是单副本的容量
+	Capacity Capacity `json:"capacity,omitempty,omitzero"`
+
+	// Deployment 临时部署
+	Deployment string `json:"deployment,omitempty,omitzero"`
+
+	// Gain 吞吐比现在的配置多百分之几
+	Gain *float64 `json:"gain,omitempty"`
+
+	// Message 失败的原因
+	Message string `json:"message,omitempty,omitzero"`
+
+	// StartSeconds 启动用了多久
+	StartSeconds float64              `json:"startSeconds,omitempty,omitzero"`
+	State        TuningCandidateState `json:"state"`
+	Title        string               `json:"title"`
+
+	// TpotP95 安全容量那一档，毫秒
+	TpotP95 float64 `json:"tpotP95,omitempty,omitzero"`
+
+	// TtftP95 安全容量那一档，毫秒
+	TtftP95 float64           `json:"ttftP95,omitempty,omitzero"`
+	Values  map[string]string `json:"values"`
+}
+
+// TuningCandidateState defines model for TuningCandidate.State.
+type TuningCandidateState string
+
+// TuningCandidateInput defines model for TuningCandidateInput.
+type TuningCandidateInput struct {
+	Title string `json:"title,omitempty,omitzero"`
+
+	// Values 参数表单的 key → 值；空表示现在的配置
+	Values map[string]string `json:"values"`
+}
+
+// TuningInput defines model for TuningInput.
+type TuningInput struct {
+	// Candidates 要试的几组，最多 6 组；不填由平台按引擎的参数表单给出
+	Candidates []TuningCandidateInput `json:"candidates,omitempty,omitzero"`
+	Deployment string                 `json:"deployment"`
+
+	// DryRun 只给出要试的几组、预计时长和占用的卡，不开始
+	DryRun bool `json:"dryRun,omitempty,omitzero"`
+
+	// LevelSeconds 每档压多少秒，默认 30
+	LevelSeconds int `json:"levelSeconds,omitempty,omitzero"`
+
+	// Load 只对对话、补全、向量、重排有效；语音用内置的文本和音频
+	Load BenchmarkLoad `json:"load,omitempty,omitzero"`
+
+	// MaxConcurrency 压到多少并发为止，默认 512
+	MaxConcurrency int         `json:"maxConcurrency,omitempty,omitzero"`
+	Slo            []SloTarget `json:"slo,omitempty,omitzero"`
+
+	// WarmupSeconds 每组预热多少秒，默认 15
+	WarmupSeconds *int `json:"warmupSeconds,omitempty"`
+}
+
 // UpgradeNode defines model for UpgradeNode.
 type UpgradeNode struct {
 	Canary  bool             `json:"canary"`
@@ -3411,6 +3540,11 @@ type GetNodeMetricsParams struct {
 	Minutes Minutes `form:"minutes,omitempty" json:"minutes,omitempty,omitzero"`
 }
 
+// ListTuningsParams defines parameters for ListTunings.
+type ListTuningsParams struct {
+	Deployment string `form:"deployment,omitempty" json:"deployment,omitempty,omitzero"`
+}
+
 // GetUsageParams defines parameters for GetUsage.
 type GetUsageParams struct {
 	Key     string `form:"key,omitempty" json:"key,omitempty,omitzero"`
@@ -3540,6 +3674,12 @@ type UpdateSettingsJSONRequestBody = GlobalSettings
 
 // TestSettingJSONRequestBody defines body for TestSetting for application/json ContentType.
 type TestSettingJSONRequestBody = SettingTest
+
+// CreateTuningJSONRequestBody defines body for CreateTuning for application/json ContentType.
+type CreateTuningJSONRequestBody = TuningInput
+
+// ApplyTuningJSONRequestBody defines body for ApplyTuning for application/json ContentType.
+type ApplyTuningJSONRequestBody = TuningApply
 
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = UserInput
@@ -3834,6 +3974,24 @@ type ServerInterface interface {
 	// TestSetting 用已保存的设置试一次登录配置、推送渠道或日志外送
 	// (POST /settings/test)
 	TestSetting(w http.ResponseWriter, r *http.Request)
+
+	// (GET /tunings)
+	ListTunings(w http.ResponseWriter, r *http.Request, params ListTuningsParams)
+	// CreateTuning 自动调优：依次试几组参数，用临时部署压测，不动线上的副本
+	// (POST /tunings)
+	CreateTuning(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /tunings/{id})
+	DeleteTuning(w http.ResponseWriter, r *http.Request, id ObjectId)
+
+	// (GET /tunings/{id})
+	GetTuning(w http.ResponseWriter, r *http.Request, id ObjectId)
+	// ApplyTuning 把其中一组参数用到部署上，产生新修订并滚动更新
+	// (POST /tunings/{id}/apply)
+	ApplyTuning(w http.ResponseWriter, r *http.Request, id ObjectId)
+	// CancelTuning 停止调优，清掉临时部署；已经试完的结果保留
+	// (POST /tunings/{id}/cancel)
+	CancelTuning(w http.ResponseWriter, r *http.Request, id ObjectId)
 
 	// (GET /usage)
 	GetUsage(w http.ResponseWriter, r *http.Request, params GetUsageParams)
@@ -6347,6 +6505,157 @@ func (siw *ServerInterfaceWrapper) TestSetting(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListTunings operation middleware
+func (siw *ServerInterfaceWrapper) ListTunings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTuningsParams
+
+	// ------------- Optional query parameter "deployment" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "deployment", r.URL.Query(), &params.Deployment, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "deployment"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTunings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateTuning operation middleware
+func (siw *ServerInterfaceWrapper) CreateTuning(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateTuning(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteTuning operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTuning(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ObjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteTuning(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTuning operation middleware
+func (siw *ServerInterfaceWrapper) GetTuning(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ObjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTuning(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApplyTuning operation middleware
+func (siw *ServerInterfaceWrapper) ApplyTuning(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ObjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplyTuning(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelTuning operation middleware
+func (siw *ServerInterfaceWrapper) CancelTuning(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ObjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelTuning(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetUsage operation middleware
 func (siw *ServerInterfaceWrapper) GetUsage(w http.ResponseWriter, r *http.Request) {
 
@@ -6834,6 +7143,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/benchmarks/{id}", wrapper.GetBenchmark)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/benchmarks/{id}/cancel", wrapper.CancelBenchmark)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/deployments/{name}/capacity", wrapper.GetDeploymentCapacity)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tunings", wrapper.ListTunings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tunings", wrapper.CreateTuning)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/tunings/{id}", wrapper.DeleteTuning)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tunings/{id}", wrapper.GetTuning)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tunings/{id}/cancel", wrapper.CancelTuning)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tunings/{id}/apply", wrapper.ApplyTuning)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity-profiles", wrapper.ListCapacityProfiles)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hub/models", wrapper.SearchHub)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/presets", wrapper.ListPresets)

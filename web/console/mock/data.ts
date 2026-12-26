@@ -3,7 +3,7 @@
 import type {
   ApiKey, AuditLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, User, Voice,
-  Preset,
+  Preset, Tuning,
 } from '../src/api/types.ts'
 import { PARAMS } from './deploy.ts'
 
@@ -40,6 +40,7 @@ export interface MockState {
   voices: Voice[]
   presets: Preset[]
   benchmarks: Benchmark[]
+  tunings: Tuning[]
   upgrades: NodeUpgrade[]
 }
 
@@ -300,6 +301,15 @@ export function createState(now = Date.now()): MockState {
       bench('b2', 1, { input: { mode: 'auto', baseline: 'b1' }, comparison: [{ metric: 'tokenRate', title: '安全容量', unit: 'token/秒', before: 31400, after: 29184, change: -7.1, worse: true }], timeline: [{ name: 'kv_usage', unit: '%', labels: { replica: '副本 #2' }, points: Array.from({ length: 60 }, (_, i) => [Math.floor(now / 1000) - 86400 + i, 10 + i]) }] }),
       bench('b1', 9),
     ],
+    tunings: [{
+      id: 't1', project: 'default', deployment: 'qwen4-35b-a3b', revision: 3, state: 'succeeded', best: 2, message: '推荐“单批 token 数 16384”，吞吐比现在多 18%；有 1 组没有结果', warnings: [], slo: [{ metric: 'ttft', max: 1000 }, { metric: 'tpot', max: 50 }], estimatedMinutes: 36, createdBy: 'zhang',
+      createdAt: at(86400 * 2), startedAt: at(86400 * 2), finishedAt: at(86400 * 2 - 1980),
+      candidates: [
+        { title: '现在的配置', values: {}, args: ['--max-num-seqs=64'], state: 'done', benchmark: 'b1', capacity: { concurrency: 64, requestRate: 22.8, outputTokenRate: 5837, tokenRate: 29184 }, ttftP95: 930, tpotP95: 26 },
+        { title: '最大并发请求 256', values: { max_concurrency: '256' }, args: ['--max-num-seqs=256'], state: 'failed', message: '启动失败：显存不足。CUDA out of memory' },
+        { title: '单批 token 数 16384', values: { batch_tokens: '16384' }, args: ['--max-num-seqs=64', '--max-num-batched-tokens=16384'], state: 'done', capacity: { concurrency: 80, requestRate: 26.9, outputTokenRate: 6886, tokenRate: 34437 }, ttftP95: 880, tpotP95: 31, gain: 18 },
+      ],
+    }],
     upgrades: [{
       id: 'u1', image: 'ghcr.io/yaibest/yaihub-node:0.2.0', state: 'waiting', createdBy: 'admin', createdAt: at(1800), updatedAt: at(1200),
       nodes: nodes.slice(0, 3).map((n, i) => ({ node: n.name, canary: i === 0, state: i === 0 ? ('done' as const) : ('pending' as const) })),

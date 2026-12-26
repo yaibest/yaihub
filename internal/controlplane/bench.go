@@ -523,6 +523,12 @@ func (s *Server) benchLoop(ctx context.Context) {
 	if err := s.failStale(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("清理中断的压测失败", "err", err)
 	}
+	if err := s.failStaleTunings(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("清理中断的调优失败", "err", err)
+	}
+	s.tune.mu.Lock()
+	s.tune.runs = map[string]*tuneRun{}
+	s.tune.mu.Unlock()
 	b.mu.Lock()
 	b.ctx, b.runs = ctx, map[string]*benchRun{}
 	b.mu.Unlock()
