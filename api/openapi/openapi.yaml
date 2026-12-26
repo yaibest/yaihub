@@ -179,6 +179,23 @@ paths:
     get: { operationId: getDeploymentCapacity, tags: [benchmarks], summary: 容量档案、余量、趋势和扩容建议, parameters: [{ name: target, in: query, description: 目标负载，单位同返回的 unit；不填用最近 24 小时的峰值, schema: { type: number, format: double } }, { $ref: '#/components/parameters/minutes' }], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentCapacity' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /capacity-profiles:
     get: { operationId: listCapacityProfiles, tags: [benchmarks], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CapacityProfile' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /hub/models:
+    get:
+      operationId: searchHub
+      tags: [models]
+      summary: 搜索上游的模型仓库，并估算现有机器放不放得下；只查询，不存放
+      parameters:
+        - { name: source, in: query, schema: { $ref: '#/components/schemas/ModelSource' }, description: huggingface 或 modelscope，默认 modelscope }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: owner, in: query, schema: { type: string }, description: 只看这个组织的 }
+        - { name: type, in: query, schema: { type: string }, description: chat、embedding、rerank、asr、tts }
+        - { name: sort, in: query, schema: { type: string }, description: hot（默认）、downloads、updated }
+        - { name: page, in: query, schema: { type: integer }, description: 从 1 开始 }
+      responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/HubPage' } } } }, default: { $ref: '#/components/responses/Error' } }
+  /presets:
+    get: { operationId: listPresets, tags: [models], summary: 内置的预设, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Preset' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/recommend:
+    post: { operationId: recommendDeployment, tags: [deployments], summary: 按模型、预设和现在剩余的显存给出几档配置；只推荐，不拦截, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RecommendInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Recommendation' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /recipes:
     get: { operationId: listRecipes, tags: [models], summary: 内置模型配方, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Recipe' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /services:
@@ -499,6 +516,7 @@ components:
         attentionHeads: { type: integer }
         layers: { type: integer }
         contextLength: { type: integer }
+        kvBytesPerToken: { type: integer, format: int64, description: 每个 token 占多少 KV 缓存；结构特殊、算不准时没有 }
         recipe: { $ref: '#/components/schemas/Recipe' }
         suggestedDevices: { type: integer }
         revision: { type: string }
@@ -533,6 +551,7 @@ components:
         layout_args: { type: object, additionalProperties: { type: string } }
         multi_node: { type: object, additionalProperties: false, x-go-type-name: EngineMultiNode, properties: { all: { type: array, items: { type: string } }, non_leader: { type: array, items: { type: string } }, serve_from: { type: string, enum: [leader, all] } } }
         aliases: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        params: { type: array, items: { $ref: '#/components/schemas/EngineParam' }, description: 控制台参数表单的字段；不写就只有文本框 }
         remote_code_args: { type: array, items: { type: string }, description: 打开远程代码时追加的参数 }
         memory_budget_args: { type: array, items: { type: string } }
         memory_overhead: { type: string, description: 额外显存：显存参数管不到的部分，换算前先从预算里减掉，例如 2Gi }
@@ -547,6 +566,89 @@ components:
         adapters: { type: object, additionalProperties: false, x-go-type-name: EngineAdapters, description: 怎样加载 LoRA 适配器；不写表示不支持, properties: { args: { type: array, items: { type: string }, description: 有适配器时追加一次 }, each: { type: array, items: { type: string }, description: '紧跟在 args 后面，每个适配器追加一组，可用 {{adapter_name}}、{{adapter_path}}' }, model: { type: string, description: 请求里用哪个 model 值选中适配器 } } }
         voices: { type: object, additionalProperties: false, x-go-type-name: EngineVoices, description: 引擎的音色接口；不写表示不支持, properties: { path: { type: string, description: 列表和上传的路径；删除是它后面加 /名字 }, list: { type: string, description: 列表响应里数组的字段名 }, form: { type: object, additionalProperties: { type: string }, description: 'name、audio、consent、text 对应的表单字段名' } } }
         architectures: { type: array, items: { type: string }, description: 已知支持的模型架构，只用于提示 }
+    EngineParam:
+      type: object
+      required: [key, title, flag, type]
+      additionalProperties: false
+      properties:
+        key: { type: string, description: 用途的名字；换引擎和预设靠它对应 }
+        title: { type: string }
+        help: { type: string }
+        flag: { type: string }
+        type: { type: string, enum: [tokens, int, float, bool, enum, text], x-enum-varnames: [ParamTokens, ParamInt, ParamFloat, ParamBool, ParamEnum, ParamText] }
+        options: { type: array, items: { $ref: '#/components/schemas/EngineParamOption' } }
+        suggest: { type: array, items: { type: string } }
+        min: { type: number, format: double, nullable: true, x-go-type: '*float64' }
+        max: { type: number, format: double, nullable: true, x-go-type: '*float64' }
+        inverted: { type: boolean, description: 参数的含义和 key 相反 }
+        portable: { type: boolean, nullable: true, x-go-type: '*bool', description: 换引擎时带不带过去，默认带 }
+    EngineParamOption: { type: object, required: [key, title], additionalProperties: false, properties: { key: { type: string, description: 各引擎通用的名字 }, value: { type: string, description: 真实的取值；不写就是 key }, title: { type: string } } }
+    Preset:
+      type: object
+      required: [name, title, description, values, concurrency]
+      description: 按用途选的一组配置，不写引擎的参数名
+      properties:
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        values: { type: object, additionalProperties: { type: string }, description: 参数表单的 key → 值 }
+        concurrency: { type: number, format: double, description: 推荐配置的目标：同时放得下几个用满上下文的请求 }
+    HubModel:
+      type: object
+      required: [source, id, fit]
+      properties:
+        source: { $ref: '#/components/schemas/ModelSource' }
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        type: { type: string }
+        params: { type: integer, format: int64, description: 参数量 }
+        sizeBytes: { type: integer, format: int64 }
+        downloads: { type: integer, format: int64 }
+        likes: { type: integer, format: int64 }
+        license: { type: string }
+        gated: { type: boolean, description: 要先在网站上申请授权 }
+        updatedAt: { type: string, format: date-time }
+        safetensors: { type: boolean, description: 有 safetensors 权重 }
+        recipe: { type: string, description: 匹配到的模型配方 }
+        fit: { $ref: '#/components/schemas/HubFit' }
+    HubFit: { type: object, required: [state, text], properties: { state: { type: string, enum: [card, cards, none, unknown], x-enum-varnames: [FitCard, FitCards, FitNone, FitUnknown], description: 一张卡放得下、要多张空闲的卡、放不下、不知道 }, text: { type: string } } }
+    HubPage: { type: object, required: [items, total], properties: { items: { type: array, items: { $ref: '#/components/schemas/HubModel' } }, total: { type: integer, format: int64, description: 上游没有给出总数时是 -1 }, more: { type: boolean } } }
+    RecommendInput:
+      type: object
+      required: [model]
+      additionalProperties: false
+      properties:
+        model: { $ref: '#/components/schemas/ModelRef' }
+        engine: { type: string, description: 不填按模型类型选 }
+        engineVersion: { type: string }
+        preset: { type: string, description: 不填用 general }
+        project: { type: string }
+        name: { type: string }
+    RecommendOption:
+      type: object
+      required: [tier, title, input, placement, reasons]
+      properties:
+        tier: { type: string, enum: [lean, balanced, performance], x-enum-varnames: [TierLean, TierBalanced, TierPerformance] }
+        title: { type: string }
+        input: { $ref: '#/components/schemas/DeploymentInput' }
+        placement: { $ref: '#/components/schemas/PlacementPreview' }
+        memoryBytes: { type: integer, format: int64, description: 每张卡预计占用的显存 }
+        contextLength: { type: integer }
+        concurrency: { type: number, format: double, description: 估算能同时放下几个用满上下文的请求；算不准时没有 }
+        reasons: { type: array, items: { type: string } }
+    Recommendation:
+      type: object
+      required: [model, engine, engineVersion, preset, options, notes, alternatives]
+      properties:
+        model: { $ref: '#/components/schemas/ModelHints' }
+        engine: { type: string }
+        engineVersion: { type: string }
+        preset: { type: string }
+        options: { type: array, items: { $ref: '#/components/schemas/RecommendOption' } }
+        problem: { type: string, description: 给不出推荐的原因，例如放不下、差多少 }
+        notes: { type: array, items: { type: string } }
+        alternatives: { type: array, items: { $ref: '#/components/schemas/HubModel' }, description: 放不下时，同系列里放得下的 }
     CatalogRefresh: { type: object, properties: { confirm: { type: string, description: 上一次返回的摘要；带上它才会生效 } } }
     CatalogRefreshResult: { type: object, required: [digest, changes, applied], properties: { digest: { type: string }, changes: { type: array, items: { type: string } }, applied: { type: boolean } } }
     Layout: { type: object, additionalProperties: false, properties: { tp: { type: integer }, pp: { type: integer }, dp: { type: integer }, ep: { type: boolean } } }

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Pencil } from 'lucide-react'
+import { Copy, KeyRound, MessageSquare, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { stringify } from 'yaml'
 import { api } from '../api/client.ts'
+import { useModels, useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { Deployment, Replica, Revision } from '../api/types.ts'
 import { duration, gib, kindLabel, num, percent, shortHash, sourceLabel } from '../lib/format.ts'
+import { useNow } from '../lib/clock.ts'
 import { layoutText } from '../lib/layout.ts'
+import { copyHref } from '../lib/hub.ts'
 import { go, href } from '../lib/router.ts'
 import { Ago, Btn, Callout, Code, Empty, LinkBtn, Load, Meter, Note, PageHead, Panel, seriesClass, Tabs } from '../ui/basic.tsx'
 import { Field, Input, Select } from '../ui/form.tsx'
@@ -18,6 +21,8 @@ import { PhaseSteps, phaseLabel } from '../ui/phases.tsx'
 import { headroomText } from '../ui/deployments.tsx'
 import { DEPLOYMENT_STATUS, NEAR_LIMIT, replicaStatus, Status, WARN } from '../ui/status.tsx'
 import { CapacityTab } from './Capacity.tsx'
+import { CacheProgress } from './Models.tsx'
+import { SnippetDialog } from './Services.tsx'
 import { Metric, Metrics } from '../ui/metric.tsx'
 
 const TABS = [['replicas', '副本'], ['metrics', '指标'], ['capacity', '容量'], ['logs', '日志'], ['revisions', '修订'], ['yaml', 'YAML']] as const
@@ -94,8 +99,10 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
             >
               <Btn need="deployment.write" onClick={() => setScaling(true)}>扩缩</Btn>
               <LinkBtn need="deployment.write" icon={Pencil} to={href('deploy-edit', d.name)}>编辑</LinkBtn>
+              <LinkBtn need="deployment.write" icon={Copy} to={copyHref(d.name)}>复制</LinkBtn>
               <Btn need="deployment.write" kind="danger" onClick={remove}>删除</Btn>
             </PageHead>
+            {d.ready > 0 && <NextSteps d={d} />}
             {failed.map((r) => <DiagnosisCard key={r.id} deployment={d} replica={r} />)}
             {d.rollout && <RolloutCard d={d} replicas={list} />}
             {d.state === 'waiting' && !d.rollout && (
@@ -125,6 +132,36 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
       }}
     </Load>
   )
+}
+
+/** 刚建好的部署就绪后，原地给出接下来要做的事。已经有请求进来或过了一天就不再显示。 */
+function NextSteps({ d }: { d: Deployment }) {
+  const services = useServices().data
+  const [code, setCode] = useState(false)
+  const now = useNow()
+  const service = services?.find((s) => d.services?.includes(s.name))
+  if (!services || d.revision > 1 || !d.createdAt || now - Date.parse(d.createdAt) > 86_400_000 || (service?.requestsPerMinute ?? 0) > 0) return null
+  return (
+    <Callout status={{ ...DEPLOYMENT_STATUS.running }} title="已就绪，可以调用了">
+      {service ? <p>调用方在 <code>model</code> 字段里填 <code>{service.name}</code>。</p> : <p>还没有服务指向这个部署。先在“服务”页建一个，调用方才能访问。</p>}
+      <div className="row mt">
+        {service ? (
+          <>
+            <LinkBtn small icon={MessageSquare} to={`${href('playground')}?service=${encodeURIComponent(service.name)}`} need="playground.use">去体验</LinkBtn>
+            <Btn small onClick={() => setCode(true)}>调用代码</Btn>
+          </>
+        ) : <LinkBtn small to={href('services')}>去建服务</LinkBtn>}
+        <LinkBtn small icon={KeyRound} to={href('keys')} need="key.write">新建密钥</LinkBtn>
+      </div>
+      {code && service && <SnippetDialog service={service} onClose={() => setCode(false)} />}
+    </Callout>
+  )
+}
+
+/** 正在下载模型时，显示下载了多少、还要多久。 */
+function Downloading({ d, node }: { d: Deployment; node: string }) {
+  const cache = useModels().data?.find((m) => m.name === d.spec.model.id && m.source === d.spec.model.source)?.caches.find((c) => c.node === node)
+  return cache?.state === 'downloading' ? <div className="mt"><CacheProgress cache={cache} /></div> : null
 }
 
 function RolloutCard({ d, replicas }: { d: Deployment; replicas: readonly Replica[] }) {
@@ -201,6 +238,7 @@ function Replicas({ d, items }: { d: Deployment; items: readonly Replica[] }) {
               {(m.attempt ?? 0) > 1 && <div><dt>第几次尝试</dt><dd>{m.attempt}</dd></div>}
             </dl>
             {showPhase && <PhaseSteps phase={m.phase} progress={m.progress} failed={r.state === 'failed'} />}
+            {showPhase && m.phase === 'prepare_model' && r.state === 'starting' && <Downloading d={d} node={m.node} />}
             {m.message && <p className="small muted mt">{m.message}</p>}
             {m.command && <details className="mt small"><summary>等价命令</summary><div className="mt"><Code text={m.command} fixed /></div></details>}
           </div>
@@ -286,6 +324,7 @@ function RevisionList({ d, items }: { d: Deployment; items: readonly Revision[] 
               {r.number !== d.revision && (
                 <>
                   <Btn small kind="ghost" onClick={() => { setFrom(r.number); setTo(d.revision) }}>和当前对比</Btn>
+                  <LinkBtn small kind="ghost" need="deployment.write" to={copyHref(d.name, r.number)}>复制成新部署</LinkBtn>
                   <Btn small need="deployment.write" onClick={() => rollback(d, r.number)}>回滚到此</Btn>
                 </>
               )}

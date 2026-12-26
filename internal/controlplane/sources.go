@@ -3,6 +3,7 @@
 package controlplane
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,6 +101,7 @@ type modelInfo struct {
 	Task     string
 	Arch     string
 	Size     int64
+	GGUF     bool // 只有 GGUF 权重
 }
 
 func escapeRepo(id string) string {
@@ -141,7 +143,7 @@ func (s *Server) lookup(ctx context.Context, src source, ref api.ModelRef) (mode
 	for _, f := range d.Siblings {
 		files[f.Name] = f.Size
 	}
-	out.Size = weightSize(files)
+	out.Size, out.GGUF = weightSize(files)
 	return out, nil
 }
 
@@ -190,24 +192,50 @@ func (s *Server) lookupMS(ctx context.Context, src source, ref api.ModelRef) (mo
 			out.Task = m.Data.Tasks[0].Name
 		}
 	}
+	// StorageSize 是整个仓库的大小，几种格式的权重会重复算，所以优先按文件算。
+	var l struct {
+		Data struct {
+			Files []struct {
+				Path string
+				Size int64
+			}
+		}
+	}
+	if err := s.fetch(ctx, src, base+"/repo/files?Recursive=true&Revision="+url.QueryEscape(out.Revision), &l); err == nil {
+		files := map[string]int64{}
+		for _, f := range l.Data.Files {
+			files[f.Path] = f.Size
+		}
+		if size, gguf := weightSize(files); size > 0 || gguf {
+			out.Size, out.GGUF = size, gguf
+		}
+	}
 	return out, nil
 }
 
-// weightSize 估算权重大小：有 safetensors 时只算它，避免把重复格式算两遍。
-func weightSize(files map[string]int64) int64 {
-	var st, other int64
+// 同一份权重的其他精度，例如 model.fp32-00001-of-00002.safetensors。
+var variantRe = regexp.MustCompile(`\.(fp16|bf16|fp32)[-.]`)
+
+// weightSize 估算权重大小：有 safetensors 时只算它，避免把重复的格式和精度算两遍。
+// 只有 GGUF 时大小是 0：里面通常是多种量化，加起来没有意义。
+func weightSize(files map[string]int64) (size int64, gguf bool) {
+	var st, variant, other int64
 	for n, sz := range files {
 		switch {
 		case strings.HasSuffix(n, ".safetensors") && !strings.Contains(n, "/"):
-			st += sz
+			if variantRe.MatchString(n) {
+				variant += sz
+			} else {
+				st += sz
+			}
 		case strings.HasSuffix(n, ".safetensors"), strings.HasSuffix(n, ".bin"), strings.HasSuffix(n, ".pt"), strings.HasSuffix(n, ".pth"):
 			other += sz
+		case strings.HasSuffix(n, ".gguf"):
+			gguf = true
 		}
 	}
-	if st > 0 {
-		return st
-	}
-	return other
+	size = cmp.Or(st, variant, other)
+	return size, gguf && size == 0
 }
 
 // pinModel 固定模型版本。已经是提交哈希时不需要联网。
@@ -412,6 +440,9 @@ func (s *Server) identify(ctx context.Context, ref api.ModelRef, env api.EnvSett
 			return fail(explainSource(ref, src, err))
 		}
 		h.Revision, h.Architecture, h.SizeBytes, h.Type = info.Revision, info.Arch, info.Size, taskTypes[info.Task]
+		if info.GGUF {
+			h.Warnings = append(h.Warnings, "这个仓库只有 GGUF 权重，通常放着多种量化，算不出要用多少显存。建议换成 safetensors 权重的仓库")
+		}
 		p := "/" + escapeRepo(ref.Id) + "/resolve/" + url.PathEscape(info.Revision) + "/config.json"
 		if ref.Source == api.SourceModelScope {
 			p = "/models" + p
@@ -427,17 +458,45 @@ func (s *Server) identify(ctx context.Context, ref api.ModelRef, env api.EnvSett
 	return h
 }
 
+// configFields 是 config.json 里用得到的字段。
+type configFields struct {
+	Architectures []string `json:"architectures"`
+	Heads         int      `json:"num_attention_heads"`
+	Layers        int      `json:"num_hidden_layers"`
+	Context       int      `json:"max_position_embeddings"`
+	KVHeads       int      `json:"num_key_value_heads"`
+	HeadDim       int      `json:"head_dim"`
+	Hidden        int      `json:"hidden_size"`
+
+	// 下面这些说明 KV 缓存不是“每层都存全部历史”，套公式会算错。
+	LoraRank      int             `json:"kv_lora_rank"`
+	SlidingWindow int             `json:"sliding_window"`
+	UseSliding    *bool           `json:"use_sliding_window"`
+	LayerTypes    []string        `json:"layer_types"`
+	State         json.RawMessage `json:"state_size"`
+	MambaState    json.RawMessage `json:"mamba_d_state"`
+	Linear        json.RawMessage `json:"linear_attn_config"`
+}
+
+// kvBytes 估算每个 token 占多少 KV 缓存：2 × 层数 × KV 头数 × 每头维度 × 2 字节。结构特殊时返回 0。
+func (c *configFields) kvBytes() int64 {
+	sliding := c.SlidingWindow > 0 && deref(c.UseSliding) || c.SlidingWindow > 0 && c.UseSliding == nil
+	special := slices.ContainsFunc(c.LayerTypes, func(t string) bool { return t != "full_attention" })
+	if c.LoraRank > 0 || sliding || special || len(c.State)+len(c.MambaState)+len(c.Linear) > 0 {
+		return 0
+	}
+	kv, dim := cmp.Or(c.KVHeads, c.Heads), c.HeadDim
+	if dim == 0 && c.Heads > 0 {
+		dim = c.Hidden / c.Heads
+	}
+	return 2 * int64(c.Layers) * int64(kv) * int64(dim) * 2
+}
+
 // readConfig 从 config.json 补充提示信息。多模态模型的参数在 text_config 里。
 func readConfig(raw []byte, h *api.ModelHints) {
-	type fields struct {
-		Architectures []string `json:"architectures"`
-		Heads         int      `json:"num_attention_heads"`
-		Layers        int      `json:"num_hidden_layers"`
-		Context       int      `json:"max_position_embeddings"`
-	}
 	var c struct {
-		fields
-		Text fields `json:"text_config"`
+		configFields
+		Text configFields `json:"text_config"`
 	}
 	if json.Unmarshal(raw, &c) != nil {
 		h.Warnings = append(h.Warnings, "config.json 不是合法的 JSON")
@@ -450,6 +509,9 @@ func readConfig(raw []byte, h *api.ModelHints) {
 		return b
 	}
 	h.AttentionHeads, h.Layers, h.ContextLength = pick(c.Heads, c.Text.Heads), pick(c.Layers, c.Text.Layers), pick(c.Context, c.Text.Context)
+	if h.KvBytesPerToken = c.kvBytes(); c.Text.Layers > 0 {
+		h.KvBytesPerToken = c.Text.kvBytes()
+	}
 	if len(c.Architectures) > 0 {
 		h.Architecture = c.Architectures[0]
 	}

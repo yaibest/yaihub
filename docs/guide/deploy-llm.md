@@ -1,5 +1,24 @@
 # 部署大语言模型
 
+## 不知道参数怎么填
+
+让平台按现有机器剩余的显存推荐，控制台的“模型广场”和命令行都可以：
+
+```bash
+./yaihub hub search qwen3 --type chat                  # 标明现在放不放得下；--source huggingface 换来源
+./yaihub deploy recommend Qwen/Qwen3-8B                # 列出几档配置和理由
+./yaihub deploy recommend Qwen/Qwen3-8B --tier balanced > qwen.yaml   # 输出这一档的 YAML，可以改完再提交
+./yaihub apply -f qwen.yaml
+```
+
+`--preset` 选用途：`general`（默认）、`low-latency`、`throughput`、`long-context`、`small-memory`。推荐是估算，没有压测过。
+
+照着已有的部署再建一个：
+
+```bash
+./yaihub deploy copy qwen3-8b qwen3-8b-test
+```
+
 ## 多张卡
 
 写并行布局，平台自动算卡数，并选相邻的卡：

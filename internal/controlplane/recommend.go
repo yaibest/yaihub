@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controlplane
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"math"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/catalog"
+	"github.com/yaibest/yaihub/internal/store"
+)
+
+// 估算用的常数，见 docs/design/15-easy-deploy.md#怎么算。
+const (
+	baseOverhead  = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
+	minPool       = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
+	leanContext   = 8192
+	wholeUse      = 0.9 // 整卡副本，引擎默认大约用掉整张卡的九成
+	budgetStep    = 512 << 20
+	defaultPreset = "general"
+)
+
+// card 是一张能用的卡和它现在剩多少显存。
+type card struct {
+	*Device
+	free  int64 // 能分给一个共享副本的显存
+	whole bool  // 现在能整卡分配
+}
+
+// cards 列出满足放置要求的卡和剩余显存。
+func (w *World) cards(req Request) []card {
+	u := w.usage(nil)
+	var out []card
+	for _, name := range catalog.SortedKeys(w.Nodes) {
+		n := w.Nodes[name]
+		if nodeReject(n, req) != "" {
+			continue
+		}
+		for _, d := range n.Devices {
+			if deviceReject(d, req) != "" || d.measuring {
+				continue
+			}
+			c := card{Device: d, whole: !u.taken(d.UUID) && !w.outsideFull(d)}
+			if !u.whole[d.UUID] {
+				c.free = max(w.sharedLimit(d)-u.shared[d.UUID]-d.other, 0)
+			}
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// wholeGroup 找一组同一节点、同一型号、现在就空着的卡，perCard 是 n 张卡时每张卡要用的显存。
+func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memory int64) {
+	type key struct {
+		node, model string
+		memory      int64
+	}
+	free := map[key]int{}
+	most := 0
+	for _, c := range cards {
+		if c.whole {
+			k := key{c.Node, c.Info.Model, c.Info.MemoryBytes}
+			free[k]++
+			most = max(most, free[k])
+		}
+	}
+	for n = 1; n <= most; n *= 2 {
+		if heads > 0 && heads%n != 0 {
+			continue
+		}
+		for k, count := range free {
+			// 几种卡都放得下时用显存小的，把大卡留给大模型。
+			if count >= n && float64(perCard(n)) <= float64(k.memory)*wholeUse && (memory == 0 || k.memory < memory) {
+				memory = k.memory
+			}
+		}
+		if memory > 0 {
+			return n, memory
+		}
+	}
+	return 0, 0
+}
+
+// slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到百分之一，要补上。
+func (c card) slack() int64 {
+	if c.Device == nil {
+		return 0
+	}
+	return c.Info.MemoryBytes / 100
+}
+
+func maxFree(cards []card) (best card) {
+	for _, c := range cards {
+		if best.Device == nil || c.free > best.free {
+			best = c
+		}
+	}
+	return best
+}
+
+// fit 只按权重粗略判断放不放得下，用在搜索结果里。
+func fit(size int64, cards []card) api.HubFit {
+	switch {
+	case size <= 0:
+		return api.HubFit{State: api.FitUnknown, Text: "上游没有给出大小"}
+	case len(cards) == 0:
+		return api.HubFit{State: api.FitUnknown, Text: "现在没有可用的加速卡"}
+	}
+	need := func(n int) int64 { return size/int64(n) + baseOverhead + minPool }
+	best := maxFree(cards)
+	if best.free >= need(1)+best.slack() {
+		return api.HubFit{State: api.FitCard, Text: "一张卡放得下"}
+	}
+	if n, _ := wholeGroup(cards, 0, need); n == 1 {
+		return api.HubFit{State: api.FitCard, Text: "一张卡放得下"}
+	} else if n > 1 {
+		return api.HubFit{State: api.FitCards, Text: fmt.Sprintf("要 %d 张空闲的卡", n)}
+	}
+	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s，单张卡最多剩 %s", gibUp(need(1)+best.slack()), gibDown(best.free))}
+}
+
+// 说明放不下时，需要的往上取、剩下的往下取，免得四舍五入后看起来放得下。
+func gibUp(n int64) string   { return fmt.Sprintf("%.1f GiB", math.Ceil(float64(n)/(1<<30)*10)/10) }
+func gibDown(n int64) string { return fmt.Sprintf("%.1f GiB", math.Floor(float64(n)/(1<<30)*10)/10) }
+
+// ListPresets 列出内置的预设。
+func (s *Server) ListPresets(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.presets)
+}
+
+// 模型类型对应的推理接口，用来挑引擎。
+var typeEndpoints = map[string]string{"chat": "chat", "embedding": "embeddings", "rerank": "rerank", "asr": "transcriptions", "tts": "speech"}
+
+// pickEngine 选引擎：能提供这类接口的里面，优先模型配方里写在前面的，再优先接口最全的。
+func (s *Server) pickEngine(ctx context.Context, in api.RecommendInput, h *api.ModelHints) (*engineVersion, error) {
+	if in.Engine != "" && in.EngineVersion != "" {
+		return getEngineVersion(ctx, s.db, in.Engine, in.EngineVersion)
+	}
+	all, err := store.Many[engineVersion](ctx, s.db, `SELECT DISTINCT ON (engine) * FROM engine_versions WHERE $1='' OR engine=$1 ORDER BY engine, created_at DESC, name DESC`, in.Engine)
+	if err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		return nil, notFound("引擎", in.Engine)
+	}
+	want := typeEndpoints[cmp.Or(string(h.Type), "chat")]
+	rank := func(e *engineVersion) [3]int {
+		k := [3]int{1, len(h.Recipe.Engines), -len(e.Spec.Endpoints)}
+		if slices.Contains(e.Spec.Endpoints, want) {
+			k[0] = 0
+		}
+		if i := slices.IndexFunc(h.Recipe.Engines, func(r api.RecipeArgs) bool { return r.Engine == e.Engine }); i >= 0 {
+			k[1] = i
+		}
+		return k
+	}
+	best := slices.MinFunc(all, func(a, b engineVersion) int {
+		x, y := rank(&a), rank(&b)
+		return slices.Compare(x[:], y[:])
+	})
+	return &best, nil
+}
+
+// RecommendDeployment 给出几档配置。只推荐，不拦截：算不出来时说明原因，用户仍可以自定义部署。
+func (s *Server) RecommendDeployment(w http.ResponseWriter, r *http.Request) {
+	out, err := func() (api.Recommendation, error) {
+		var in api.RecommendInput
+		if err := readJSON(w, r, &in); err != nil {
+			return api.Recommendation{}, err
+		}
+		return s.recommendDeployment(r.Context(), in)
+	}()
+	reply(w, r, http.StatusOK, out, err)
+}
+
+func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput) (api.Recommendation, error) {
+	out := api.Recommendation{Options: []api.RecommendOption{}, Notes: []string{}, Alternatives: []api.HubModel{}}
+	in.Preset = cmp.Or(in.Preset, defaultPreset)
+	i := slices.IndexFunc(s.presets, func(p api.Preset) bool { return p.Name == in.Preset })
+	if i < 0 {
+		return out, notFound("预设", in.Preset)
+	}
+	if err := checkSecret(ctx, s.db, in.Model.TokenSecret, api.SecretToken); err != nil {
+		return out, err
+	}
+	project, err := resolveProject(ctx, s.db, in.Project, "")
+	if err != nil {
+		return out, err
+	}
+	if err := checkSecretProject(ctx, s.db, project, &api.DeploymentSpec{Model: in.Model}); err != nil {
+		return out, err
+	}
+	env, _ := s.effective(nil, nil)
+	h := s.identify(ctx, in.Model, env, "")
+	s.recommend(&h, in.Model)
+	if in.Model.Source == api.SourceImported && h.SizeBytes == 0 {
+		if err := s.db.QueryRow(ctx, `SELECT coalesce(max(size_bytes), 0) FROM models WHERE source=$1 AND name=$2 AND revision=$3`, in.Model.Source, in.Model.Id, in.Model.Revision).Scan(&h.SizeBytes); err != nil {
+			return out, err
+		}
+	}
+	ev, err := s.pickEngine(ctx, in, &h)
+	if err != nil {
+		return out, err
+	}
+	world, err := s.loadWorld(ctx, s.db)
+	if err != nil {
+		return out, err
+	}
+	h.SuggestedDevices = suggestDevices(h.SizeBytes, world)
+	out.Model, out.Engine, out.EngineVersion, out.Preset = h, ev.Engine, ev.Name, in.Preset
+	e := &estimator{world: world, ev: &ev.Spec, hints: &h, preset: s.presets[i], in: in, project: project}
+	if err := e.run(&out); err != nil {
+		return out, err
+	}
+	if out.Problem != "" && h.SizeBytes > 0 && len(e.cards) > 0 {
+		out.Alternatives = s.smaller(ctx, in.Model, string(h.Type), h.SizeBytes, e.cards)
+	}
+	return out, nil
+}
+
+// estimator 按公式算出几档配置，不访问数据库和网络。
+type estimator struct {
+	world   *World
+	ev      *api.EngineVersionSpec
+	hints   *api.ModelHints
+	preset  api.Preset
+	in      api.RecommendInput
+	project string
+
+	cards    []card
+	overhead int64
+	kv       int64 // 每个 token 的 KV；0 表示不知道，或这类模型不需要
+	chat     bool
+	name     string
+	args     []string
+	values   map[string]string
+}
+
+// plan 是一档还没放置的配置。
+type plan struct {
+	tier        api.RecommendOptionTier
+	title       string
+	devices     int   // 整卡时的卡数；0 表示共享一张卡
+	budget      int64 // 共享一张卡时的显存预算
+	memory      int64 // 每张卡预计占用
+	context     int
+	concurrency float64
+	reasons     []string
+}
+
+// pool 是放下 n 个用满上下文的请求要多少 KV 缓存；不知道结构时按权重的三成留。
+func (e *estimator) pool(context int, n float64) int64 {
+	if e.kv == 0 {
+		return max(e.hints.SizeBytes*3/10, minPool)
+	}
+	return max(int64(float64(e.kv)*float64(context)*n), minPool)
+}
+
+func (e *estimator) need(devices, context int, n float64) int64 {
+	return (e.hints.SizeBytes+e.pool(context, n))/int64(devices) + e.overhead
+}
+
+// holds 反过来算：每张卡给 memory 时，能放下几个用满上下文的请求。
+func (e *estimator) holds(devices, context int, memory int64) float64 {
+	if e.kv == 0 || context == 0 {
+		return 0
+	}
+	left := (memory-e.overhead)*int64(devices) - e.hints.SizeBytes
+	return math.Floor(float64(left)/float64(e.kv*int64(context))*10) / 10
+}
+
+func (e *estimator) run(out *api.Recommendation) error {
+	h := e.hints
+	rev := &Revision{Deployment: "", Engine: *e.ev, Project: e.world.Projects[e.project]}
+	req, err := NewRequest(rev)
+	if err != nil {
+		return err
+	}
+	e.cards = e.world.cards(req)
+	e.chat = h.Type == "" || h.Type == "chat"
+	e.overhead = baseOverhead
+	if e.ev.MemoryOverhead != "" {
+		if x, err := catalog.ParseSize(e.ev.MemoryOverhead); err == nil {
+			e.overhead = max(e.overhead, x)
+		}
+	}
+	limit := 0
+	if e.chat {
+		e.kv = h.KvBytesPerToken
+		limit, _ = strconv.Atoi(e.preset.Values[catalog.ParamContext])
+		if h.ContextLength > 0 && h.ContextLength < limit {
+			limit = h.ContextLength
+			out.Notes = append(out.Notes, fmt.Sprintf("模型最长支持 %s token，上下文长度按它来", kilo(limit)))
+		}
+		if e.kv == 0 {
+			out.Notes = append(out.Notes, "这个模型的 KV 缓存结构特殊，或读不到配置，无法估算并发")
+		}
+	}
+	e.name = e.world.freeName(e.in.Name, e.in.Model.Id)
+	if i := slices.IndexFunc(h.Recipe.Engines, func(r api.RecipeArgs) bool { return r.Engine == e.ev.Engine }); i >= 0 {
+		e.args = h.Recipe.Engines[i].Args
+		if n := h.Recipe.Engines[i].Note; n != "" {
+			out.Notes = append(out.Notes, n)
+		}
+	}
+	e.values = map[string]string{}
+	if e.chat {
+		for k, v := range e.preset.Values {
+			e.values[k] = v
+		}
+		if _, skipped := catalog.ParamArgs(e.ev, e.values); len(skipped) > 0 {
+			out.Notes = append(out.Notes, fmt.Sprintf("%s 没有这个预设里的 %s，已跳过", cmp.Or(e.ev.Title, e.ev.Engine), paramTitles(skipped)))
+		}
+	}
+	switch {
+	case h.SizeBytes <= 0:
+		out.Problem = "读不到模型大小，算不出推荐配置。可以自定义部署，由引擎判断能不能运行"
+		return nil
+	case len(e.cards) == 0:
+		out.Problem = "现在没有能用的加速卡：节点不在线、已封锁，或和引擎要求的驱动、型号不匹配"
+		return nil
+	}
+	for _, p := range e.plans(limit) {
+		o, wait, err := e.place(p)
+		if err != nil {
+			return err
+		}
+		if o == nil {
+			if len(out.Options) == 0 {
+				out.Problem = wait
+			}
+			continue
+		}
+		out.Problem = ""
+		out.Options = append(out.Options, *o)
+	}
+	if len(out.Options) == 0 && out.Problem == "" {
+		out.Problem = e.shortage()
+	}
+	return nil
+}
+
+func (e *estimator) shortage() string {
+	best := maxFree(e.cards)
+	need := e.need(1, min(leanContext, cmp.Or(e.hints.ContextLength, leanContext)), 1) + best.slack()
+	msg := fmt.Sprintf("放不下：至少要约 %s 显存，现在单张卡最多剩 %s（%s 的卡 %d）", gibUp(need), gibDown(best.free), best.Node, best.Index)
+	if best.other > 0 {
+		msg += fmt.Sprintf("，平台外的程序占着 %s", gib(best.other))
+	}
+	if len(e.ev.MemoryBudgetArgs) == 0 {
+		msg += "。这个引擎不能限制显存，要一张空闲的整卡"
+	}
+	return msg
+}
+
+// plans 算出要尝试的各档，从省到多。
+func (e *estimator) plans(limit int) []plan {
+	var out []plan
+	best := maxFree(e.cards)
+	free := best.free
+	if len(e.ev.MemoryBudgetArgs) == 0 {
+		free = 0 // 不能限制显存的引擎不推荐共享
+	}
+	round := func(n int64) int64 { return min((n+budgetStep-1)/budgetStep*budgetStep, free/(100<<20)*(100<<20)) }
+	share := func(tier api.RecommendOptionTier, title string, context int, n float64) (plan, bool) {
+		need := e.need(1, context, n) + best.slack()
+		if need > free {
+			return plan{}, false
+		}
+		b := round(need)
+		return plan{tier: tier, title: title, budget: b, memory: b, context: context, concurrency: e.holds(1, context, b)}, true
+	}
+
+	lean, hasLean := share(api.TierLean, "省资源", min(leanContext, limit), 1)
+	if hasLean {
+		lean.reasons = []string{"占用最少，能跑起来，适合试用"}
+		out = append(out, lean)
+	}
+
+	// 均衡：先按预设的目标；放不下时先减并发，再减上下文。
+	target := e.preset.Concurrency
+	context, n := limit, target
+	try := func() (plan, bool) {
+		p, ok := share(api.TierBalanced, "均衡", context, n)
+		devices, memory := wholeGroup(e.cards, e.hints.AttentionHeads, func(d int) int64 { return e.need(d, context, n) })
+		// 需要的显存过了整卡的六成，再共享也放不下别的，不如给整张卡。
+		if devices > 0 && (!ok || float64(e.need(1, context, n)) > 0.6*float64(memory)) {
+			return e.whole(api.TierBalanced, "均衡", devices, memory, context), true
+		}
+		return p, ok
+	}
+	balanced, ok := try()
+	for !ok && (n > 1 || context > leanContext) {
+		if n > 1 {
+			n = max(n/2, 1)
+		} else {
+			context = max(context/2, leanContext)
+		}
+		if balanced, ok = try(); ok && e.chat {
+			why := fmt.Sprintf("显存不够“%s”的目标", e.preset.Title)
+			if context < limit {
+				why += fmt.Sprintf("，上下文从 %s 减到 %s", kilo(limit), kilo(context))
+			} else {
+				why += "，并发减少了"
+			}
+			balanced.reasons = append(balanced.reasons, why)
+		}
+	}
+	if ok && (!hasLean || balanced.memory > lean.memory || balanced.context > lean.context || balanced.devices > 0) {
+		if balanced.context == limit && n == target && e.chat {
+			balanced.reasons = append(balanced.reasons, fmt.Sprintf("满足“%s”：%s", e.preset.Title, e.preset.Description))
+		}
+		out = append(out, balanced)
+	}
+
+	// 高并发：一组空闲的整卡；没有就用完剩余最多的那张卡。
+	var perf plan
+	if d, m := wholeGroup(e.cards, e.hints.AttentionHeads, func(d int) int64 { return e.need(d, cmp.Or(balanced.context, limit), 1) }); d > 0 {
+		perf = e.whole(api.TierPerformance, "高并发", d, m, cmp.Or(balanced.context, limit))
+	} else if ok {
+		perf = plan{tier: api.TierPerformance, title: "高并发", budget: free / (100 << 20) * (100 << 20), context: balanced.context}
+		perf.memory, perf.concurrency = perf.budget, e.holds(1, perf.context, perf.budget)
+		perf.reasons = []string{"用完剩余显存最多的那张卡，之后同卡放不下别的副本"}
+	}
+	if perf.memory*int64(max(perf.devices, 1)) > balanced.memory*int64(max(balanced.devices, 1))*5/4 {
+		out = append(out, perf)
+	}
+	return out
+}
+
+func (e *estimator) whole(tier api.RecommendOptionTier, title string, devices int, memory int64, context int) plan {
+	use := int64(float64(memory) * wholeUse)
+	p := plan{tier: tier, title: title, devices: devices, memory: use, context: context, concurrency: e.holds(devices, context, use)}
+	if devices > 1 {
+		p.reasons = append(p.reasons, fmt.Sprintf("一张卡放不下，用 %d 张同型号的空闲卡做张量并行", devices))
+	} else {
+		p.reasons = append(p.reasons, "独占一张空闲的卡，不受别的副本影响")
+	}
+	return p
+}
+
+// place 用真正的调度规则放一遍，放不下的不推荐。
+func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
+	spec := api.DeploymentSpec{Model: e.in.Model, Engine: e.ev.Engine, EngineVersion: e.ev.Name}
+	if p.budget > 0 {
+		spec.Resources = api.Resources{Layout: api.Layout{Tp: 1}, MemoryBudget: strconv.FormatFloat(math.Floor(float64(p.budget)/(1<<30)*10)/10, 'f', -1, 64) + "Gi"}
+	} else {
+		spec.Resources.Layout.Tp = p.devices
+	}
+	values := map[string]string{}
+	for k, v := range e.values {
+		values[k] = v
+	}
+	if p.context > 0 {
+		values[catalog.ParamContext] = strconv.Itoa(p.context)
+	}
+	params, _ := catalog.ParamArgs(e.ev, values)
+	spec.Args = append(append([]string{}, params...), e.args...)
+	rev := &Revision{Deployment: e.name, Spec: spec, Engine: *e.ev, Project: e.world.Projects[e.project]}
+	req, err := NewRequest(rev)
+	if err != nil {
+		return nil, "", err
+	}
+	at, wait := Place(e.world, req)
+	if at == nil {
+		return nil, wait, nil
+	}
+	view, _ := at.view()
+	one := 1
+	return &api.RecommendOption{
+		Tier: p.tier, Title: p.title, Placement: view, MemoryBytes: p.memory, ContextLength: p.context, Concurrency: max(p.concurrency, 0),
+		Input:   api.DeploymentInput{Project: e.project, Name: e.name, Replicas: &one, Spec: spec},
+		Reasons: append([]string{}, p.reasons...),
+	}, "", nil
+}
+
+var notName = regexp.MustCompile(`[^a-z0-9.-]+`)
+
+// freeName 由模型名得到一个还没被占用的部署名。
+func (w *World) freeName(want, model string) string {
+	if want == "" {
+		parts := strings.FieldsFunc(model, func(r rune) bool { return r == '/' })
+		if len(parts) > 0 {
+			want = parts[len(parts)-1]
+		}
+		want = strings.Trim(notName.ReplaceAllString(strings.ToLower(want), "-"), ".-")
+		want = cmp.Or(strings.TrimRight(want[:min(len(want), 58)], ".-"), "model")
+	}
+	name := want
+	for i := 2; w.deployment(name) != nil; i++ {
+		name = fmt.Sprintf("%s-%d", want, i)
+	}
+	return name
+}
+
+// 平台认识的几个用途，引擎没有这个字段时用来说明跳过了什么。
+var keyTitles = map[string]string{catalog.ParamContext: "上下文长度", catalog.ParamConcurrency: "最大并发请求", catalog.ParamMode: "性能侧重"}
+
+func paramTitles(keys []string) string {
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = cmp.Or(keyTitles[k], k)
+	}
+	return strings.Join(out, "、")
+}
+
+func kilo(n int) string {
+	if n >= 1024 && n%1024 == 0 {
+		return fmt.Sprintf("%dK", n/1024)
+	}
+	return strconv.Itoa(n)
+}
+
+var sizeInName = regexp.MustCompile(`(?i)[-_]\d+(\.\d+)?[bm]([-_.].*)?$`)
+
+// smaller 在同一组织的同系列里找放得下的模型；找不到或连不上时返回空，不影响推荐结果。
+func (s *Server) smaller(ctx context.Context, ref api.ModelRef, typ string, size int64, cards []card) []api.HubModel {
+	out := []api.HubModel{}
+	owner, base, ok := strings.Cut(ref.Id, "/")
+	if !ok || (ref.Source != api.SourceHuggingFace && ref.Source != api.SourceModelScope) {
+		return out
+	}
+	page, err := s.searchHub(ctx, api.SearchHubParams{Source: ref.Source, Owner: owner, Q: sizeInName.ReplaceAllString(base, ""), Sort: "downloads"})
+	if err != nil {
+		return out
+	}
+	for _, m := range page.Items {
+		m.Fit = hubFit(&m, cards)
+		if m.Safetensors && m.SizeBytes < size && (typ == "" || m.Type == typ) && (m.Fit.State == api.FitCard || m.Fit.State == api.FitCards) {
+			out = append(out, m)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b api.HubModel) int { return cmp.Compare(b.SizeBytes, a.SizeBytes) })
+	return out[:min(len(out), 3)]
+}

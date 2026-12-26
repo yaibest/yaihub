@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controlplane
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/catalog"
+	"github.com/yaibest/yaihub/test/simnode"
+)
+
+const gb = int64(1) << 30
+
+func TestKVBytes(t *testing.T) { // 2-H6
+	for name, c := range map[string]struct {
+		config string
+		want   int64
+	}{
+		"Qwen3-8B":  {`{"num_hidden_layers":36,"num_attention_heads":32,"num_key_value_heads":8,"head_dim":128,"hidden_size":4096,"sliding_window":null,"use_sliding_window":false}`, 2 * 36 * 8 * 128 * 2},
+		"没有 KV 头数":  {`{"num_hidden_layers":2,"num_attention_heads":4,"hidden_size":64}`, 2 * 2 * 4 * 16 * 2},
+		"多模态":       {`{"num_hidden_layers":9,"text_config":{"num_hidden_layers":2,"num_attention_heads":4,"hidden_size":64}}`, 2 * 2 * 4 * 16 * 2},
+		"MLA":       {`{"num_hidden_layers":2,"num_attention_heads":4,"hidden_size":64,"kv_lora_rank":512}`, 0},
+		"滑动窗口":      {`{"num_hidden_layers":2,"num_attention_heads":4,"hidden_size":64,"sliding_window":4096}`, 0},
+		"关掉的滑动窗口":   {`{"num_hidden_layers":2,"num_attention_heads":4,"hidden_size":64,"sliding_window":4096,"use_sliding_window":false}`, 2 * 2 * 4 * 16 * 2},
+		"混合注意力":     {`{"num_hidden_layers":2,"num_attention_heads":4,"hidden_size":64,"layer_types":["full_attention","linear_attention"]}`, 0},
+		"没有 config": {`{}`, 0},
+	} {
+		var h api.ModelHints
+		if readConfig([]byte(c.config), &h); h.KvBytesPerToken != c.want {
+			t.Errorf("%s：得到 %d，应为 %d", name, h.KvBytesPerToken, c.want)
+		}
+	}
+}
+
+func setMemory(n *Node, bytes int64) {
+	for _, d := range n.Devices {
+		d.Info.MemoryBytes, d.Info.Model = bytes, fmt.Sprintf("GPU %d", bytes/gb)
+	}
+}
+
+func TestFit(t *testing.T) { // 2-H5
+	for name, c := range map[string]struct {
+		size   int64
+		cards  int
+		memory int64
+		other  int64
+		want   api.HubFitState
+	}{
+		"没有大小":     {0, 1, 24 * gb, 0, api.FitUnknown},
+		"没有卡":      {gb, 0, 0, 0, api.FitUnknown},
+		"一张卡放得下":   {16 * gb, 1, 24 * gb, 0, api.FitCard},
+		"别人占着放不下":  {16 * gb, 1, 24 * gb, 12 * gb, api.FitNone},
+		"别人占着也放得下": {4 * gb, 1, 24 * gb, 12 * gb, api.FitCard},
+		"要四张卡":     {70 * gb, 4, 24 * gb, 0, api.FitCards},
+		"四张卡也放不下":  {200 * gb, 4, 24 * gb, 0, api.FitNone},
+	} {
+		s := newSim(t, c.cards)
+		setMemory(s.w.Nodes["n1"], c.memory)
+		for _, d := range s.w.Nodes["n1"].Devices {
+			d.other = c.other
+		}
+		if f := fit(c.size, s.w.cards(Request{})); f.State != c.want || f.Text == "" {
+			t.Errorf("%s：得到 %+v", name, f)
+		}
+	}
+}
+
+func estimate(t *testing.T, w *World, h api.ModelHints, preset string, engine string) api.Recommendation {
+	t.Helper()
+	all, err := catalog.Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := catalog.Presets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &estimator{world: w, hints: &h, in: api.RecommendInput{Model: api.ModelRef{Source: api.SourceModelScope, Id: "Qwen/Qwen3-8B"}}}
+	for _, b := range all {
+		if b.Spec.Engine == engine {
+			e.ev = b.Spec
+		}
+	}
+	for _, p := range ps {
+		if p.Name == preset {
+			e.preset = p
+		}
+	}
+	var out api.Recommendation
+	if err := e.run(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func tiers(r api.Recommendation) string {
+	var out []string
+	for _, o := range r.Options {
+		how := fmt.Sprintf("%d卡", o.Input.Spec.Resources.Layout.Tp)
+		if b := o.Input.Spec.Resources.MemoryBudget; b != "" {
+			how = b
+		}
+		out = append(out, fmt.Sprintf("%s=%s/%d", o.Tier, how, o.ContextLength))
+	}
+	return strings.Join(out, " ")
+}
+
+// Qwen3-8B：权重 16.4 GB，每个 token 的 KV 是 144 KiB。
+var qwen8 = api.ModelHints{Type: "chat", SizeBytes: 16_400_000_000, KvBytesPerToken: 147456, ContextLength: 40960, AttentionHeads: 32}
+
+// 每一档都用真正的调度规则放过一遍；不管怎么变，给出的都要放得下。
+func TestRecommendTiers(t *testing.T) { // 2-H6
+	small := api.ModelHints{Type: "chat", SizeBytes: 1_500_000_000, KvBytesPerToken: 114688, ContextLength: 40960, AttentionHeads: 16}
+	for name, c := range map[string]struct {
+		hints   api.ModelHints
+		preset  string
+		engine  string
+		edit    func(*sim)
+		cards   int
+		memory  int64
+		want    string // 各档：放法/上下文
+		problem string
+	}{
+		"空卡放得下":     {hints: qwen8, cards: 1, memory: 80 * gb, want: "lean=19Gi/8192 balanced=36Gi/32768 performance=1卡/32768"},
+		"过六成就给整卡":   {hints: qwen8, cards: 1, memory: 48 * gb, want: "lean=18.5Gi/8192 balanced=1卡/32768"},
+		"剩余少就减配置":   {hints: qwen8, cards: 1, memory: 24 * gb, want: "lean=18.5Gi/8192 balanced=1卡/32768"},
+		"小模型共享":     {hints: small, cards: 1, memory: 24 * gb, edit: other(16 * gb), want: "lean=4.5Gi/8192 balanced=6.7Gi/32768"},
+		"两张卡才放得下":   {hints: qwen8, cards: 2, memory: 12 * gb, want: "balanced=2卡/16384"},
+		"放不下说出还差多少": {hints: qwen8, cards: 1, memory: 16 * gb, edit: other(10 * gb), problem: "平台外的程序占着 10"},
+		"没有可用的卡":    {hints: qwen8, cards: 1, memory: 80 * gb, edit: func(s *sim) { s.w.Nodes["n1"].State = api.NodeLost }, problem: "没有能用的加速卡"},
+		"不知道大小":     {hints: api.ModelHints{Type: "chat"}, cards: 1, memory: 80 * gb, problem: "读不到模型大小"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSim(t, c.cards)
+			setMemory(s.w.Nodes["n1"], c.memory)
+			if c.edit != nil {
+				c.edit(s)
+			}
+			r := estimate(t, s.w, c.hints, defaultPreset, "vllm")
+			if got := tiers(r); got != c.want || !strings.Contains(r.Problem, c.problem) || (r.Problem == "") != (c.problem == "") {
+				t.Errorf("得到 %q，原因 %q；应为 %q，原因 %q", got, r.Problem, c.want, c.problem)
+			}
+			for _, o := range r.Options {
+				if o.Placement.Node == "" || o.MemoryBytes <= 0 || len(o.Reasons) == 0 {
+					t.Errorf("缺少信息：%+v", o)
+				}
+				if want := fmt.Sprintf("--max-model-len=%d", o.ContextLength); o.Input.Spec.Args[0] != want {
+					t.Errorf("参数 %v 里没有 %s", o.Input.Spec.Args, want)
+				}
+			}
+		})
+	}
+}
+
+func other(n int64) func(*sim) {
+	return func(s *sim) {
+		for _, d := range s.w.Nodes["n1"].Devices {
+			d.other = n
+		}
+	}
+}
+
+func TestRecommendDetails(t *testing.T) {
+	s := newSim(t, 1)
+	s.deploy("qwen3-8b", 0, 1)
+	// 引擎没有的参数跳过并说明；名字不和现有部署重复。
+	r := estimate(t, s.w, qwen8, "low-latency", "sglang")
+	if len(r.Options) == 0 || r.Options[0].Input.Name != "qwen3-8b-2" {
+		t.Fatalf("名字不对：%+v", r.Options)
+	}
+	if !strings.Contains(strings.Join(r.Notes, ""), "性能侧重") {
+		t.Errorf("没有说明跳过了什么：%v", r.Notes)
+	}
+	// 模型支持的上下文比预设短时，按模型的来。
+	r = estimate(t, s.w, qwen8, "long-context", "vllm")
+	for _, o := range r.Options {
+		if o.ContextLength > 40960 {
+			t.Errorf("上下文 %d 超过了模型的上限", o.ContextLength)
+		}
+	}
+	// 向量模型没有上下文和并发的说法。
+	emb := api.ModelHints{Type: "embedding", SizeBytes: 2 * gb, ContextLength: 8192}
+	r = estimate(t, s.w, emb, defaultPreset, "vllm")
+	if len(r.Options) == 0 || len(r.Options[0].Input.Spec.Args) != 0 || r.Options[0].ContextLength != 0 {
+		t.Errorf("向量模型：%+v", r)
+	}
+}
+
+// 假的上游：两种搜索接口，外加识别要用的模型信息。
+type fakeSearch struct {
+	*httptest.Server
+	calls atomic.Int32
+	auth  atomic.Bool
+	down  atomic.Bool
+}
+
+func newFakeSearch(t *testing.T) *fakeSearch {
+	f := &fakeSearch{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		q := r.URL.Query()
+		if r.URL.Path == "/api/models" || r.URL.Path == "/openapi/v1/models" {
+			f.calls.Add(1)
+			f.auth.Store(f.auth.Load() || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "")
+			if f.down.Load() {
+				http.Error(w, "down", http.StatusBadGateway)
+				return
+			}
+		}
+		switch {
+		case r.URL.Path == "/api/models":
+			var rows []map[string]any
+			for i := range 25 {
+				rows = append(rows, map[string]any{"id": fmt.Sprintf("org/demo-%dB", i+1), "pipeline_tag": "text-generation", "downloads": 100 - i, "gated": map[bool]any{true: "manual", false: false}[i == 1], "tags": []string{"license:mit"},
+					"safetensors": map[string]any{"total": 1000, "totalFileSize": int64(i+1) * 2 * gb}})
+			}
+			var limit int
+			_, _ = fmt.Sscan(q.Get("limit"), &limit)
+			_ = json.NewEncoder(w).Encode(rows[:min(limit, len(rows))])
+		case r.URL.Path == "/openapi/v1/models" && q.Get("filter.task") == "image-text-to-text":
+			_, _ = fmt.Fprintf(w, `{"success":true,"data":{"total_count":3,"models":[{"id":"Qwen/Qwen3-VL-8B","tasks":["image-text-to-text"],"downloads":9,"file_size":%d,"tags":["library:safetensors"]}]}}`, 16*gb)
+		case r.URL.Path == "/openapi/v1/models":
+			_, _ = fmt.Fprintf(w, `{"success":true,"data":{"total_count":41,"models":[{"id":"Qwen/Qwen3-8B","display_name":"通义千问3","tasks":["text-generation"],"file_size":%d,"tags":["library:safetensors"]},{"id":"Qwen/Qwen3-8B-GGUF","tasks":["text-generation"],"file_size":%d,"tags":["library:gguf"]}]}}`, 16*gb, 400*gb)
+		case strings.HasPrefix(r.URL.Path, "/api/models/org/demo-200B"):
+			_, _ = fmt.Fprintf(w, `{"sha":%q,"pipeline_tag":"text-generation","siblings":[{"rfilename":"model.safetensors","size":%d}]}`, strings.Repeat("a", 40), 400*gb)
+		case strings.HasPrefix(r.URL.Path, "/api/models/org/demo-4B"):
+			_, _ = fmt.Fprintf(w, `{"sha":%q,"pipeline_tag":"text-generation","siblings":[{"rfilename":"model.safetensors","size":%d}]}`, strings.Repeat("a", 40), 8*gb)
+		case r.URL.Path == "/api/v1/models/org/dup/revisions", r.URL.Path == "/api/v1/models/org/quants/revisions":
+			_, _ = fmt.Fprintf(w, `{"Data":{"RevisionMap":{"Branches":[{"Revision":"master","Sha":%q}]}}}`, strings.Repeat("b", 40))
+		case r.URL.Path == "/api/v1/models/org/dup", r.URL.Path == "/api/v1/models/org/quants":
+			_, _ = fmt.Fprintf(w, `{"Data":{"Tasks":[{"Name":"text-generation"}],"StorageSize":%d}}`, 400*gb)
+		case r.URL.Path == "/api/v1/models/org/dup/repo/files":
+			_, _ = fmt.Fprintf(w, `{"Data":{"Files":[{"Path":"model.safetensors","Size":%d},{"Path":"original/consolidated.00.pth","Size":%d}]}}`, 8*gb, 392*gb)
+		case r.URL.Path == "/api/v1/models/org/quants/repo/files":
+			_, _ = fmt.Fprintf(w, `{"Data":{"Files":[{"Path":"m-Q4_K_M.gguf","Size":%d},{"Path":"m-Q8_0.gguf","Size":%d}]}}`, 100*gb, 300*gb)
+		case strings.HasSuffix(r.URL.Path, "/config.json"):
+			_, _ = fmt.Fprint(w, `{"architectures":["LlamaForCausalLM"],"num_hidden_layers":36,"num_attention_heads":32,"num_key_value_heads":8,"head_dim":128,"max_position_embeddings":40960}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func TestHubAndRecommend(t *testing.T) { // 2-H5、2-H6
+	t.Parallel()
+	c := newCluster(t, nil)
+	hub := newFakeSearch(t)
+	c.fakeEngine()
+	a := c.admin
+	var g api.GlobalSettings
+	a.ok("GET", "/settings", nil, &g)
+	g.Env.Huggingface.Endpoint, g.Env.Modelscope.Endpoint = hub.URL, hub.URL
+	a.ok("PUT", "/settings", g, nil)
+	c.node(simnode.Config{Name: "gpu-01", Devices: 1, Engines: true})
+	eventually(t, 20*time.Second, "上报加速卡", func() bool {
+		var v api.Node
+		a.ok("GET", "/nodes/gpu-01", nil, &v)
+		return v.State == api.NodeOnline && len(v.Devices) == 1
+	})
+
+	var p api.HubPage
+	a.ok("GET", "/hub/models?q=qwen", nil, &p) // 默认是 ModelScope
+	if len(p.Items) != 2 || p.Items[1].Fit.State != api.FitUnknown || p.Total != 41 || !p.More || p.Items[0].Title != "通义千问3" || p.Items[0].Type != "chat" || !p.Items[0].Safetensors || p.Items[0].Fit.State != api.FitCard || p.Items[0].Recipe == "" {
+		t.Errorf("ModelScope 的结果不对：%+v", p)
+	}
+	a.ok("GET", "/hub/models?source=huggingface&q=demo", nil, &p)
+	if len(p.Items) != 20 || !p.More || p.Total != -1 || p.Items[0].License != "mit" || p.Items[0].Gated || !p.Items[1].Gated {
+		t.Errorf("Hugging Face 第一页不对：%+v", p)
+	}
+	n := hub.calls.Load()
+	a.ok("GET", "/hub/models?source=huggingface&q=demo", nil, &p)
+	if hub.calls.Load() != n {
+		t.Error("同样的搜索没有用缓存")
+	}
+	a.ok("GET", "/hub/models?source=huggingface&q=demo&page=2", nil, &p)
+	if len(p.Items) != 5 || p.More || p.Total != 25 || p.Items[0].Id != "org/demo-21B" {
+		t.Errorf("Hugging Face 第二页不对：%+v", p)
+	}
+	if hub.auth.Load() {
+		t.Error("搜索时带上了平台的令牌")
+	}
+	// 能看图的对话模型在上游单独归一类，按“对话”筛选时也要有。
+	a.ok("GET", "/hub/models?type=chat&sort=downloads", nil, &p)
+	if len(p.Items) != 3 || p.Items[0].Id != "Qwen/Qwen3-VL-8B" || p.Items[0].Type != "chat" || p.Total != 44 || !p.More {
+		t.Errorf("对话模型里没有合并看图的：%+v", p)
+	}
+	a.fails(http.StatusBadRequest, "GET", "/hub/models?type=video", nil)
+	a.fails(http.StatusBadRequest, "GET", "/hub/models?page=51", nil)
+	hub.down.Store(true)
+	if msg := a.fails(http.StatusBadGateway, "GET", "/hub/models?q=other", nil); !strings.Contains(msg, "Hugging Face") || !strings.Contains(msg, hub.URL) {
+		t.Errorf("连不上时没有说清楚：%s", msg)
+	}
+	hub.down.Store(false)
+
+	var ps []api.Preset
+	if a.ok("GET", "/presets", nil, &ps); len(ps) != 5 {
+		t.Errorf("预设：%+v", ps)
+	}
+
+	in := api.RecommendInput{Model: api.ModelRef{Source: api.SourceHuggingFace, Id: "org/demo-4B"}, Engine: "fake", EngineVersion: "v1"}
+	var r api.Recommendation
+	a.ok("POST", "/deployments/recommend", in, &r)
+	if len(r.Options) != 3 || r.Model.KvBytesPerToken == 0 || r.Preset != defaultPreset || r.Problem != "" {
+		t.Fatalf("推荐不对：%+v", r)
+	}
+	in.Model = api.ModelRef{Source: api.SourceModelScope, Id: "org/dup"}
+	var ms api.Recommendation
+	if a.ok("POST", "/deployments/recommend", in, &ms); ms.Model.SizeBytes != 8*gb || len(ms.Options) != 3 {
+		t.Errorf("重复的权重应只算一份：%+v", ms)
+	}
+	in.Model.Id = "org/quants"
+	ms = api.Recommendation{}
+	if a.ok("POST", "/deployments/recommend", in, &ms); ms.Model.SizeBytes != 0 || ms.Problem == "" || !strings.Contains(strings.Join(ms.Model.Warnings, ""), "GGUF") {
+		t.Errorf("应说明只有 GGUF 权重：%+v", ms)
+	}
+	in.Model = api.ModelRef{Source: api.SourceHuggingFace, Id: "org/demo-4B"}
+	// 推荐的内容原样提交就能运行，预览也放在同一张卡上。
+	dep := r.Options[1].Input
+	var pv api.DeploymentPreview
+	a.ok("POST", "/deployments/preview", dep, &pv)
+	if len(pv.Placements) != 1 || pv.Placements[0].Node != r.Options[1].Placement.Node {
+		t.Errorf("预览放在 %v，推荐放在 %v", pv.Placements, r.Options[1].Placement)
+	}
+	a.ok("POST", "/deployments", dep, nil)
+	c.waitState(dep.Name, api.DepRunning)
+	// 已经占掉一部分：再推荐一次，名字和放置都避开。
+	a.ok("POST", "/deployments/recommend", in, &r)
+	if len(r.Options) == 0 || r.Options[0].Input.Name != dep.Name+"-2" {
+		t.Errorf("第二次推荐：%+v", r)
+	}
+
+	in.Model.Id = "org/demo-200B"
+	a.ok("POST", "/deployments/recommend", in, &r)
+	if len(r.Options) != 0 || !strings.Contains(r.Problem, "放不下") || len(r.Alternatives) == 0 {
+		t.Errorf("放不下时应说明原因并给出小一些的模型：%+v", r)
+	}
+	for _, m := range r.Alternatives {
+		if m.Fit.State != api.FitCard {
+			t.Errorf("推荐了放不下的 %+v", m)
+		}
+	}
+	// 连不上上游也不报错，只是没有推荐。
+	in.Model.Id = "org/missing"
+	if a.ok("POST", "/deployments/recommend", in, &r); len(r.Options) != 0 || r.Problem == "" {
+		t.Errorf("读不到模型信息：%+v", r)
+	}
+	in.Model.TokenSecret = "other"
+	a.fails(http.StatusNotFound, "POST", "/deployments/recommend", in)
+	in.Model.TokenSecret, in.Preset = "", "nope"
+	a.fails(http.StatusNotFound, "POST", "/deployments/recommend", in)
+}
+
+func TestWeightSize(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		files map[string]int64
+		size  int64
+		gguf  bool
+	}{
+		"原始格式不重复算": {map[string]int64{"model-1.safetensors": 5, "model-2.safetensors": 4, "original/consolidated.00.pth": 9, "tokenizer.json": 1}, 9, false},
+		"其他精度不重复算": {map[string]int64{"model.safetensors": 3, "model.fp32-00001-of-00002.safetensors": 6, "pytorch_model.bin": 3}, 3, false},
+		"只有一种精度":   {map[string]int64{"model.fp16.safetensors": 3}, 3, false},
+		"没有新格式":    {map[string]int64{"model.pt": 7}, 7, false},
+		"多种量化不相加":  {map[string]int64{"m-Q4_K_M.gguf": 5, "m-Q8_0.gguf": 8}, 0, true},
+		"附带 GGUF":  {map[string]int64{"model.safetensors": 3, "m-Q8_0.gguf": 8}, 3, false},
+	} {
+		if size, gguf := weightSize(c.files); size != c.size || gguf != c.gguf {
+			t.Errorf("%s：得到 %d、%v", name, size, gguf)
+		}
+	}
+}
+
+func TestHubFit(t *testing.T) {
+	t.Parallel()
+	cards := []card{{free: 24 * gb}}
+	for name, c := range map[string]struct {
+		m    api.HubModel
+		want api.HubFitState
+	}{
+		"放得下":         {api.HubModel{SizeBytes: 16 * gb, Params: 8 * gb}, api.FitCard},
+		"可能含重复的权重":    {api.HubModel{SizeBytes: 32 * gb, Params: 8 * gb}, api.FitUnknown},
+		"按参数量算也放不下":   {api.HubModel{SizeBytes: 120 * gb, Params: 32 * gb}, api.FitNone},
+		"没有参数量":       {api.HubModel{SizeBytes: 32 * gb}, api.FitNone},
+		"GGUF 不按总大小算": {api.HubModel{SizeBytes: 32 * gb, Fit: ggufFit}, api.FitUnknown},
+	} {
+		if f := hubFit(&c.m, cards); f.State != c.want {
+			t.Errorf("%s：得到 %+v", name, f)
+		}
+	}
+}
+
+func TestMergePages(t *testing.T) {
+	t.Parallel()
+	page := func(total int64, more bool, ids ...string) api.HubPage {
+		p := api.HubPage{Total: total, More: more}
+		for i, id := range ids {
+			p.Items = append(p.Items, api.HubModel{Id: id, Downloads: int64(len(id)*10 - i)})
+		}
+		return p
+	}
+	ids := func(p api.HubPage) (out []string) {
+		for _, m := range p.Items {
+			out = append(out, m.Id)
+		}
+		return out
+	}
+	a, b := page(30, true, "a", "bbb", "both"), page(5, false, "both", "cc")
+	if got := mergePages([]api.HubPage{a, b}, ""); !slices.Equal(ids(got), []string{"a", "both", "bbb", "cc"}) || got.Total != 35 || !got.More {
+		t.Errorf("交错排列不对：%+v", got)
+	}
+	if got := mergePages([]api.HubPage{a, b}, "downloads"); !slices.Equal(ids(got), []string{"both", "bbb", "cc", "a"}) {
+		t.Errorf("按下载量排得不对：%v", ids(got))
+	}
+	if got := mergePages([]api.HubPage{page(-1, false), b}, ""); got.Total != -1 || got.More || len(got.Items) != 2 {
+		t.Errorf("总数不知道时应是 -1：%+v", got)
+	}
+}
+
+// 说放不下时，写出来的“需要”一定比“剩余”大。
+func TestShortageText(t *testing.T) {
+	t.Parallel()
+	numbers := regexp.MustCompile(`([\d.]+) GiB.*?([\d.]+) GiB`)
+	check := func(text string) {
+		t.Helper()
+		var need, free float64
+		if m := numbers.FindStringSubmatch(text); m != nil {
+			_, _ = fmt.Sscan(m[1]+" "+m[2], &need, &free)
+		}
+		if need <= free {
+			t.Errorf("前后矛盾：%s", text)
+		}
+	}
+	s := newSim(t, 1)
+	setMemory(s.w.Nodes["n1"], 24*gb)
+	s.w.Nodes["n1"].Devices[0].other = 16 * gb
+	short := 0
+	for size := 3 * gb; size < 7*gb; size += gb / 50 {
+		h := qwen8
+		h.SizeBytes = size
+		if r := estimate(t, s.w, h, defaultPreset, "vllm"); r.Problem != "" {
+			short++
+			check(r.Problem)
+		}
+		if f := fit(size, s.w.cards(Request{})); f.State == api.FitNone {
+			check(f.Text)
+		}
+	}
+	if short == 0 || short == 200 {
+		t.Fatalf("应跨过放得下和放不下的分界：%d", short)
+	}
+}

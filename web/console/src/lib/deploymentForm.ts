@@ -59,7 +59,10 @@ export const EMPTY_FORM: DeploymentForm = {
 
 const text = (value: string | number | null | undefined) => (value === undefined || value === null ? '' : String(value))
 
-export function fromDeployment(d: Deployment): DeploymentForm {
+/** 已有的部署、推荐的配置都能填进表单。 */
+export type FormSource = Pick<DeploymentInput, 'name' | 'spec' | 'project' | 'replicas' | 'warmStandby' | 'priority'>
+
+export function fromDeployment(d: FormSource): DeploymentForm {
   const { model, resources, placement, extras, ...spec } = d.spec
   return {
     project: text(d.project),
@@ -80,7 +83,7 @@ export function fromDeployment(d: Deployment): DeploymentForm {
     shared: Boolean(resources?.memoryBudget),
     memoryBudget: text(resources?.memoryBudget),
     memoryOverhead: text(resources?.memoryOverhead),
-    replicas: text(d.replicas),
+    replicas: text(d.replicas ?? 1),
     warmStandby: text(d.warmStandby ?? 0),
     priority: text(d.priority ?? 0),
     deviceModel: text(resources?.deviceModel),
@@ -120,8 +123,8 @@ export const formLayout = (f: DeploymentForm) =>
         ...(f.ep ? { ep: true } : {}),
       }
 
-/** base 是编辑前的配置：表单没有的字段（如部署级环境配置）原样保留。 */
-export function toInput(f: DeploymentForm, base?: Deployment): DeploymentInput {
+/** base 是编辑或复制的原配置：表单没有的字段（如部署级环境配置）原样保留。复制时没有 version。 */
+export function toInput(f: DeploymentForm, base?: Pick<Deployment, 'spec'> & { version?: number }): DeploymentInput {
   const spec = compact<DeploymentSpec>({
     ...base?.spec,
     model: {
@@ -163,11 +166,18 @@ export function toInput(f: DeploymentForm, base?: Deployment): DeploymentInput {
   const replicas = Math.max(0, Math.floor(Number(f.replicas) || 0))
   const warmStandby = Math.max(0, Math.floor(Number(f.warmStandby) || 0))
   const priority = Math.trunc(Number(f.priority) || 0)
-  return { ...(f.project ? { project: f.project } : {}), name: f.name.trim(), replicas, warmStandby, priority, spec, ...(base ? { version: base.version } : {}) }
+  return { ...(f.project ? { project: f.project } : {}), name: f.name.trim(), replicas, warmStandby, priority, spec, ...(base?.version ? { version: base.version } : {}) }
 }
 
 /** 由模型名得到默认的部署名。 */
 export const defaultName = (modelId: string): string =>
   (modelId.split('/').filter(Boolean).pop() ?? '').toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 63)
+
+/** 名字被占用时加后缀，直到不重复。 */
+export function freeName(want: string, taken: readonly string[]): string {
+  let name = want
+  for (let i = 2; taken.includes(name); i++) name = `${want.slice(0, 63 - `-${i}`.length)}-${i}`
+  return name
+}
 
 export const NAME_RULE = /^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$/

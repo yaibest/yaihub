@@ -63,14 +63,16 @@ type Config struct {
 
 // Server 是控制面实例。
 type Server struct {
-	cfg     Config
-	db      *store.DB
-	ca      *pki.CA
-	box     *sealed.Box
-	rules   []catalog.Rule
-	recipes []catalog.Recipe
-	bench   benchManager
-	started time.Time
+	cfg      Config
+	db       *store.DB
+	ca       *pki.CA
+	box      *sealed.Box
+	rules    []catalog.Rule
+	recipes  []catalog.Recipe
+	presets  []api.Preset
+	hubPages hubCache
+	bench    benchManager
+	started  time.Time
 
 	nodes    *nodeHub
 	gateways *gatewayHub
@@ -140,6 +142,9 @@ func (s *Server) init(ctx context.Context) (err error) {
 		return err
 	}
 	if s.recipes, err = catalog.Recipes(); err != nil {
+		return err
+	}
+	if s.presets, err = catalog.Presets(); err != nil {
 		return err
 	}
 	if s.bench.tools, err = bench.Tools(); err != nil {

@@ -145,6 +145,9 @@ func ParseEngineVersion(data []byte) (*api.EngineVersionSpec, error) {
 			}
 		}
 	}
+	if err := checkParams(ev.Params); err != nil {
+		return nil, bad("params", "%v", err)
+	}
 	for k, v := range ev.ProgressMarkers {
 		if !knownMarkers[k] {
 			return nil, bad("progress_markers", "未知的标志 %q", k)

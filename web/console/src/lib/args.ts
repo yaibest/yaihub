@@ -3,7 +3,7 @@
 import type { DeploymentSpec, Suggestion } from '../api/types.ts'
 import { devicesPerReplica } from './layout.ts'
 
-const flagOf = (arg: string) => arg.trim().split(/[=\s]/, 1)[0] ?? ''
+export const flagOf = (arg: string) => arg.trim().split(/[=\s]/, 1)[0] ?? ''
 
 /** 去掉某个参数，兼容 --a=1、"--a 1" 和拆成两项的 --a、1 三种写法。 */
 export function removeArg(args: readonly string[], flag: string): string[] {

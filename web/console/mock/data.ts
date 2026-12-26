@@ -4,6 +4,7 @@ import type {
   ApiKey, AuditLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, User, Voice,
 } from '../src/api/types.ts'
+import { PARAMS } from './deploy.ts'
 
 const GiB = 2 ** 30
 const GB = 1e9
@@ -230,7 +231,7 @@ export function createState(now = Date.now()): MockState {
   }
   const versions: EngineVersion[] = engines.flatMap((e) => e.versions.map((v) => {
     const img = `${{ vllm: 'vllm/vllm-openai', sglang: 'lmsysorg/sglang', 'vllm-omni': 'vllm/vllm-omni' }[e.name] ?? 'registry.corp/private-server'}:${v}`
-    return { engine: e.name, name: v, version: 1, builtin: e.name !== 'custom', yaml: e.name === 'vllm' ? vllmYaml(v) : yamlFor(e.name, v, img), spec: { engine: e.name, name: v, image: img, ...budget[e.name] }, createdAt: at(86400 * 30) }
+    return { engine: e.name, name: v, version: 1, builtin: e.name !== 'custom', yaml: e.name === 'vllm' ? vllmYaml(v) : yamlFor(e.name, v, img), spec: { engine: e.name, name: v, image: img, ...budget[e.name], ...PARAMS[e.name] }, createdAt: at(86400 * 30) }
   }))
 
   const level = (load: number, ttft: number, rate: number, meetsSlo: boolean, phase: BenchmarkLevel['phase']): BenchmarkLevel => ({

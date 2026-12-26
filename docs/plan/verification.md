@@ -176,6 +176,13 @@
 | 2-G2 | 完成 | `TestWarmStandby`；热备缓存不清理由 `TestCache` 覆盖 | — |
 | 2-G3 | 完成 | 沿用升级和退回 → `dind:Upgrade`；分批和确认 → `TestStagedUpgrade`<br>`TestStagedUpgrade`：第一批、确认、其余；`TestUpgradeStopsOnFailure`：失败后停下；升级期间 137 个请求零失败，引擎不重启 | — |
 | 2-G4 | 进行中 | arm64 镜像全程使用；amd64 镜像已构建，节点代理、下载器、NVIDIA 插件在模拟环境里能启动 | 没有在真实 x86 机器和麒麟、统信、openEuler 上测过 |
+| 2-H1 | 完成 | `easy.test.tsx`：从列表和旧修订复制、名字不重复、以权重 0 加进原来的服务；已缓存和导入的模型带着来源和版本进来。命令行 `deploy copy` → `commands_test.go` | — |
+| 2-H2 | 完成 | `TestPreview`；真机：节点端口段从 23000 开始，预览给出 `--port=23000` | — |
+| 2-H3 | 完成 | `TestParamArgs`、`TestCheckParams`；`easy.test.tsx`：双向同步、换引擎换参数名、换不过去的列出来、没有 `params` 的引擎只有文本框 | — |
+| 2-H4 | 完成 | `TestPresets`（五个预设在两个引擎上的参数）；`easy.test.tsx`：换预设时保留用户自己改的；`TestRecommendDetails`：跳过的字段有说明 | — |
+| 2-H5 | 完成 | `TestHubAndRecommend`、`TestFit`、`TestHubFit`；`easy.test.tsx`：筛选、粘贴地址、上游不通时仍能部署；真机：ModelScope 和 hf-mirror 都能搜，标注和两台机器剩余的显存一致 | — |
+| 2-H6 | 完成 | `TestKVBytes`、`TestWeightSize`、`TestRecommendTiers`、`TestHubAndRecommend`；真机：Qwen3-0.6B 给三档，Qwen3-8B 说明差多少并给出两个替代，GGUF 仓库仍能自定义部署。**显存误差**：4090 D 上用“均衡”档部署 Qwen3-0.6B，估算 5.0 GiB，空闲时 4.58 GiB，6 个 1.44 万 token 的请求压满时 4.66 GiB，高估约 7%；估算并发 1.1，引擎报 1.31 | 只测过一个小模型、共享一张卡；整卡和更大的模型在 2-H11 测 |
+| 2-H7 | 完成 | `easy.test.tsx`：就绪后的三个入口，有请求后不再显示；启动阶段和下载进度沿用部署详情已有的测试；真机：显示拉镜像、加载等阶段和进度，约 6 分钟就绪，经网关调用成功 | — |
 
 ## 压测逐条
 

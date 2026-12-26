@@ -14,7 +14,7 @@ export function DeploymentsPage() {
   return (
     <>
       <PageHead title="部署" sub="部署就是用某个引擎版本运行某个模型。修改部署会产生新修订并滚动更新。">
-        <LinkBtn kind="primary" icon={Plus} to={href('deploy-new')} need="deployment.write">新建部署</LinkBtn>
+        <LinkBtn kind="primary" icon={Plus} to={href('hub')} need="deployment.write">新建部署</LinkBtn>
       </PageHead>
       <Toolbar><Search label="搜索名字、模型、引擎" /><ProjectFilter /></Toolbar>
       <Load query={query}>

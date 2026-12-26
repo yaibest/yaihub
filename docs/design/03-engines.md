@@ -42,6 +42,14 @@ multi_node:                        # 跨节点成员的额外参数（第 2 阶�
 aliases:                           # 合并参数时视为同一个参数
   --tensor-parallel-size: [-tp]
 
+params:                            # 控制台参数表单的字段（可选）；不写就只有文本框
+  - key: context_length            # 换引擎和预设靠它对应，见下面的“参数表单”
+    title: 上下文长度
+    help: 单个请求最多多少 token
+    flag: --max-model-len
+    type: tokens                   # tokens、int、float、bool、enum、text
+    suggest: [auto, "8192", "32768"]
+
 remote_code_args: [--trust-remote-code]  # 部署打开 trustRemoteCode 时追加（可选）
 
 memory_budget_args:                # 共享设备时追加的参数（可选）；不提供则不支持显存预算
@@ -129,6 +137,22 @@ voices:                            # 引擎的音色接口（可选）；不写�
 - 额外参数**原样透传，不做校验**。 唯一的例外是 `remote_code_args` 里的参数：直接写会被拒绝，必须用 `trustRemoteCode: true`，让这个决定看得见。
 - 与平台生成的参数重复时，以部署为准。判断“重复”时会考虑 `aliases` 里声明的别名，例如 SGLang 的 `--tp-size` 和 `--tensor-parallel-size` 是同一个参数。
 - 并行相关参数的名字会随引擎版本变化，由每个引擎版本自己维护映射，平台代码里不写死任何参数名。
+
+### 参数表单
+
+`params` 描述控制台表单里有哪些常用参数。表单只是 `args` 的另一种显示，存下来的仍是 `args`，设计见 [15](15-easy-deploy.md#4-参数表单和预设)。
+
+| 字段 | 含义 |
+|---|---|
+| `key` | 用途的名字，同一引擎内不重复。平台认识的有 `context_length`、`max_concurrency`、`performance_mode`，推荐配置会用；其余随便起 |
+| `title`、`help` | 界面上的名字和说明 |
+| `flag` | 真实参数名，以 `-` 开头。缩写按 `aliases` 识别 |
+| `type` | `tokens`、`int`、`float`、`bool`、`enum`、`text` |
+| `options` | `enum` 的取值和名字 |
+| `suggest` | 建议值，点一下填进去 |
+| `min`、`max` | 建议范围，超出只提示 |
+| `inverted` | 只用于 `bool`：参数的含义和 `key` 相反，例如用 `--disable-x` 表示 `x` |
+| `portable` | 默认 `true`。含义和别的引擎不完全相同的写 `false`，换引擎时不带过去 |
 
 ### LoRA 适配器
 

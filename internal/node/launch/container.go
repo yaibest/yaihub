@@ -374,9 +374,15 @@ func Preview(member *pb.DesiredMember, spec *api.DeploymentSpec, engine *api.Eng
 	if err != nil {
 		return "", "", err
 	}
-	in := Input{Member: member, Spec: spec, Engine: engine, Settings: settings, Image: image, Address: address, Port: 20000, DistPort: 25000, EngineKey: "preview-engine-key", UseCDI: true, Secrets: map[string]*pb.SecretValue{}}
+	in := Input{Member: member, Spec: spec, Engine: engine, Settings: settings, Image: image, Address: address, EngineKey: "preview-engine-key", UseCDI: true, Secrets: map[string]*pb.SecretValue{}}
 	if in.Address == "" {
 		in.Address = "0.0.0.0"
+	}
+	if in.Port, _, err = wire.ParsePorts(settings.ReplicaPorts, wire.DefaultReplicaPorts); err != nil {
+		return "", "", err
+	}
+	if in.DistPort, _, err = wire.ParsePorts(settings.DistPorts, wire.DefaultDistPorts); err != nil {
+		return "", "", err
 	}
 	if member.DistPort > 0 {
 		in.DistPort = int(member.DistPort)

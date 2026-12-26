@@ -737,6 +737,27 @@ func (s *Server) RestartReplica(w http.ResponseWriter, r *http.Request, name, id
 	noContent(w, r, err)
 }
 
+// view 把放置结果换成接口的形状，和占位用的成员。
+func (p *Placement) view() (api.PlacementPreview, []*Member) {
+	v := api.PlacementPreview{Node: p.Members[0].Node, Reasons: p.Reasons}
+	var ms []*Member
+	for rank, x := range p.Members {
+		m, pm := &Member{Rank: rank, Node: x.Node}, api.PlacementMember{Rank: rank, Node: x.Node}
+		for _, d := range x.Devices {
+			pm.Devices = append(pm.Devices, d.Index)
+			m.Devices = append(m.Devices, d.UUID)
+		}
+		if rank == 0 {
+			v.Devices = pm.Devices
+		}
+		if len(p.Members) > 1 {
+			v.Members = append(v.Members, pm)
+		}
+		ms = append(ms, m)
+	}
+	return v, ms
+}
+
 // PreviewDeployment 给出预计放置、等价命令和提示。
 func (s *Server) PreviewDeployment(w http.ResponseWriter, r *http.Request) {
 	out, err := func() (api.DeploymentPreview, error) {
@@ -791,22 +812,7 @@ func (s *Server) PreviewDeployment(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			lead := p.Members[0]
-			v := api.PlacementPreview{Node: lead.Node, Reasons: p.Reasons}
-			var ms []*Member
-			for rank, x := range p.Members {
-				m, pm := &Member{Rank: rank, Node: x.Node}, api.PlacementMember{Rank: rank, Node: x.Node}
-				for _, d := range x.Devices {
-					pm.Devices = append(pm.Devices, d.Index)
-					m.Devices = append(m.Devices, d.UUID)
-				}
-				if rank == 0 {
-					v.Devices = pm.Devices
-				}
-				if len(p.Members) > 1 {
-					v.Members = append(v.Members, pm)
-				}
-				ms = append(ms, m)
-			}
+			v, ms := p.view()
 			if i == 0 {
 				node = world.Nodes[lead.Node]
 				rev = &Revision{Deployment: rev.Deployment, Spec: rev.Spec, Engine: rev.Engine, Image: rev.Image, ModelID: rev.ModelID}

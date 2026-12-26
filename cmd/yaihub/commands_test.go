@@ -4,6 +4,9 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -124,6 +127,40 @@ targets: [{ deployment: demo, weight: 100 }]
 	if _, err := cli(t, "", "deploy", "rm", "demo"); err == nil || !strings.Contains(err.Error(), "qwen") {
 		t.Fatalf("还有服务指向它，不该能删：%v", err)
 	}
+	must(t, "", "deploy", "copy", "demo", "demo-2")
+	wait("demo-2", "deploy", "ls")
+	if _, err := cli(t, "", "deploy", "copy", "demo", "demo-2"); err == nil {
+		t.Fatal("名字已被占用，应该报错")
+	}
+	must(t, "", "deploy", "rm", "demo-2")
+	hub := fakeHub(t)
+	c, err := loadSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g api.GlobalSettings
+	if err := c.call(context.Background(), "GET", "/settings", nil, &g); err != nil {
+		t.Fatal(err)
+	}
+	g.Env.Modelscope.Endpoint, g.Env.Huggingface.Endpoint = hub, hub
+	if err := c.call(context.Background(), "PUT", "/settings", g, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out := must(t, "", "hub", "search", "small", "--type", "chat"); !strings.Contains(out, "org/small") || !strings.Contains(out, "一张卡放得下") {
+		t.Fatalf("搜索结果不对：\n%s", out)
+	}
+	args := []string{"deploy", "recommend", "org/small", "--source", "huggingface", "--engine", "fake"}
+	if out := must(t, "", args...); !strings.Contains(out, "balanced") || !strings.Contains(out, "省资源") {
+		t.Fatalf("推荐不对：\n%s", out)
+	}
+	// 输出的 YAML 能直接 apply。
+	if err := os.WriteFile(f, []byte(must(t, "", append(args, "--tier", "balanced")...)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "", "apply", "-f", f, "--yes")
+	wait("small", "deploy", "ls")
+	must(t, "", "deploy", "rm", "small")
+
 	must(t, "", "service", "rm", "qwen")
 	must(t, "", "deploy", "rm", "demo")
 	must(t, "", "node", "cordon", "gpu-01")
@@ -175,6 +212,24 @@ targets: [{ deployment: demo, weight: 100 }]
 	if _, err := cli(t, "", "node", "ls"); err == nil {
 		t.Fatal("退出后还能访问")
 	}
+}
+
+// fakeHub 是假的模型仓库：一个 2 GiB 的模型。
+func fakeHub(t *testing.T) string {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/openapi/v1/models":
+			_, _ = fmt.Fprint(w, `{"success":true,"data":{"total_count":1,"models":[{"id":"org/small","tasks":["text-generation"],"file_size":2147483648}]}}`)
+		case strings.HasSuffix(r.URL.Path, "/config.json"):
+			_, _ = fmt.Fprint(w, `{"architectures":["LlamaForCausalLM"],"num_hidden_layers":2,"num_attention_heads":4,"hidden_size":64}`)
+		case strings.HasPrefix(r.URL.Path, "/api/models/org/small"):
+			_, _ = fmt.Fprintf(w, `{"sha":%q,"pipeline_tag":"text-generation","siblings":[{"rfilename":"model.safetensors","size":2147483648}]}`, strings.Repeat("a", 40))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
 }
 
 func eventually(t *testing.T, ok func() bool, what string) {

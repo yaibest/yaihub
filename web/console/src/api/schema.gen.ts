@@ -884,6 +884,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hub/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 搜索上游的模型仓库，并估算现有机器放不放得下；只查询，不存放 */
+        get: operations["searchHub"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 内置的预设 */
+        get: operations["listPresets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployments/recommend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按模型、预设和现在剩余的显存给出几档配置；只推荐，不拦截 */
+        post: operations["recommendDeployment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/recipes": {
         parameters: {
             query?: never;
@@ -1674,6 +1725,11 @@ export interface components {
             attentionHeads?: number;
             layers?: number;
             contextLength?: number;
+            /**
+             * Format: int64
+             * @description 每个 token 占多少 KV 缓存；结构特殊、算不准时没有
+             */
+            kvBytesPerToken?: number;
             recipe?: components["schemas"]["Recipe"];
             suggestedDevices?: number;
             revision?: string;
@@ -1726,6 +1782,8 @@ export interface components {
             aliases?: {
                 [key: string]: string[];
             };
+            /** @description 控制台参数表单的字段；不写就只有文本框 */
+            params?: components["schemas"]["EngineParam"][];
             /** @description 打开远程代码时追加的参数 */
             remote_code_args?: string[];
             memory_budget_args?: string[];
@@ -1776,6 +1834,133 @@ export interface components {
             };
             /** @description 已知支持的模型架构，只用于提示 */
             architectures?: string[];
+        };
+        EngineParam: {
+            /** @description 用途的名字；换引擎和预设靠它对应 */
+            key: string;
+            title: string;
+            help?: string;
+            flag: string;
+            /** @enum {string} */
+            type: "tokens" | "int" | "float" | "bool" | "enum" | "text";
+            options?: components["schemas"]["EngineParamOption"][];
+            suggest?: string[];
+            /** Format: double */
+            min?: number | null;
+            /** Format: double */
+            max?: number | null;
+            /** @description 参数的含义和 key 相反 */
+            inverted?: boolean;
+            /** @description 换引擎时带不带过去，默认带 */
+            portable?: boolean | null;
+        };
+        EngineParamOption: {
+            /** @description 各引擎通用的名字 */
+            key: string;
+            /** @description 真实的取值；不写就是 key */
+            value?: string;
+            title: string;
+        };
+        /** @description 按用途选的一组配置，不写引擎的参数名 */
+        Preset: {
+            name: string;
+            title: string;
+            description: string;
+            /** @description 参数表单的 key → 值 */
+            values: {
+                [key: string]: string;
+            };
+            /**
+             * Format: double
+             * @description 推荐配置的目标：同时放得下几个用满上下文的请求
+             */
+            concurrency: number;
+        };
+        HubModel: {
+            source: components["schemas"]["ModelSource"];
+            id: string;
+            title?: string;
+            description?: string;
+            type?: string;
+            /**
+             * Format: int64
+             * @description 参数量
+             */
+            params?: number;
+            /** Format: int64 */
+            sizeBytes?: number;
+            /** Format: int64 */
+            downloads?: number;
+            /** Format: int64 */
+            likes?: number;
+            license?: string;
+            /** @description 要先在网站上申请授权 */
+            gated?: boolean;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** @description 有 safetensors 权重 */
+            safetensors?: boolean;
+            /** @description 匹配到的模型配方 */
+            recipe?: string;
+            fit: components["schemas"]["HubFit"];
+        };
+        HubFit: {
+            /**
+             * @description 一张卡放得下、要多张空闲的卡、放不下、不知道
+             * @enum {string}
+             */
+            state: "card" | "cards" | "none" | "unknown";
+            text: string;
+        };
+        HubPage: {
+            items: components["schemas"]["HubModel"][];
+            /**
+             * Format: int64
+             * @description 上游没有给出总数时是 -1
+             */
+            total: number;
+            more?: boolean;
+        };
+        RecommendInput: {
+            model: components["schemas"]["ModelRef"];
+            /** @description 不填按模型类型选 */
+            engine?: string;
+            engineVersion?: string;
+            /** @description 不填用 general */
+            preset?: string;
+            project?: string;
+            name?: string;
+        };
+        RecommendOption: {
+            /** @enum {string} */
+            tier: "lean" | "balanced" | "performance";
+            title: string;
+            input: components["schemas"]["DeploymentInput"];
+            placement: components["schemas"]["PlacementPreview"];
+            /**
+             * Format: int64
+             * @description 每张卡预计占用的显存
+             */
+            memoryBytes?: number;
+            contextLength?: number;
+            /**
+             * Format: double
+             * @description 估算能同时放下几个用满上下文的请求；算不准时没有
+             */
+            concurrency?: number;
+            reasons: string[];
+        };
+        Recommendation: {
+            model: components["schemas"]["ModelHints"];
+            engine: string;
+            engineVersion: string;
+            preset: string;
+            options: components["schemas"]["RecommendOption"][];
+            /** @description 给不出推荐的原因，例如放不下、差多少 */
+            problem?: string;
+            notes: string[];
+            /** @description 放不下时，同系列里放得下的 */
+            alternatives: components["schemas"]["HubModel"][];
         };
         CatalogRefresh: {
             /** @description 上一次返回的摘要；带上它才会生效 */
@@ -4579,6 +4764,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CapacityProfile"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    searchHub: {
+        parameters: {
+            query?: {
+                /** @description huggingface 或 modelscope，默认 modelscope */
+                source?: components["schemas"]["ModelSource"];
+                q?: string;
+                /** @description 只看这个组织的 */
+                owner?: string;
+                /** @description chat、embedding、rerank、asr、tts */
+                type?: string;
+                /** @description hot（默认）、downloads、updated */
+                sort?: string;
+                /** @description 从 1 开始 */
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPresets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    recommendDeployment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecommendInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recommendation"];
                 };
             };
             default: components["responses"]["Error"];

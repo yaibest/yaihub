@@ -204,7 +204,7 @@
   .code pre { padding-right: 92px; }
   .code button { position: absolute; top: 8px; right: 8px; }
   pre { padding: 14px 16px; border-radius: var(--radius-lg); background: var(--muted); font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
-  pre.fixed { position: static; max-height: 340px; }
+  pre.capped { max-height: 340px; }
   pre.log { max-height: 60svh; min-height: 240px; background: var(--log-bg); color: var(--log-ink); }
   .log .time, .log .who { color: var(--log-dim); }
   .log .error { color: var(--log-error); }
