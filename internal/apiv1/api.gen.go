@@ -1541,6 +1541,12 @@ type CheckResult struct {
 	Value   float64 `json:"value,omitempty,omitzero"`
 }
 
+// CommandInput defines model for CommandInput.
+type CommandInput struct {
+	Command string `json:"command"`
+	Project string `json:"project,omitempty,omitzero"`
+}
+
 // DeliveryStatus defines model for DeliveryStatus.
 type DeliveryStatus struct {
 	// Failed 放弃的条数
@@ -1915,15 +1921,18 @@ type EngineVersionSpec struct {
 	Aliases  map[string][]string `json:"aliases,omitempty,omitzero"`
 
 	// Architectures 已知支持的模型架构，只用于提示
-	Architectures    []string          `json:"architectures,omitempty,omitzero"`
-	Args             []string          `json:"args,omitempty,omitzero"`
-	Command          []string          `json:"command,omitempty,omitzero"`
-	Description      string            `json:"description,omitempty,omitzero"`
-	Devices          []string          `json:"devices,omitempty,omitzero"`
-	Endpoints        []string          `json:"endpoints,omitempty,omitzero"`
-	Engine           string            `json:"engine"`
-	Env              map[string]string `json:"env,omitempty,omitzero"`
-	Image            string            `json:"image"`
+	Architectures []string          `json:"architectures,omitempty,omitzero"`
+	Args          []string          `json:"args,omitempty,omitzero"`
+	Command       []string          `json:"command,omitempty,omitzero"`
+	Description   string            `json:"description,omitempty,omitzero"`
+	Devices       []string          `json:"devices,omitempty,omitzero"`
+	Endpoints     []string          `json:"endpoints,omitempty,omitzero"`
+	Engine        string            `json:"engine"`
+	Env           map[string]string `json:"env,omitempty,omitzero"`
+	Image         string            `json:"image"`
+
+	// Import 怎样认出这个引擎的启动命令，用来从命令导入；不写时只能按镜像名认
+	Import           *EngineImport     `json:"import,omitempty"`
 	Kind             string            `json:"kind,omitempty,omitzero"`
 	LayoutArgs       map[string]string `json:"layout_args,omitempty,omitzero"`
 	MemoryBudgetArgs []string          `json:"memory_budget_args,omitempty,omitzero"`
@@ -1960,6 +1969,21 @@ type EngineAdapters struct {
 
 	// Model 请求里用哪个 model 值选中适配器
 	Model string `json:"model,omitempty,omitzero"`
+}
+
+// EngineImport 怎样认出这个引擎的启动命令，用来从命令导入；不写时只能按镜像名认
+type EngineImport struct {
+	// Commands 启动命令，例如 vllm serve；python -m 只写模块名
+	Commands []string `json:"commands,omitempty,omitzero"`
+
+	// Model 除了 args 里的，还有哪些参数能写模型
+	Model []string `json:"model,omitempty,omitzero"`
+
+	// ModelscopeEnv 设为 true 时从 ModelScope 下载的环境变量
+	ModelscopeEnv []string `json:"modelscope_env,omitempty,omitzero"`
+
+	// Revision 写模型版本的参数
+	Revision []string `json:"revision,omitempty,omitzero"`
 }
 
 // EngineMetrics defines model for EngineVersionSpec.metrics.
@@ -2224,6 +2248,17 @@ type ImageRewrite struct {
 	// From 例如 docker.io/vllm
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// ImportedCommand defines model for ImportedCommand.
+type ImportedCommand struct {
+	Input DeploymentInput `json:"input"`
+
+	// Notes 没有带过来的，和需要确认的
+	Notes []string `json:"notes"`
+
+	// Service 命令里写的对外模型名
+	Service string `json:"service,omitempty,omitzero"`
 }
 
 // Inventory defines model for Inventory.
@@ -3413,6 +3448,9 @@ type CreateBenchmarkJSONRequestBody = BenchmarkInput
 // CreateDeploymentJSONRequestBody defines body for CreateDeployment for application/json ContentType.
 type CreateDeploymentJSONRequestBody = DeploymentInput
 
+// ImportCommandJSONRequestBody defines body for ImportCommand for application/json ContentType.
+type ImportCommandJSONRequestBody = CommandInput
+
 // PreviewDeploymentJSONRequestBody defines body for PreviewDeployment for application/json ContentType.
 type PreviewDeploymentJSONRequestBody = DeploymentInput
 
@@ -3568,6 +3606,9 @@ type ServerInterface interface {
 
 	// (POST /deployments)
 	CreateDeployment(w http.ResponseWriter, r *http.Request)
+	// ImportCommand 把 vllm serve、docker run 这类命令解析成部署配置，不创建部署
+	// (POST /deployments/import-command)
+	ImportCommand(w http.ResponseWriter, r *http.Request)
 	// PreviewDeployment 预计放置、等价命令和提示
 	// (POST /deployments/preview)
 	PreviewDeployment(w http.ResponseWriter, r *http.Request)
@@ -4356,6 +4397,20 @@ func (siw *ServerInterfaceWrapper) CreateDeployment(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateDeployment(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ImportCommand operation middleware
+func (siw *ServerInterfaceWrapper) ImportCommand(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportCommand(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6786,6 +6841,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/presets/{name}", wrapper.DeletePreset)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/presets/{name}", wrapper.UpdatePreset)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/deployments/recommend", wrapper.RecommendDeployment)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/deployments/import-command", wrapper.ImportCommand)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/recipes", wrapper.ListRecipes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/services", wrapper.ListServices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/services", wrapper.CreateService)

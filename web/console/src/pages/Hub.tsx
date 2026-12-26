@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // 模型广场：搜索上游的模型仓库，标明现有机器放不放得下，直接部署。
-import { ArrowLeft, ArrowRight, Rocket, SearchIcon, Settings2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Rocket, SearchIcon, Settings2, SquareTerminal, Star, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { api } from '../api/client.ts'
 import { useModels } from '../api/hooks.ts'
@@ -9,9 +9,11 @@ import type { HubFit, HubModel } from '../api/types.ts'
 import { bytes, kindLabel, num, sourceLabel } from '../lib/format.ts'
 import { deployHref, parseModel } from '../lib/hub.ts'
 import { go, href, setQuery, useRoute } from '../lib/router.ts'
+import { useStarred } from '../lib/starred.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
-import { Ago, Btn, Callout, Empty, LinkBtn, Load, PageHead, Panel, Segmented, Tabs, Tag } from '../ui/basic.tsx'
+import { Ago, Btn, Callout, Empty, LinkBtn, Load, Note, PageHead, Panel, Segmented, Tabs, Tag } from '../ui/basic.tsx'
 import { Check, Input, Select, Toolbar } from '../ui/form.tsx'
+import { ImportCommand } from '../ui/ImportCommand.tsx'
 import { NOTE, OK, Status, WARN } from '../ui/status.tsx'
 
 export const ModelTabs = ({ current }: { current: 'hub' | 'models' }) => (
@@ -36,6 +38,8 @@ export function HubPage() {
   const sort = (['downloads', 'updated'] as const).find((s) => s === query.get('sort'))
   const page = Math.max(1, Math.trunc(Number(query.get('page'))) || 1)
   const onlyFit = query.get('fit') === '1'
+  const starred = useStarred()
+  const [importing, setImporting] = useState(false)
   const direct = parseModel(query.get('q') ?? '', source)
   // 粘贴的网页地址和绝对路径不用拿去搜索
   const searching = !(direct && (direct.source === 'local' || /:\/\/|\.\w+\/.+\//.test(q)))
@@ -52,6 +56,7 @@ export function HubPage() {
   return (
     <>
       <PageHead title="选一个模型来部署" sub="搜索模型仓库，按现有机器剩余的显存标明放不放得下。也可以粘贴模型网页的地址、仓库名，或节点上的绝对路径。" tabs={<ModelTabs current="hub" />}>
+        <Btn icon={SquareTerminal} need="deployment.write" onClick={() => setImporting(true)}>从命令导入</Btn>
         <LinkBtn icon={Settings2} to={href('deploy-new')} need="deployment.write">自定义部署</LinkBtn>
       </PageHead>
       <form onSubmit={submit} className="flex shrink-0 gap-3">
@@ -68,9 +73,11 @@ export function HubPage() {
           <option value="default">{q ? '最相关' : '热门'}</option><option value="downloads">下载最多</option><option value="updated">最近更新</option>
         </Select>
         <Input aria-label="组织" className="w-44" placeholder="组织，例如 Qwen" value={query.get('owner') ?? ''} onChange={(e) => filter({ owner: e.target.value })} />
+        {owner && <Btn small kind="ghost" icon={Star} aria-pressed={starred.has(source, owner)} onClick={() => starred.toggle(source, owner)}>{starred.has(source, owner) ? '取消收藏' : `收藏 ${owner}`}</Btn>}
         <span className="[&>.check]:mt-0"><Check checked={onlyFit} onChange={(on) => setQuery({ fit: on ? '1' : undefined })}>只看现在放得下的</Check></span>
       </Toolbar>
       <Cached q={q} />
+      {!q && !owner && page === 1 && <Starred source={source} />}
       {direct && !searching && (
         <Callout title={`${sourceLabel(direct.source)}：${direct.id}`}>
           <p>按回车或点“部署这个模型”，查看按现有机器推荐的配置。</p>
@@ -94,7 +101,39 @@ export function HubPage() {
           }}
         </Load>
       )}
+      {importing && <ImportCommand onClose={() => setImporting(false)} />}
     </>
+  )
+}
+
+/** 收藏的组织最近更新的模型。 */
+function Starred({ source }: { source: Source }) {
+  const owners = useStarred().list(source)
+  const query = useQuery(owners.length ? `hub-starred/${source}/${owners.join()}` : null, async () => {
+    const pages = await Promise.allSettled(owners.map((owner) => api('get', '/hub/models', { query: { source, owner, sort: 'updated' } })))
+    const items = pages.flatMap((p) => (p.status === 'fulfilled' ? p.value.items : [])).filter((m) => TYPES.some((t) => t === m.type))
+    return {
+      items: items.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, 6),
+      failed: owners.filter((_, i) => pages[i]?.status === 'rejected'),
+    }
+  }, 0)
+  const starred = useStarred()
+  if (owners.length === 0) return null
+  return (
+    <Panel flush title="收藏的组织" note="最近更新的模型" actions={(
+      <span className="row tight">{owners.map((o) => (
+        <Tag key={o}><button type="button" className="link" onClick={() => setQuery({ owner: o })}>{o}</button> <button type="button" aria-label={`取消收藏 ${o}`} onClick={() => starred.toggle(source, o)}><X className="size-3" /></button></Tag>
+      ))}</span>
+    )}>
+      <Load query={query}>
+        {({ items, failed }) => (
+          <>
+            {items.length ? <Results items={items} /> : <Empty>没有平台能部署的模型</Empty>}
+            {failed.length > 0 && <Note status={WARN}>读不到 {failed.join('、')} 的模型，稍后再试。</Note>}
+          </>
+        )}
+      </Load>
+    </Panel>
   )
 }
 

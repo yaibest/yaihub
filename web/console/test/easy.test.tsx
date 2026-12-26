@@ -160,6 +160,44 @@ describe('模型广场', () => {
   })
 })
 
+describe('从命令导入', () => {
+  it('认不出时留在弹窗里说明；认出后表单填好，要确认的事列在最上面', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/hub')
+    await user.click(await screen.findByRole('button', { name: '从命令导入' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '从命令导入' }))
+    const box = dialog.getByLabelText(/^启动命令/)
+    await user.click(box)
+    await user.paste('ollama run x')
+    await user.click(dialog.getByRole('button', { name: '解析并填表' }))
+    expect(await dialog.findByText(/没有认出引擎/)).toBeTruthy()
+    await user.clear(box)
+    await user.paste('HF_TOKEN=x vllm serve Qwen/Qwen3-8B -tp 2 --mine')
+    await user.click(dialog.getByRole('button', { name: '解析并填表' }))
+    expect(await screen.findByRole('heading', { level: 1, name: '自定义部署' })).toBeTruthy()
+    expect(screen.getByText(/HF_TOKEN 是密钥，没有带过来/)).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('仓库名').value).toBe('Qwen/Qwen3-8B')
+    expect(screen.getByLabelText<HTMLInputElement>('部署名').value).toBe('imported')
+    expect(screen.getByLabelText<HTMLInputElement>(/^服务名/).value).toBe('chat')
+    expect(args()).toBe('--max-model-len=8192\n--mine')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+it('收藏组织后，首页显示它们最近更新的模型；能取消', async () => {
+  localStorage.removeItem('yaihub.starred')
+  const user = userEvent.setup()
+  openApp('zhang', '#/hub?owner=Qwen')
+  await user.click(await screen.findByRole('button', { name: '收藏 Qwen' }))
+  expect(screen.getByRole('button', { name: '取消收藏' })).toBeTruthy()
+  location.hash = '#/hub'
+  const own = await panel('收藏的组织')
+  expect((await own.findAllByText(/^Qwen\//)).length).toBeGreaterThan(0)
+  expect(server.calls.some((c) => c.path.includes('owner=Qwen') && c.path.includes('sort=updated'))).toBe(true)
+  await user.click(own.getByRole('button', { name: '取消收藏 Qwen' }))
+  await waitFor(() => expect(screen.queryByText('收藏的组织')).toBeNull())
+})
+
 describe('推荐配置', () => {
   it('换用途重新算；带着选中的那一档去自定义，内容都填好', async () => {
     const user = userEvent.setup()

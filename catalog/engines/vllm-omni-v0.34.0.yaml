@@ -17,6 +17,11 @@ args:
   - --port={{port}}
   - --api-key={{api_key}}
 remote_code_args: [--trust-remote-code]
+import:                 # 从命令导入时怎样认出它；和 vLLM 的区别是多了 --omni
+  commands: [vllm serve, vllm-omni serve]
+  model: [--model]
+  revision: [--revision]
+  modelscope_env: [VLLM_USE_MODELSCOPE]
 # 语音合成分两个阶段：0 生成语音编码，1 解码成音频。分阶段的模型不接受 --gpu-memory-utilization。
 # 阶段 1 没有 KV 缓存，用多少和这个比例无关，但启动时剩余显存要不少于它，所以写得很小；实际占用算进 memory_overhead。
 # 共享一张卡时最多同时合成 8 条（引擎默认 64），并关掉图捕获，省下约 0.6 GiB。要改就在部署里写自己的 --stage-overrides。

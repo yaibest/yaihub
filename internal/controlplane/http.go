@@ -194,7 +194,7 @@ var permissions = map[string]api.Role{
 	"GET /deployments/{name}/logs": api.RoleViewer, "GET /deployments/{name}/metrics": api.RoleViewer,
 	"GET /benchmarks": api.RoleViewer, "POST /benchmarks": api.RoleOperator, "GET /benchmarks/{id}": api.RoleViewer, "DELETE /benchmarks/{id}": api.RoleOperator, "POST /benchmarks/{id}/cancel": api.RoleOperator,
 	"GET /deployments/{name}/capacity": api.RoleViewer, "GET /capacity-profiles": api.RoleViewer, "GET /recipes": api.RoleViewer, "GET /presets": api.RoleViewer, "POST /presets": api.RoleOperator, "PUT /presets/{name}": api.RoleOperator, "DELETE /presets/{name}": api.RoleOperator,
-	"GET /hub/models": api.RoleViewer, "POST /deployments/recommend": api.RoleOperator,
+	"GET /hub/models": api.RoleViewer, "POST /deployments/recommend": api.RoleOperator, "POST /deployments/import-command": api.RoleOperator,
 	"GET /services": api.RoleViewer, "POST /services": api.RoleOperator, "GET /services/{name}": api.RoleViewer, "PUT /services/{name}": api.RoleOperator, "DELETE /services/{name}": api.RoleOperator,
 	"GET /voices": api.RoleViewer, "POST /voices": api.RoleOperator, "GET /voices/{name}": api.RoleViewer, "DELETE /voices/{name}": api.RoleOperator, "GET /voices/{name}/audio": api.RoleOperator,
 	"GET /api-keys": api.RoleViewer, "POST /api-keys": api.RoleAdmin, "PUT /api-keys/{id}": api.RoleAdmin, "DELETE /api-keys/{id}": api.RoleAdmin,

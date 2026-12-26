@@ -955,6 +955,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deployments/import-command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把 vllm serve、docker run 这类命令解析成部署配置，不创建部署 */
+        post: operations["importCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/recipes": {
         parameters: {
             query?: never;
@@ -1856,6 +1873,17 @@ export interface components {
             };
             /** @description 已知支持的模型架构，只用于提示 */
             architectures?: string[];
+            /** @description 怎样认出这个引擎的启动命令，用来从命令导入；不写时只能按镜像名认 */
+            import?: {
+                /** @description 启动命令，例如 vllm serve；python -m 只写模块名 */
+                commands?: string[];
+                /** @description 除了 args 里的，还有哪些参数能写模型 */
+                model?: string[];
+                /** @description 写模型版本的参数 */
+                revision?: string[];
+                /** @description 设为 true 时从 ModelScope 下载的环境变量 */
+                modelscope_env?: string[];
+            };
         };
         EngineParam: {
             /** @description 用途的名字；换引擎和预设靠它对应 */
@@ -2014,6 +2042,17 @@ export interface components {
             notes: string[];
             /** @description 放不下时，同系列里放得下的 */
             alternatives: components["schemas"]["HubModel"][];
+        };
+        CommandInput: {
+            command: string;
+            project?: string;
+        };
+        ImportedCommand: {
+            input: components["schemas"]["DeploymentInput"];
+            /** @description 命令里写的对外模型名 */
+            service?: string;
+            /** @description 没有带过来的，和需要确认的 */
+            notes: string[];
         };
         CatalogRefresh: {
             /** @description 上一次返回的摘要；带上它才会生效 */
@@ -4981,6 +5020,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Recommendation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importCommand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportedCommand"];
                 };
             };
             default: components["responses"]["Error"];

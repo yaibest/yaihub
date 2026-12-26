@@ -6,6 +6,8 @@ export interface Draft {
   input: DeploymentInput
   preset?: string
   service?: string
+  /** 从命令导入时，要让用户确认的事。 */
+  notes?: readonly string[]
 }
 let last: { id: string; draft: Draft } | undefined
 let count = 0

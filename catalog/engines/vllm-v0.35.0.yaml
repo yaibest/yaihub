@@ -84,6 +84,11 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     type: bool
     inverted: true
 remote_code_args: [--trust-remote-code]
+import:                 # 从命令导入时怎样认出它
+  commands: [vllm serve, vllm.entrypoints.openai.api_server]
+  model: [--model]
+  revision: [--revision]
+  modelscope_env: [VLLM_USE_MODELSCOPE]
 adapters:
   args: [--enable-lora, --lora-modules]
   each: ["{{adapter_name}}={{adapter_path}}"]
