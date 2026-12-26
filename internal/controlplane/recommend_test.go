@@ -148,7 +148,7 @@ func TestRecommendTiers(t *testing.T) { // 2-H6
 		"没有可用的卡":    {hints: qwen8, cards: 1, memory: 80 * gb, edit: func(s *sim) { s.w.Nodes["n1"].State = api.NodeLost }, problem: "没有能用的加速卡"},
 		"不知道大小":     {hints: api.ModelHints{Type: "chat"}, cards: 1, memory: 80 * gb, problem: "读不到模型大小"},
 		// 真机上量过：Qwen3-VL-2B-FP8 用 8K 上下文，权重和 KV 以外要 3 GiB，见设计 16。
-		"能看图的多留": {hints: vl2, cards: 1, memory: 24 * gb, edit: other(14 * gb), want: "lean=7.5Gi/8192 balanced=8.5Gi/16384"},
+		"能看图的多留": {hints: vl2, cards: 1, memory: 24 * gb, edit: other(14 * gb), want: "lean=8Gi/8192 balanced=8.7Gi/16384"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSim(t, c.cards)
@@ -458,6 +458,7 @@ func TestWeightSize(t *testing.T) {
 		gguf  bool
 	}{
 		"原始格式不重复算": {map[string]int64{"model-1.safetensors": 5, "model-2.safetensors": 4, "original/consolidated.00.pth": 9, "tokenizer.json": 1}, 9, false},
+		"原始格式自带配置": {map[string]int64{"model-1.safetensors": 9, "config.json": 1, "original/config.json": 1, "original/model.safetensors": 9, "metal/model.bin": 9}, 9, false},
 		"子目录里的组件":  {map[string]int64{"model.safetensors": 5, "config.json": 1, "speech_tokenizer/config.json": 1, "speech_tokenizer/model.safetensors": 2, "onnx/model.safetensors": 9}, 7, false},
 		"其他精度不重复算": {map[string]int64{"model.safetensors": 3, "model.fp32-00001-of-00002.safetensors": 6, "pytorch_model.bin": 3}, 3, false},
 		"只有一种精度":   {map[string]int64{"model.fp16.safetensors": 3}, 3, false},

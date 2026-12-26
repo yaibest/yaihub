@@ -119,6 +119,9 @@ func filterTag(r api.ModelRef) string {
 	return "+" + HashKey(string(b))[:8]
 }
 
+// DuplicateWeightDirs 是仓库里放同一份权重的其他格式的目录：有 safetensors 时不下载，估算大小时也不算。
+var DuplicateWeightDirs = []string{"original", "onnx", "openvino", "coreml", "metal"}
+
 // ModelID 由来源、名字、版本和文件过滤条件决定。revision 必须已经固定。本地路径不进缓存，返回空。
 func ModelID(r api.ModelRef) string {
 	if r.Source == api.SourceLocal {
