@@ -17,8 +17,15 @@ args:
   - --port={{port}}
   - --api-key={{api_key}}
 remote_code_args: [--trust-remote-code]
+# 语音合成分两个阶段：0 生成语音编码，1 解码成音频。分阶段的模型不接受 --gpu-memory-utilization。
+# 阶段 1 没有 KV 缓存，用多少和这个比例无关，但启动时剩余显存要不少于它，所以写得很小；实际占用算进 memory_overhead。
+# 共享一张卡时最多同时合成 8 条（引擎默认 64），并关掉图捕获，省下约 0.6 GiB。要改就在部署里写自己的 --stage-overrides。
 memory_budget_args:
-  - --gpu-memory-utilization={{memory_fraction}}
+  - '--stage-overrides={"0":{"gpu_memory_utilization":{{memory_fraction}},"max_num_seqs":8,"enforce_eager":true},"1":{"gpu_memory_utilization":0.02,"max_num_seqs":8,"enforce_eager":true}}'
+memory_overhead: 1Gi
+env:
+  VLLM_LOGGING_COLOR: "0"   # 日志里的颜色代码会妨碍阅读和诊断
+  VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"   # 网关只检查请求里写的域名，不让引擎再跳转到别处
 shm_size: 16Gi
 voices:
   path: /v1/audio/voices
@@ -31,11 +38,14 @@ progress_markers:
 ready:
   http: /health
   timeout: 15m
+# 首次合成要编译，慢的机器上超过 10 秒。引擎不接受时（例如没有自带音色的模型）平台自动跳过。
+warmup:
+  path: /v1/audio/speech
+  body: '{"model":"{{served_name}}","input":"你好。","stream":true,"stream_format":"audio","response_format":"pcm"}'
+# 不映射 waiting、running 和 generated_tokens：真机上 vllm: 开头的在请求结束后仍停在 1，
+# vllm_omni: 开头的把处理中的请求算成排队，token 数到请求结束才增加，会误报卡死和排队。
 metrics:
   path: /metrics
-  map:
-    waiting: vllm:num_requests_waiting
-    running: vllm:num_requests_running
-    generated_tokens: vllm:generation_tokens_total
+  map: {}
 endpoints: [speech, chat, realtime]
 devices: [nvidia]

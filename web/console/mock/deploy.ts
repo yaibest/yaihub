@@ -19,12 +19,13 @@ const HUB = ([
   ['Qwen/Qwen3-8B', 'chat', 16.4, 8.2, '通义千问3-8B', 'Qwen3'],
   ['Qwen/Qwen3-0.6B', 'chat', 1.5, 0.6, '通义千问3-0.6B', 'Qwen3'],
   ['Qwen/Qwen3-235B-A22B', 'chat', 470, 235, '通义千问3-235B-A22B', 'Qwen3'],
+  ['Qwen/Qwen3-VL-8B-Instruct', 'chat', 17.5, 8.8, '通义千问3-VL-8B', 'Qwen3'],
   ['Qwen/Qwen3-32B', 'chat', 65.5, 32.8, '通义千问3-32B', 'Qwen3'],
   ['Qwen/Qwen3-Next-80B', 'chat', 120, 80, undefined, undefined],
   ['Qwen/Qwen3-Embedding-0.6B', 'embedding', 1.2, 0.6, undefined, undefined],
   ['meta-llama/Llama-4-8B-Instruct', 'chat', 16, 8, undefined, 'Llama 4'],
 ] as const).map(([id, type, size, params, title, recipe], i): Omit<HubModel, 'source'> => ({
-  id, type, title, recipe, sizeBytes: size * GB, params: params * GB, downloads: 900_000 - i * 70_000, license: 'apache-2.0', gated: id.startsWith('meta'), safetensors: true, updatedAt: '2026-11-20T00:00:00Z', fit: fit(size * GB),
+  id, type, vision: id.includes('-VL-') || undefined, title, recipe, sizeBytes: size * GB, params: params * GB, downloads: 900_000 - i * 70_000, license: 'apache-2.0', gated: id.startsWith('meta'), safetensors: true, updatedAt: '2026-11-20T00:00:00Z', fit: fit(size * GB),
 }))
 
 export function searchHub(q: URLSearchParams) {
@@ -39,7 +40,7 @@ export function recommend(input: RecommendInput, taken: readonly string[]): Reco
   const size = (HUB.find((m) => m.id === id)?.sizeBytes ?? 4 * GB)
   const preset = PRESETS.find((p) => p.name === input.preset) ?? PRESETS[0]
   const target = Number(preset?.values.context_length ?? 32768)
-  const model = { type: 'chat' as const, architecture: 'Qwen3ForCausalLM', sizeBytes: size, contextLength: 131072, warnings: [] }
+  const model = { type: 'chat' as const, architecture: 'Qwen3ForCausalLM', vision: id.includes('-VL-'), sizeBytes: size, contextLength: 131072, warnings: [] }
   const base = { model, engine: 'vllm', engineVersion: 'v0.35.0', preset: preset?.name ?? 'general', notes: [] }
   if (/private/.test(id)) return { ...base, model: { warnings: ['读不到 config.json'] }, options: [], problem: '读不到模型大小，算不出推荐配置。可以自定义部署，由引擎判断能不能运行', alternatives: [] }
   if (fit(size).state === 'none') {

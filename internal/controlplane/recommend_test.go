@@ -55,21 +55,24 @@ func TestFit(t *testing.T) { // 2-H5
 		memory int64
 		other  int64
 		want   api.HubFitState
+		vision bool
 	}{
-		"没有大小":     {0, 1, 24 * gb, 0, api.FitUnknown},
-		"没有卡":      {gb, 0, 0, 0, api.FitUnknown},
-		"一张卡放得下":   {16 * gb, 1, 24 * gb, 0, api.FitCard},
-		"别人占着放不下":  {16 * gb, 1, 24 * gb, 12 * gb, api.FitNone},
-		"别人占着也放得下": {4 * gb, 1, 24 * gb, 12 * gb, api.FitCard},
-		"要四张卡":     {70 * gb, 4, 24 * gb, 0, api.FitCards},
-		"四张卡也放不下":  {200 * gb, 4, 24 * gb, 0, api.FitNone},
+		"没有大小":     {0, 1, 24 * gb, 0, api.FitUnknown, false},
+		"没有卡":      {gb, 0, 0, 0, api.FitUnknown, false},
+		"一张卡放得下":   {16 * gb, 1, 24 * gb, 0, api.FitCard, false},
+		"别人占着放不下":  {16 * gb, 1, 24 * gb, 12 * gb, api.FitNone, false},
+		"别人占着也放得下": {4 * gb, 1, 24 * gb, 12 * gb, api.FitCard, false},
+		"能看图要多留":   {16 * gb, 1, 24 * gb, 4 * gb, api.FitNone, true},
+		"不能看图就放得下": {16 * gb, 1, 24 * gb, 4 * gb, api.FitCard, false},
+		"要四张卡":     {70 * gb, 4, 24 * gb, 0, api.FitCards, false},
+		"四张卡也放不下":  {200 * gb, 4, 24 * gb, 0, api.FitNone, false},
 	} {
 		s := newSim(t, c.cards)
 		setMemory(s.w.Nodes["n1"], c.memory)
 		for _, d := range s.w.Nodes["n1"].Devices {
 			d.other = c.other
 		}
-		if f := fit(c.size, s.w.cards(Request{})); f.State != c.want || f.Text == "" {
+		if f := fit(c.size, c.vision, s.w.cards(Request{})); f.State != c.want || f.Text == "" {
 			t.Errorf("%s：得到 %+v", name, f)
 		}
 	}
@@ -118,6 +121,11 @@ func tiers(r api.Recommendation) string {
 // Qwen3-8B：权重 16.4 GB，每个 token 的 KV 是 144 KiB。
 var qwen8 = api.ModelHints{Type: "chat", SizeBytes: 16_400_000_000, KvBytesPerToken: 147456, ContextLength: 40960, AttentionHeads: 32}
 
+var yes = true
+
+// Qwen3-VL-2B-Instruct-FP8：权重 3.23 GiB。
+var vl2 = api.ModelHints{Type: "chat", SizeBytes: 3_468_000_000, KvBytesPerToken: 114688, ContextLength: 262144, AttentionHeads: 16, Vision: &yes}
+
 // 每一档都用真正的调度规则放过一遍；不管怎么变，给出的都要放得下。
 func TestRecommendTiers(t *testing.T) { // 2-H6
 	small := api.ModelHints{Type: "chat", SizeBytes: 1_500_000_000, KvBytesPerToken: 114688, ContextLength: 40960, AttentionHeads: 16}
@@ -139,6 +147,8 @@ func TestRecommendTiers(t *testing.T) { // 2-H6
 		"放不下说出还差多少": {hints: qwen8, cards: 1, memory: 16 * gb, edit: other(10 * gb), problem: "平台外的程序占着 10"},
 		"没有可用的卡":    {hints: qwen8, cards: 1, memory: 80 * gb, edit: func(s *sim) { s.w.Nodes["n1"].State = api.NodeLost }, problem: "没有能用的加速卡"},
 		"不知道大小":     {hints: api.ModelHints{Type: "chat"}, cards: 1, memory: 80 * gb, problem: "读不到模型大小"},
+		// 真机上量过：Qwen3-VL-2B-FP8 用 8K 上下文，权重和 KV 以外要 3 GiB，见设计 16。
+		"能看图的多留": {hints: vl2, cards: 1, memory: 24 * gb, edit: other(14 * gb), want: "lean=7.5Gi/8192 balanced=8.5Gi/16384"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSim(t, c.cards)
@@ -293,7 +303,7 @@ func TestHubAndRecommend(t *testing.T) { // 2-H5、2-H6
 	}
 	// 能看图的对话模型在上游单独归一类，按“对话”筛选时也要有。
 	a.ok("GET", "/hub/models?type=chat&sort=downloads", nil, &p)
-	if len(p.Items) != 3 || p.Items[0].Id != "Qwen/Qwen3-VL-8B" || p.Items[0].Type != "chat" || p.Total != 44 || !p.More {
+	if len(p.Items) != 3 || p.Items[0].Id != "Qwen/Qwen3-VL-8B" || p.Items[0].Type != "chat" || !p.Items[0].Vision || p.Items[1].Vision || p.Total != 44 || !p.More {
 		t.Errorf("对话模型里没有合并看图的：%+v", p)
 	}
 	a.fails(http.StatusBadRequest, "GET", "/hub/models?type=video", nil)
@@ -362,6 +372,84 @@ func TestHubAndRecommend(t *testing.T) { // 2-H5、2-H6
 	a.fails(http.StatusNotFound, "POST", "/deployments/recommend", in)
 }
 
+func TestVision(t *testing.T) { // 2-I2
+	t.Parallel()
+	for name, c := range map[string]struct {
+		config string
+		want   bool
+	}{
+		"Qwen3-VL":   {`{"architectures":["Qwen3VLForConditionalGeneration"],"vision_config":{"depth":24},"text_config":{}}`, true},
+		"Qwen3-Omni": {`{"thinker_config":{"vision_config":{"depth":24}}}`, true},
+		"Qwen-VL":    {`{"visual":{"layers":1}}`, true},
+		"LLaVA":      {`{"mm_vision_tower":"openai/clip"}`, true},
+		"只有文字":       {`{"architectures":["Qwen3ForCausalLM"],"num_hidden_layers":2}`, false},
+		"空的视觉配置":     {`{"vision_config":null}`, false},
+	} {
+		var h api.ModelHints
+		if readConfig([]byte(c.config), &h); h.Vision == nil || *h.Vision != c.want {
+			t.Errorf("%s：得到 %v，应为 %v", name, h.Vision, c.want)
+		}
+	}
+	var h api.ModelHints
+	if readConfig([]byte(`<html>`), &h); h.Vision != nil {
+		t.Error("读不懂时应该是不知道")
+	}
+}
+
+// 部署和服务上标明模型能不能看图；读不到 config.json 时是不知道，不影响部署。
+func TestVisionOnService(t *testing.T) { // 2-I2
+	t.Parallel()
+	c := newCluster(t, nil)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/models/org/"):
+			_, _ = fmt.Fprintf(w, `{"sha":%q,"pipeline_tag":"text-generation"}`, strings.Repeat("a", 40))
+		case strings.HasPrefix(r.URL.Path, "/org/see/"):
+			_, _ = fmt.Fprint(w, `{"vision_config":{"depth":1}}`)
+		case strings.HasPrefix(r.URL.Path, "/org/text/"):
+			_, _ = fmt.Fprint(w, `{"num_hidden_layers":1}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+	c.fakeEngine()
+	a := c.admin
+	var g api.GlobalSettings
+	a.ok("GET", "/settings", nil, &g)
+	g.Env.Huggingface.Endpoint = hub.URL
+	a.ok("PUT", "/settings", g, nil)
+	yes, no := true, false
+	same := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	check := func(name string, want *bool) {
+		t.Helper()
+		var d api.Deployment
+		a.ok("GET", "/deployments/"+name, nil, &d)
+		var vs []api.Service
+		a.ok("GET", "/services", nil, &vs)
+		i := slices.IndexFunc(vs, func(v api.Service) bool { return v.Name == name })
+		if !same(d.Vision, want) || i < 0 || !same(vs[i].Vision, want) {
+			t.Errorf("%s：部署 %v，服务 %+v", name, d.Vision, vs)
+		}
+	}
+	for name, want := range map[string]*bool{"see": &yes, "text": &no, "missing": nil} {
+		spec := localSpec()
+		spec.Model = api.ModelRef{Source: api.SourceHuggingFace, Id: "org/" + name}
+		a.ok("POST", "/deployments", api.DeploymentInput{Name: name, Replicas: ptr(0), Spec: spec}, nil)
+		a.ok("POST", "/services", api.ServiceInput{Name: name, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{{Deployment: name, Weight: 1}}}}, nil)
+		check(name, want)
+	}
+	// 只改参数时保留，换模型时重新识别。
+	var d api.Deployment
+	a.ok("GET", "/deployments/see", nil, &d)
+	d.Spec.Args = append(d.Spec.Args, "--x=1")
+	a.ok("PUT", "/deployments/see", api.DeploymentInput{Name: "see", Version: d.Version, Replicas: ptr(0), Spec: d.Spec}, &d)
+	check("see", &yes)
+	d.Spec.Model.Id = "org/text"
+	a.ok("PUT", "/deployments/see", api.DeploymentInput{Name: "see", Version: d.Version, Replicas: ptr(0), Spec: d.Spec}, nil)
+	check("see", &no)
+}
+
 func TestWeightSize(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -370,6 +458,7 @@ func TestWeightSize(t *testing.T) {
 		gguf  bool
 	}{
 		"原始格式不重复算": {map[string]int64{"model-1.safetensors": 5, "model-2.safetensors": 4, "original/consolidated.00.pth": 9, "tokenizer.json": 1}, 9, false},
+		"子目录里的组件":  {map[string]int64{"model.safetensors": 5, "config.json": 1, "speech_tokenizer/config.json": 1, "speech_tokenizer/model.safetensors": 2, "onnx/model.safetensors": 9}, 7, false},
 		"其他精度不重复算": {map[string]int64{"model.safetensors": 3, "model.fp32-00001-of-00002.safetensors": 6, "pytorch_model.bin": 3}, 3, false},
 		"只有一种精度":   {map[string]int64{"model.fp16.safetensors": 3}, 3, false},
 		"没有新格式":    {map[string]int64{"model.pt": 7}, 7, false},
@@ -453,7 +542,7 @@ func TestShortageText(t *testing.T) {
 			short++
 			check(r.Problem)
 		}
-		if f := fit(size, s.w.cards(Request{})); f.State == api.FitNone {
+		if f := fit(size, false, s.w.cards(Request{})); f.State == api.FitNone {
 			check(f.Text)
 		}
 	}

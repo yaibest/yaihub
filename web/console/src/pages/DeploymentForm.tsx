@@ -424,6 +424,7 @@ function Identify({ source, query: { data, error }, perReplica, onUse }: ReturnT
 
 export function HintsView({ hints, perReplica, onUse }: { hints: ModelHints; perReplica: number | undefined; onUse: (tp: number) => void }) {
   const facts = [
+    hints.vision && '能看图',
     hints.architecture && `架构 ${hints.architecture}`,
     hints.sizeBytes && `权重约 ${bytes(hints.sizeBytes)}`,
     hints.contextLength && `上下文 ${hints.contextLength.toLocaleString('zh-CN')} token`,

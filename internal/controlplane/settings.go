@@ -246,6 +246,23 @@ func secretRefs(e api.EnvSettings) []string {
 	return slices.DeleteFunc(out, func(s string) bool { return s == "" })
 }
 
+// checkDomains 核对允许下载图片的域名，统一成小写并去重。
+func checkDomains(in []string) ([]string, error) {
+	var out []string
+	for _, d := range in {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" {
+			continue
+		}
+		if u, err := url.Parse("http://" + d); err != nil || u.Hostname() != d || strings.HasSuffix(d, ".") || strings.ContainsAny(d, "*%") {
+			return nil, invalid("允许的域名 %q 不对：只写域名，例如 img.example.com，不要带 https://、端口、路径和通配符", d)
+		}
+		out = append(out, d)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
 // GetSettings 返回全局设置。
 func (s *Server) GetSettings(w http.ResponseWriter, _ *http.Request) {
 	out := s.globalSettings()
@@ -279,6 +296,11 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if in.CapacitySafetyPercent != 0 && (in.CapacitySafetyPercent < 10 || in.CapacitySafetyPercent > 100) {
 			return in, invalid("扩容的安全系数要在 10%% 到 100%% 之间")
 		}
+		domains, err := checkDomains(in.MediaDomains)
+		if err != nil {
+			return in, err
+		}
+		in.MediaDomains = domains
 		if in.CatalogPublicKey != "" {
 			if b, err := base64.StdEncoding.DecodeString(in.CatalogPublicKey); err != nil || len(b) != 32 {
 				return in, invalid("catalogPublicKey 应为 base64 编码的 Ed25519 公钥（32 字节）")

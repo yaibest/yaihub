@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -69,6 +70,30 @@ func TestBuiltinCatalog(t *testing.T) {
 		if slices.ContainsFunc(args, func(s string) bool { return strings.Contains(s, "trust-remote-code") }) {
 			t.Errorf("%s 默认打开了远程代码", v.Spec.Engine)
 		}
+	}
+}
+
+// 语音合成分阶段，显存预算只给阶段 0，而且要拼成合法的 JSON。
+func TestOmniStageBudget(t *testing.T) { // 2-I3
+	vs, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(vs, func(v BuiltinVersion) bool { return v.Spec.Engine == "vllm-omni" })
+	args, err := BuildArgs(vs[i].Spec, &api.DeploymentSpec{}, Vars{ModelPath: "/model", NNodes: 1, MemoryFraction: 0.25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]any
+	for _, a := range args {
+		if v, ok := strings.CutPrefix(a, "--stage-overrides="); ok {
+			if err := json.Unmarshal([]byte(v), &got); err != nil {
+				t.Fatalf("%s：%v", v, err)
+			}
+		}
+	}
+	if got["0"]["gpu_memory_utilization"] != 0.25 || got["1"]["gpu_memory_utilization"] != 0.02 {
+		t.Errorf("%v", args)
 	}
 }
 
@@ -181,6 +206,11 @@ func TestDiagnose(t *testing.T) {
 		{SourceContainer, "(EngineCore pid=218) ERROR 12-24 01:57:19 [multiproc_executor.py:405] Worker proc VllmWorker-1 died unexpectedly (exit code: None), shutting down executor.", "worker_died"},
 		{SourceContainer, "Subprocess scheduler_0 (pid=74) crashed with exit code -9", "worker_died"},
 		{SourceContainer, "容器已退出，退出码 1", "unknown"},
+		{SourceContainer, "ValueError: To serve at least one request with the model's max seq len (8192), (0.88 GiB KV cache is needed, which is larger than the available KV cache memory (0.1 GiB).", "oom"},
+		{SourceContainer, "Please pass the argument `trust_remote_code=True` to allow custom code to be run.", "remote_code"},
+		{SourceContainer, "If the model is a custom model, consider setting `trust_remote_code=True` in LLM", "remote_code"},
+		// 引擎启动时会打印全部配置，里面有这个开关，不是故障。
+		{SourceContainer, "INFO Initializing a V1 LLM engine (v0.34.0) with config: tokenizer_revision=None, trust_remote_code=True, dtype=torch.bfloat16", "unknown"},
 		{SourceContainer, "ModuleNotFoundError: No module named 'timm'", "missing_package"},
 	}
 	for _, c := range cases {

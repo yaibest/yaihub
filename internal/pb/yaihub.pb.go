@@ -3328,7 +3328,8 @@ type GatewaySnapshot struct {
 	Projects        []*GwProject           `protobuf:"bytes,7,rep,name=projects,proto3" json:"projects,omitempty"`
 	TokenKey        []byte                 `protobuf:"bytes,8,opt,name=token_key,json=tokenKey,proto3" json:"token_key,omitempty"` // 签发和校验短期令牌的密钥，所有网关相同
 	Voices          []*GwVoice             `protobuf:"bytes,9,rep,name=voices,proto3" json:"voices,omitempty"`
-	Servers         []string               `protobuf:"bytes,10,rep,name=servers,proto3" json:"servers,omitempty"` // 全部控制面实例的地址，当前连接断开后依次尝试
+	Servers         []string               `protobuf:"bytes,10,rep,name=servers,proto3" json:"servers,omitempty"`                               // 全部控制面实例的地址，当前连接断开后依次尝试
+	MediaDomains    []string               `protobuf:"bytes,11,rep,name=media_domains,json=mediaDomains,proto3" json:"media_domains,omitempty"` // 允许引擎去下载图片、视频、音频的域名，小写
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -3429,6 +3430,13 @@ func (x *GatewaySnapshot) GetVoices() []*GwVoice {
 func (x *GatewaySnapshot) GetServers() []string {
 	if x != nil {
 		return x.Servers
+	}
+	return nil
+}
+
+func (x *GatewaySnapshot) GetMediaDomains() []string {
+	if x != nil {
+		return x.MediaDomains
 	}
 	return nil
 }
@@ -4481,7 +4489,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\bbatch_id\x18\x01 \x01(\tR\abatchId\"8\n" +
 	"\fProbeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"\xa4\x03\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"\xc9\x03\n" +
 	"\x0fGatewaySnapshot\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x120\n" +
 	"\bservices\x18\x02 \x03(\v2\x14.yaihub.v1.GwServiceR\bservices\x129\n" +
@@ -4493,7 +4501,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\ttoken_key\x18\b \x01(\fR\btokenKey\x12*\n" +
 	"\x06voices\x18\t \x03(\v2\x12.yaihub.v1.GwVoiceR\x06voices\x12\x18\n" +
 	"\aservers\x18\n" +
-	" \x03(\tR\aservers\"\x89\x01\n" +
+	" \x03(\tR\aservers\x12#\n" +
+	"\rmedia_domains\x18\v \x03(\tR\fmediaDomains\"\x89\x01\n" +
 	"\tGwProject\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03rpm\x18\x02 \x01(\x03R\x03rpm\x12\x10\n" +

@@ -732,7 +732,11 @@ func (s *Server) watchTargets(w *World, r *benchRun) (under []*Replica, rev *Rev
 		for _, m := range x.Members {
 			if slices.ContainsFunc(m.Devices, func(u string) bool { return cards[u] }) {
 				st := s.metrics.engineStats(x.ID, m.Rank)
-				shared = append(shared, fmt.Sprintf("%s %s（运行中 %.0f，排队 %.0f）", x.Deployment, x.title(), st.Running, st.Waiting))
+				text := x.Deployment + " " + x.title()
+				if st.Running != nil && st.Waiting != nil {
+					text += fmt.Sprintf("（运行中 %.0f，排队 %.0f）", *st.Running, *st.Waiting)
+				}
+				shared = append(shared, text)
 			}
 		}
 	}

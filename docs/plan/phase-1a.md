@@ -102,7 +102,7 @@
 |---|---|---|---|---|---|
 | 1A-G1 | 引擎版本格式 | A2 | 按 03 号文档的格式解析和校验，包括占位符、`requires`、`layout_args`、`aliases`、`progress_markers`、`metrics.map`、`endpoints`；格式错误时指出哪一行；`multi_node` 能解析，第 1 阶段不使用 | [03](../design/03-engines.md#引擎版本格式) | 完成 |
 | 1A-G2 | 参数合并 | G1 | 按 03 号文档的合并规则合并部署参数，别名视为同一个参数；表驱动测试覆盖每条规则 | [03](../design/03-engines.md#部署里的参数怎么合并) | 完成 |
-| 1A-G3 | 内置引擎目录 | G2、S-04 | vLLM v0.35.0、SGLang v1.0.1 的引擎版本配置和诊断规则放进 `catalog/`；vLLM-Omni 按 S-04 的结论处理；每个内置版本都有真机冒烟测试 | [03](../design/03-engines.md#内置引擎版本第一阶段) | 进行中 |
+| 1A-G3 | 内置引擎目录 | G2、S-04 | vLLM v0.35.0、SGLang v1.0.1 的引擎版本配置和诊断规则放进 `catalog/`；vLLM-Omni 按 S-04 的结论处理；每个内置版本都有真机冒烟测试 | [03](../design/03-engines.md#内置引擎版本第一阶段) | 完成 |
 | 1A-G4 | 派生镜像 | G2 | 部署里的额外依赖（pip、apt，版本固定）生成派生镜像，构建结果按内容缓存；构建失败按诊断规则归类；派生镜像在等价命令里可见 | [03](../design/03-engines.md#额外依赖派生镜像)、[14](../design/14-agent-runtime.md#推荐派生镜像) | 完成 |
 
 ### H 调度

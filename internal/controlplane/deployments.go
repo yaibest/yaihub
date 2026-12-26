@@ -154,6 +154,7 @@ type change struct {
 	warm     int
 	newRev   *Revision // 为空表示不产生新修订
 	kind     string
+	vision   *bool
 	changes  []api.FieldChange
 	warnings []string
 }
@@ -255,14 +256,14 @@ func (s *Server) pin(ctx context.Context, c *change) error {
 	// 模型没换时沿用原来固定的版本，避免只改一个参数却换了权重。
 	if c.oldRev != nil && bytes.Equal(store.JSON(c.oldRev.Input.Model), store.JSON(c.in.Spec.Model)) {
 		c.newRev.Spec.Model = c.oldRev.Spec.Model
-		c.kind = c.old.Kind
+		c.kind, c.vision = c.old.Kind, c.old.Vision
 	} else {
 		ref, info, err := s.pinModel(ctx, c.in.Spec.Model, env)
 		if err != nil {
 			return err
 		}
 		c.newRev.Spec.Model = ref
-		c.kind = string(taskTypes[info.Task])
+		c.kind, c.vision = string(taskTypes[info.Task]), s.seesImages(ctx, ref, env)
 	}
 	c.newRev.ModelID = wire.ModelID(c.newRev.Spec.Model)
 	if err := s.pinAdapters(ctx, c, env); err != nil {
@@ -293,7 +294,7 @@ func commit(ctx context.Context, tx pgx.Tx, c *change, expect int64) error {
 		return err
 	}
 	if c.old == nil {
-		tag, err := tx.Exec(ctx, `INSERT INTO deployments (name, replicas, revision, allow_downtime, kind, priority, warm_standby, project) VALUES ($1,$2,1,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, name, c.want, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.in.Project)
+		tag, err := tx.Exec(ctx, `INSERT INTO deployments (name, replicas, revision, allow_downtime, kind, priority, warm_standby, project, vision) VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, name, c.want, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.in.Project, c.vision)
 		if err != nil {
 			return err
 		}
@@ -314,9 +315,9 @@ func commit(ctx context.Context, tx pgx.Tx, c *change, expect int64) error {
 			}
 			c.newRev.Number = rev
 		} else {
-			c.kind = c.old.Kind
+			c.kind, c.vision = c.old.Kind, c.old.Vision
 		}
-		tag, err := tx.Exec(ctx, `UPDATE deployments SET version=version+1, replicas=$3, revision=$4, allow_downtime=$5, kind=$6, priority=$7, warm_standby=$8, updated_at=now() WHERE name=$1 AND version=$2 AND NOT deleting`, name, c.old.Version, c.want, rev, c.in.AllowDowntime, c.kind, c.priority, c.warm)
+		tag, err := tx.Exec(ctx, `UPDATE deployments SET version=version+1, replicas=$3, revision=$4, allow_downtime=$5, kind=$6, priority=$7, warm_standby=$8, vision=$9, updated_at=now() WHERE name=$1 AND version=$2 AND NOT deleting`, name, c.old.Version, c.want, rev, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.vision)
 		if err != nil {
 			return err
 		}
@@ -551,7 +552,7 @@ func (s *Server) deploymentView(ctx context.Context, name string) (api.Deploymen
 }
 
 func (s *Server) depView(d *Deployment, reps []*Replica, services []string) api.Deployment {
-	out := api.Deployment{Name: d.Name, Project: d.Project, Version: d.Version, Replicas: d.Want, Revision: d.Revision, Color: d.Color, Kind: d.Kind,
+	out := api.Deployment{Name: d.Name, Project: d.Project, Version: d.Version, Replicas: d.Want, Revision: d.Revision, Color: d.Color, Kind: d.Kind, Vision: d.Vision,
 		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
 		Services: services, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if v := d.Revisions[d.Revision]; v != nil {

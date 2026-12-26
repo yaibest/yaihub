@@ -230,7 +230,7 @@ function Replicas({ d, items }: { d: Deployment; items: readonly Replica[] }) {
                 <>
                   <div><dt>在途请求</dt><dd>{num(r.inflight ?? 0)}</dd></div>
                   {(r.sessions || d.spec.maxSessions) ? <div><dt>实时会话</dt><dd>{num(r.sessions ?? 0)}{d.spec.maxSessions ? ` / ${num(d.spec.maxSessions)}` : ''}</dd></div> : null}
-                  <div><dt>运行 / 排队</dt><dd>{s ? `${num(s.running ?? 0)} / ${num(s.waiting ?? 0)}` : '—'}</dd></div>
+                  <div><dt>运行 / 排队</dt><dd>{s ? `${num(s.running)} / ${num(s.waiting)}` : '—'}</dd></div>
                   <div><dt>KV 缓存</dt><dd>{percent(s?.kvUsage)}</dd></div>
                   <div><dt>内存</dt><dd>{gib(s?.memoryBytes)}</dd></div>
                 </>
@@ -261,7 +261,10 @@ function MetricsTab({ name, replicas }: { name: string; replicas: readonly Repli
   const [minutes, setMinutes] = useState(60)
   const query = useQuery(`metrics/${name}/${minutes}`, () => api('get', '/deployments/{name}/metrics', { path: { name }, query: { minutes } }), 15_000)
   const stats = replicas.flatMap((r) => r.members.map((m) => m.metrics)).filter((m) => m !== undefined)
-  const total = (pick: (m: (typeof stats)[number]) => number | undefined) => stats.reduce((sum, m) => sum + (pick(m) ?? 0), 0)
+  const total = (pick: (m: (typeof stats)[number]) => number | undefined) => {
+    const known = stats.map(pick).filter((v) => v !== undefined)
+    return known.length ? known.reduce((sum, v) => sum + v, 0) : stats.length ? undefined : 0
+  }
   const kv = stats.map((m) => m.kvUsage).filter((v) => v !== undefined)
   const now = [
     ['运行中请求', num(total((m) => m.running)), '引擎上报'],

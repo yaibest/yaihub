@@ -45,6 +45,29 @@ args:
 
 每副本卡数 = tp × pp × dp。`revision` 写分支名时，会固定到当时的提交；YAML 不变，之后就不会自动更新。
 
+## 能看图的模型
+
+部署方法一样。图片转成 base64 放进请求：
+
+```bash
+curl http://<网关地址>:8000/v1/chat/completions \
+  -H "Authorization: Bearer $YAIHUB_KEY" -H "Content-Type: application/json" \
+  -d @- <<EOF
+{"model": "qwen3-vl", "messages": [{"role": "user", "content": [
+  {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,$(base64 < photo.jpg | tr -d '\n')"}},
+  {"type": "text", "text": "图里有什么？"}]}]}
+EOF
+```
+
+直接写图片网址会返回 400 `media_url_not_allowed`：引擎会去下载这个地址，可能被用来访问内网。要用网址，请管理员在“系统设置 → 平台”里填允许的域名。自己写的引擎版本，还要让引擎不跟随跳转；vLLM 是设置环境变量 `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`。
+
+**启动时报 KV 缓存不够**：引擎会按最大的图片预留显存。加大显存预算，或者限制图片大小，更大的图片会先缩小。Qwen3-VL 的写法：
+
+```yaml
+args:
+  - '--mm-processor-kwargs={"size":{"longest_edge":4194304,"shortest_edge":65536}}'   # 约 400 万像素，占 4096 个 token
+```
+
 ## 受限的模型
 
 先把访问令牌存成凭据，再在“设置”里把它选为 Hugging Face 的令牌：

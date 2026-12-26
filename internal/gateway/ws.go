@@ -22,13 +22,16 @@ import (
 
 const (
 	wsHandshake = 30 * time.Second
-	// wsInspect 是会检查内容的文本消息上限，更长的不可能是会话设置。
-	wsInspect = 64 << 10
-	wsText    = 1
+	// wsMaxText 是一条文本消息的上限。文本消息要读完整才能检查内容。
+	wsMaxText  = 16 << 20
+	wsText     = 1
+	wsControl  = 8 // 这个和更大的操作码是控制帧
+	wsPolicy   = 1008
+	wsTooLarge = 1009
 )
 
 // websocket 在建连时选副本，之后固定在这个副本上。
-// 握手之后直接搬运字节：ping、关闭码和分帧都由两端自己处理，网关只在文本消息里改写服务名。
+// 握手之后直接搬运字节：ping、关闭码和二进制消息都由两端自己处理。文本消息读完整后再转发，网关在里面改写服务名、检查地址。
 func (x *exchange) websocket() {
 	service := x.r.URL.Query().Get("model")
 	if x.who.service != "" { // 短期令牌只能用于签发时的服务
@@ -215,7 +218,20 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 		}
 	}()
 	go func() {
-		done <- pumpFrames(up, buf.Reader, func(b []byte) []byte { return rewriteSession(b, service, model) })
+		err := pumpFrames(up, buf.Reader, func(b []byte) ([]byte, error) {
+			if json.Valid(b) {
+				if e := x.cfg.checkMedia(b); e != nil {
+					return nil, &wsRefused{wsPolicy, "media_url_not_allowed: 不允许下载网上的文件，请把内容转成 base64"}
+				}
+			}
+			return rewriteSession(b, service, model), nil
+		})
+		var refused *wsRefused
+		if errors.As(err, &refused) {
+			s.closeWith(refused.code, refused.reason) // 对方应答或等待到期后断开
+			return
+		}
+		done <- err
 	}()
 	if err := <-done; err != nil && !errors.Is(err, io.EOF) {
 		slog.Debug("WebSocket 结束", "deployment", x.lease.deployment, "replica", x.lease.index, "reason", err)
@@ -223,13 +239,25 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 	return http.StatusSwitchingProtocols
 }
 
-// pumpFrames 逐帧搬运调用方发来的数据。完整的短文本消息交给 rewrite，其他帧原样通过。
-func pumpFrames(dst io.Writer, src *bufio.Reader, rewrite func([]byte) []byte) error {
+// wsRefused 表示网关拒绝了调用方的消息，要用这个关闭码断开。
+type wsRefused struct {
+	code   uint16
+	reason string
+}
+
+func (e *wsRefused) Error() string { return e.reason }
+
+// pumpFrames 逐帧搬运调用方发来的数据。文本消息拼完整后交给 rewrite，再作为一帧转发；
+// 分片也要拼起来，否则拆开发送就能绕过检查。其他帧原样通过。
+func pumpFrames(dst io.Writer, src *bufio.Reader, rewrite func([]byte) ([]byte, error)) error {
 	buf := make([]byte, 16<<10)
+	var text bytes.Buffer // 正在拼的文本消息，已去掉掩码
+	inText := false
 	for {
 		if _, err := io.ReadFull(src, buf[:2]); err != nil {
 			return err
 		}
+		fin, op := buf[0]&0x80 != 0, buf[0]&0x0f
 		size, head := uint64(buf[1]&0x7f), 2
 		switch size {
 		case 126:
@@ -250,19 +278,41 @@ func pumpFrames(dst io.Writer, src *bufio.Reader, rewrite func([]byte) []byte) e
 		case 127:
 			size = binary.BigEndian.Uint64(buf[2:])
 		}
-		if buf[0] == 0x80|wsText && masked && size <= wsInspect {
-			frame := buf[:head]
-			if need := head + int(size); need > len(buf) {
-				frame = append(make([]byte, 0, need), frame...)
+		if op == wsText || (op == 0 && inText) {
+			if !masked {
+				return errors.New("调用方发来的帧没有掩码")
 			}
-			frame = frame[:head+int(size)]
-			if _, err := io.ReadFull(src, frame[head:]); err != nil {
+			if op == wsText {
+				text.Reset()
+			}
+			if size > wsMaxText-uint64(text.Len()) { //nolint:gosec // 长度不会是负数
+				return &wsRefused{wsTooLarge, "一条文本消息不能超过 16 MiB"}
+			}
+			key, from := [4]byte(buf[head-4:head]), text.Len()
+			if _, err := io.CopyN(&text, src, int64(size)); err != nil { // 不超过 wsMaxText
 				return err
 			}
-			if _, err := dst.Write(rewriteFrame(frame, head, rewrite)); err != nil {
+			b := text.Bytes()
+			for i := range b[from:] {
+				b[from+i] ^= key[i&3]
+			}
+			if inText = !fin; inText {
+				continue
+			}
+			out, err := rewrite(b)
+			if err != nil {
 				return err
+			}
+			if _, err := dst.Write(textFrame(out, key)); err != nil {
+				return err
+			}
+			if text.Cap() > 1<<20 { // 偶尔的大消息不要一直占着内存
+				text = bytes.Buffer{}
 			}
 			continue
+		}
+		if op < wsControl {
+			inText = false
 		}
 		at := head
 		for {
@@ -281,19 +331,10 @@ func pumpFrames(dst io.Writer, src *bufio.Reader, rewrite func([]byte) []byte) e
 	}
 }
 
-// rewriteFrame 改写一个带掩码的文本帧；内容没变时返回原来的字节。
-func rewriteFrame(frame []byte, head int, rewrite func([]byte) []byte) []byte {
-	key, body := frame[head-4:head], frame[head:]
-	plain := make([]byte, len(body))
-	for i, c := range body {
-		plain[i] = c ^ key[i&3]
-	}
-	out := rewrite(plain)
-	if bytes.Equal(out, plain) {
-		return frame
-	}
-	f := append(make([]byte, 0, len(out)+14), frame[0])
-	switch n := len(out); {
+// textFrame 把一条完整的文本消息写成一个带掩码的帧。
+func textFrame(b []byte, key [4]byte) []byte {
+	f := append(make([]byte, 0, len(b)+14), 0x80|wsText)
+	switch n := len(b); {
 	case n < 126:
 		f = append(f, 0x80|byte(n))
 	case n <= 0xffff:
@@ -301,8 +342,8 @@ func rewriteFrame(frame []byte, head int, rewrite func([]byte) []byte) []byte {
 	default:
 		f = binary.BigEndian.AppendUint64(append(f, 0x80|127), uint64(n))
 	}
-	f = append(f, key...)
-	for i, c := range out {
+	f = append(f, key[:]...)
+	for i, c := range b {
 		f = append(f, c^key[i&3])
 	}
 	return f

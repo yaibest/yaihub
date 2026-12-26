@@ -1720,6 +1720,8 @@ export interface components {
             /** @enum {string} */
             type?: "chat" | "embedding" | "rerank" | "asr" | "tts";
             architecture?: string;
+            /** @description 模型能看图。没有这一项表示不知道 */
+            vision?: boolean;
             /** Format: int64 */
             sizeBytes?: number;
             attentionHeads?: number;
@@ -1882,6 +1884,8 @@ export interface components {
             title?: string;
             description?: string;
             type?: string;
+            /** @description 上游标明能看图 */
+            vision?: boolean;
             /**
              * Format: int64
              * @description 参数量
@@ -2077,6 +2081,8 @@ export interface components {
             color: number;
             /** @description 模型类型 */
             kind?: string;
+            /** @description 模型能看图。没有这一项表示不知道 */
+            vision?: boolean;
             spec: components["schemas"]["DeploymentSpec"];
             rollout?: components["schemas"]["Rollout"];
             nearLimit?: boolean;
@@ -2206,9 +2212,15 @@ export interface components {
             metrics?: components["schemas"]["EngineStats"];
         };
         EngineStats: {
-            /** Format: double */
+            /**
+             * Format: double
+             * @description 引擎没有这个指标时不返回
+             */
             waiting?: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description 引擎没有这个指标时不返回
+             */
             running?: number;
             /**
              * Format: double
@@ -2290,6 +2302,8 @@ export interface components {
             state: "available" | "partial" | "unavailable";
             readyReplicas?: number;
             kind?: string;
+            /** @description 模型能看图。没有这一项表示不知道 */
+            vision?: boolean;
             balancing?: string;
             /** Format: date-time */
             createdAt?: string;
@@ -2498,6 +2512,8 @@ export interface components {
             gatewayAddress?: string;
             /** @description 额外允许访问副本端口的来源 */
             gatewaySources?: string[];
+            /** @description 允许请求里的图片、视频、音频网址指向的域名；空表示只接受直接放在请求里的内容 */
+            mediaDomains?: string[];
             /** @description 默认 200 */
             auditRetentionDays?: number;
             /** @description 默认 7 */

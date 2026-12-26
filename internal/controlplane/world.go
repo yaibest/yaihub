@@ -84,6 +84,7 @@ type Deployment struct {
 	AllowDowntime bool      `db:"allow_downtime"`
 	Deleting      bool      `db:"deleting"`
 	Kind          string    `db:"kind"`
+	Vision        *bool     `db:"vision"`
 	Project       string    `db:"project"`
 	ColdStart     float64   `db:"cold_start"`
 	NearLimit     string    `db:"near_limit"`

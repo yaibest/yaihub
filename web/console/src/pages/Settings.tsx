@@ -45,6 +45,7 @@ function Platform({ current, reload }: TabProps) {
   const [f, setF] = useState({
     gatewayAddress: base.gatewayAddress ?? '',
     gatewaySources: fromLines(base.gatewaySources),
+    mediaDomains: fromLines(base.mediaDomains),
     migrateAfterSeconds: String(base.migrateAfterSeconds ?? ''),
     maxParallelDownloads: String(base.maxParallelDownloads ?? ''),
     auditRetentionDays: String(base.auditRetentionDays ?? ''),
@@ -64,6 +65,7 @@ function Platform({ current, reload }: TabProps) {
   const submit = () => save(base, {
     gatewayAddress: f.gatewayAddress.trim() || undefined,
     gatewaySources: toLines(f.gatewaySources),
+    mediaDomains: toLines(f.mediaDomains),
     migrateAfterSeconds: int(f.migrateAfterSeconds),
     maxParallelDownloads: int(f.maxParallelDownloads),
     auditRetentionDays: int(f.auditRetentionDays),
@@ -79,6 +81,7 @@ function Platform({ current, reload }: TabProps) {
       <FormSection title="网关" note="调用方从哪里访问，副本端口对谁开放。">
         {input('调用方访问网关的地址', 'gatewayAddress', 'https://ai.example.corp:8000', 'text', '用在示例代码里。')}
         <Field label="额外允许访问副本端口的来源（每行一个）" hint="节点防火墙默认只放行网关。"><Textarea disabled={!allowed} value={f.gatewaySources} placeholder="10.0.9.0/24" onChange={(e) => setF({ ...f, gatewaySources: e.target.value })} /></Field>
+        <Field label="允许请求里的图片、视频、音频来自哪些域名（每行一个）" hint="留空时，调用方要把文件转成 base64 放进请求。填了以后，引擎会去这些域名下载，请只填信任的。"><Textarea disabled={!allowed} value={f.mediaDomains} placeholder="img.example.com" onChange={(e) => setF({ ...f, mediaDomains: e.target.value })} /></Field>
       </FormSection>
       <FormSection title="故障与下载" note="留空时使用输入框里灰色的默认值，下同。">
         <div className="grid2">

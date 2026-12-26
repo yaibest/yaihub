@@ -11,7 +11,9 @@ export function useGatewayUrl(): string {
   return /^https?:\/\//.test(address) ? address : `http://${address}`
 }
 
-export type SnippetInput = { text?: string; voice?: string; format?: string }
+/** image 表示示例里带一张图片。 */
+export type SnippetInput = { text?: string; voice?: string; format?: string; image?: boolean }
+const ASK = '图里有什么？'
 const shell = (value: unknown) => JSON.stringify(value).replace(/'/g, `'\\''`)
 
 export function curlFor(gateway: string, service: string, kind: string | undefined, input: SnippetInput = {}): string {
@@ -32,6 +34,11 @@ export function curlFor(gateway: string, service: string, kind: string | undefin
     case 'rerank':
       return json('rerank', { model: service, query: '退货流程', documents: ['七天内可以退货', '营业时间为九点到六点'] })
     default:
+      if (input.image) {
+        // 图片转成 base64 后很长，放不进命令行参数，所以从标准输入传
+        const body = JSON.stringify({ model: service, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,@IMAGE@' } }, { type: 'text', text: input.text || ASK }] }], stream: true })
+        return `${head('chat/completions')} \\\n  -H "Content-Type: application/json" \\\n  -d @- <<EOF\n${body.replace(/[\\$`]/g, '\\$&').replace('@IMAGE@', () => "$(base64 < photo.jpg | tr -d '\\n')")}\nEOF`
+      }
       return json('chat/completions', { model: service, messages: [{ role: 'user', content: input.text ?? '你好' }], stream: true })
   }
 }
@@ -49,6 +56,9 @@ export function pythonFor(gateway: string, service: string, kind: string | undef
     case 'rerank':
       return `import requests\n\nresult = requests.post(\n    ${s(`${gateway}/v1/rerank`)},\n    headers={"Authorization": "Bearer YAIHUB_KEY"},\n    json={"model": ${s(service)}, "query": "退货流程", "documents": ["七天内可以退货"]},\n    timeout=30,\n)\nprint(result.json())`
     default:
+      if (input.image) {
+        return `import base64\n\n${head}image = base64.b64encode(open("photo.jpg", "rb").read()).decode()\nstream = client.chat.completions.create(\n    model=${s(service)}, stream=True,\n    messages=[{"role": "user", "content": [\n        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},\n        {"type": "text", "text": ${s(input.text || ASK)}},\n    ]}],\n)\nfor chunk in stream:\n    if chunk.choices:\n        print(chunk.choices[0].delta.content or "", end="")`
+      }
       return `${head}stream = client.chat.completions.create(\n    model=${s(service)}, messages=[{"role": "user", "content": ${s(input.text ?? '你好')}}], stream=True\n)\nfor chunk in stream:\n    if chunk.choices:\n        print(chunk.choices[0].delta.content or "", end="")`
   }
 }

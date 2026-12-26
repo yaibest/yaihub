@@ -310,10 +310,12 @@ func (m *metricStore) engineStats(replica string, rank int) api.EngineStats {
 		return api.EngineStats{}
 	}
 	v := s.values
-	out := api.EngineStats{Waiting: v[catalog.MetricWaiting], Running: v[catalog.MetricRunning], Preemptions: v[catalog.MetricPreemptions],
+	out := api.EngineStats{Preemptions: v[catalog.MetricPreemptions],
 		GeneratedTokens: v[catalog.MetricGenerated], TtftP95: v["ttft_p95"] * 1000, CpuPercent: s.cpu, MemoryBytes: s.mem}
-	if kv, ok := v[catalog.MetricKVUsage]; ok {
-		out.KvUsage = &kv
+	for name, to := range map[string]**float64{catalog.MetricWaiting: &out.Waiting, catalog.MetricRunning: &out.Running, catalog.MetricKVUsage: &out.KvUsage} {
+		if x, ok := v[name]; ok {
+			*to = &x
+		}
 	}
 	return out
 }

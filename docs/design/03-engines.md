@@ -187,6 +187,8 @@ extras:
 
 - SGLang 的指标映射：`waiting: sglang:num_queue_reqs`、`running: sglang:num_running_reqs`、`kv_usage: sglang:token_usage`。
 - 上面的 vLLM 和 SGLang 指标名、并行和跨节点参数名都已在源码中核对过；新增内置版本时要重新核对。
+- vLLM-Omni 的语音合成分两个阶段，各用各的显存，所以显存预算写成按阶段的参数。**它的运行数、排队数和 token 数都不准，不映射**，原因见 [S-04](../spikes/s04-engines.md#vllm-omni-v0340)。
+- 指标可以只映射一部分。没有 `running` 和 `generated_tokens` 就不做卡死检测；没有 `waiting` 和 `running`，网关按在途请求数选副本；控制台里显示“—”。
 - vLLM 跨节点时 `--master-port` 默认 29501，数据并行默认 29500；同一台机器上有多个副本时必须用 `{{dist_port}}` 覆盖，否则会冲突。
 
 ## 模型识别（只提示，不拦截）

@@ -131,11 +131,12 @@ type config struct {
 	keysByID map[string]*pb.GwKey
 	tokenKey []byte
 	byLoad   map[string]bool // 要读引擎指标的部署
+	media    []string        // 允许下载图片、视频、音频的域名
 }
 
 func newConfig(s *pb.GatewaySnapshot) *config {
 	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, internal: s.InternalKeyHash, gateways: max(1, s.GatewayCount),
-		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, byLoad: map[string]bool{}}
+		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, byLoad: map[string]bool{}, media: s.MediaDomains}
 	for _, k := range s.Keys {
 		c.keys[k.Hash], c.keysByID[k.Id] = k, k
 	}
@@ -498,6 +499,9 @@ func (x *exchange) readBody() (*payload, *apiError) {
 	pl, err := parseJSON(b, x.r.URL.Path == "/v1/chat/completions" || x.r.URL.Path == "/v1/completions")
 	if err != nil {
 		return nil, invalid("%s", err)
+	}
+	if e := x.cfg.checkMedia(b); e != nil {
+		return nil, e
 	}
 	return pl, nil
 }

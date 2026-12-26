@@ -1588,6 +1588,9 @@ type Deployment struct {
 	UpdatedAt time.Time       `json:"updatedAt,omitempty,omitzero"`
 	Version   int64           `json:"version"`
 
+	// Vision 模型能看图。没有这一项表示不知道
+	Vision *bool `json:"vision,omitempty,omitzero"`
+
 	// WarmReady 已就绪的温备副本数
 	WarmReady   int `json:"warmReady,omitempty,omitzero"`
 	WarmStandby int `json:"warmStandby,omitempty,omitzero"`
@@ -1879,9 +1882,13 @@ type EngineStats struct {
 	KvUsage     *float64 `json:"kvUsage,omitempty"`
 	MemoryBytes int64    `json:"memoryBytes,omitempty,omitzero"`
 	Preemptions float64  `json:"preemptions,omitempty,omitzero"`
-	Running     float64  `json:"running,omitempty,omitzero"`
-	TtftP95     float64  `json:"ttftP95,omitempty,omitzero"`
-	Waiting     float64  `json:"waiting,omitempty,omitzero"`
+
+	// Running 引擎没有这个指标时不返回
+	Running *float64 `json:"running,omitempty"`
+	TtftP95 float64  `json:"ttftP95,omitempty,omitzero"`
+
+	// Waiting 引擎没有这个指标时不返回
+	Waiting *float64 `json:"waiting,omitempty"`
 }
 
 // EngineVersion defines model for EngineVersion.
@@ -2112,6 +2119,9 @@ type GlobalSettings struct {
 	// MaxParallelDownloads 同一模型同时下载的节点数，默认 2
 	MaxParallelDownloads int `json:"maxParallelDownloads,omitempty,omitzero"`
 
+	// MediaDomains 允许请求里的图片、视频、音频网址指向的域名；空表示只接受直接放在请求里的内容
+	MediaDomains []string `json:"mediaDomains,omitempty,omitzero"`
+
 	// MigrateAfterSeconds 失联多久后迁移，默认 120
 	MigrateAfterSeconds int `json:"migrateAfterSeconds,omitempty,omitzero"`
 
@@ -2175,6 +2185,9 @@ type HubModel struct {
 	Title       string      `json:"title,omitempty,omitzero"`
 	Type        string      `json:"type,omitempty,omitzero"`
 	UpdatedAt   time.Time   `json:"updatedAt,omitempty,omitzero"`
+
+	// Vision 上游标明能看图
+	Vision bool `json:"vision,omitempty,omitzero"`
 }
 
 // HubPage defines model for HubPage.
@@ -2400,7 +2413,10 @@ type ModelHints struct {
 	SizeBytes        int64          `json:"sizeBytes,omitempty,omitzero"`
 	SuggestedDevices int            `json:"suggestedDevices,omitempty,omitzero"`
 	Type             ModelHintsType `json:"type,omitempty,omitzero"`
-	Warnings         []string       `json:"warnings"`
+
+	// Vision 模型能看图。没有这一项表示不知道
+	Vision   *bool    `json:"vision,omitempty,omitzero"`
+	Warnings []string `json:"warnings"`
 }
 
 // ModelHintsType defines model for ModelHints.Type.
@@ -3011,6 +3027,9 @@ type Service struct {
 	TtftP95   float64      `json:"ttftP95,omitempty,omitzero"`
 	UpdatedAt time.Time    `json:"updatedAt,omitempty,omitzero"`
 	Version   int64        `json:"version"`
+
+	// Vision 模型能看图。没有这一项表示不知道
+	Vision *bool `json:"vision,omitempty,omitzero"`
 }
 
 // ServiceState defines model for Service.State.

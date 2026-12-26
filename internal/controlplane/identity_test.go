@@ -22,6 +22,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -599,6 +600,36 @@ func TestIdentitySettingsAreChecked(t *testing.T) {
 	// 最后一个本地管理员不能停用或降级。
 	c.admin.fails(http.StatusBadRequest, "PUT", "/users/admin", api.UserInput{Name: "admin", Role: api.RoleViewer})
 	c.admin.fails(http.StatusBadRequest, "DELETE", "/users/admin", nil)
+}
+
+// 允许下载图片的域名：统一写法、拒绝写错的，保存后网关马上拿到。
+func TestMediaDomains(t *testing.T) { // 2-I1
+	t.Parallel()
+	c := newCluster(t, nil)
+	var g api.GlobalSettings
+	c.admin.ok("GET", "/settings", nil, &g)
+	if len(g.MediaDomains) != 0 {
+		t.Fatal("默认应该不允许任何域名", g.MediaDomains)
+	}
+	for _, bad := range []string{"https://a.com", "a.com/x", "a.com:8000", "*.a.com", "a b.com", "u@a.com", "a.com.", "a%2ecom", "."} {
+		g.MediaDomains = []string{bad}
+		if code, b := c.admin.do("PUT", "/settings", g); code != http.StatusBadRequest {
+			t.Errorf("%s 应被拒绝：%d %s", bad, code, b)
+		}
+	}
+	g.MediaDomains = []string{" IMG.example.com ", "", "img.example.com", "10.0.0.8"}
+	c.admin.ok("PUT", "/settings", g, nil)
+	want := []string{"10.0.0.8", "img.example.com"}
+	c.admin.ok("GET", "/settings", nil, &g)
+	if !slices.Equal(g.MediaDomains, want) {
+		t.Fatal(g.MediaDomains)
+	}
+	eventually(t, 5*time.Second, "下发给网关", func() bool {
+		c.s.gateways.mu.Lock()
+		defer c.s.gateways.mu.Unlock()
+		v := c.s.gateways.views[""]
+		return v != nil && slices.Equal(v.snapshot.GetMediaDomains(), want)
+	})
 }
 
 func poolOf(d *directory) *x509.CertPool {

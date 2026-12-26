@@ -10,6 +10,8 @@ export interface HandledBy {
 export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  /** data: 开头的图片。 */
+  images?: readonly string[]
 }
 export interface ChatStats extends HandledBy {
   firstTokenMs?: number
@@ -30,12 +32,18 @@ interface ChatChunk {
   error?: { message?: string }
 }
 
+/** 有图片时，内容写成 OpenAI 的分段格式。 */
+const toWire = ({ role, content, images }: ChatMessage) => ({
+  role,
+  content: images?.length ? [...images.map((url) => ({ type: 'image_url', image_url: { url } })), ...(content ? [{ type: 'text', text: content }] : [])] : content,
+})
+
 export async function chat(model: string, messages: ChatMessage[], onText: (text: string) => void, signal: AbortSignal): Promise<ChatStats> {
   const start = performance.now()
   const res = await send(url('v1/chat/completions'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }),
+    body: JSON.stringify({ model, messages: messages.map(toWire), stream: true, stream_options: { include_usage: true } }),
     signal,
   })
   let firstTokenMs: number | undefined
