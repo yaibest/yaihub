@@ -201,6 +201,8 @@ paths:
     delete: { operationId: deletePreset, tags: [models], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
   /deployments/recommend:
     post: { operationId: recommendDeployment, tags: [deployments], summary: 按模型、预设和现在剩余的显存给出几档配置；只推荐，不拦截, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RecommendInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Recommendation' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /deployments/import-command:
+    post: { operationId: importCommand, tags: [deployments], summary: 把 vllm serve、docker run 这类命令解析成部署配置，不创建部署, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CommandInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ImportedCommand' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /recipes:
     get: { operationId: listRecipes, tags: [models], summary: 内置模型配方, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Recipe' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /services:
@@ -572,6 +574,16 @@ components:
         adapters: { type: object, additionalProperties: false, x-go-type-name: EngineAdapters, description: 怎样加载 LoRA 适配器；不写表示不支持, properties: { args: { type: array, items: { type: string }, description: 有适配器时追加一次 }, each: { type: array, items: { type: string }, description: '紧跟在 args 后面，每个适配器追加一组，可用 {{adapter_name}}、{{adapter_path}}' }, model: { type: string, description: 请求里用哪个 model 值选中适配器 } } }
         voices: { type: object, additionalProperties: false, x-go-type-name: EngineVoices, description: 引擎的音色接口；不写表示不支持, properties: { path: { type: string, description: 列表和上传的路径；删除是它后面加 /名字 }, list: { type: string, description: 列表响应里数组的字段名 }, form: { type: object, additionalProperties: { type: string }, description: 'name、audio、consent、text 对应的表单字段名' } } }
         architectures: { type: array, items: { type: string }, description: 已知支持的模型架构，只用于提示 }
+        import:
+          type: object
+          additionalProperties: false
+          x-go-type-name: EngineImport
+          description: 怎样认出这个引擎的启动命令，用来从命令导入；不写时只能按镜像名认
+          properties:
+            commands: { type: array, items: { type: string }, description: 启动命令，例如 vllm serve；python -m 只写模块名 }
+            model: { type: array, items: { type: string }, description: 除了 args 里的，还有哪些参数能写模型 }
+            revision: { type: array, items: { type: string }, description: 写模型版本的参数 }
+            modelscope_env: { type: array, items: { type: string }, description: 设为 true 时从 ModelScope 下载的环境变量 }
     EngineParam:
       type: object
       required: [key, title, flag, type]
@@ -670,6 +682,14 @@ components:
         problem: { type: string, description: 给不出推荐的原因，例如放不下、差多少 }
         notes: { type: array, items: { type: string } }
         alternatives: { type: array, items: { $ref: '#/components/schemas/HubModel' }, description: 放不下时，同系列里放得下的 }
+    CommandInput: { type: object, required: [command], additionalProperties: false, properties: { command: { type: string }, project: { type: string } } }
+    ImportedCommand:
+      type: object
+      required: [input, notes]
+      properties:
+        input: { $ref: '#/components/schemas/DeploymentInput' }
+        service: { type: string, description: 命令里写的对外模型名 }
+        notes: { type: array, items: { type: string }, description: 没有带过来的，和需要确认的 }
     CatalogRefresh: { type: object, properties: { confirm: { type: string, description: 上一次返回的摘要；带上它才会生效 } } }
     CatalogRefreshResult: { type: object, required: [digest, changes, applied], properties: { digest: { type: string }, changes: { type: array, items: { type: string } }, applied: { type: boolean } } }
     Layout: { type: object, additionalProperties: false, properties: { tp: { type: integer }, pp: { type: integer }, dp: { type: integer }, ep: { type: boolean } } }

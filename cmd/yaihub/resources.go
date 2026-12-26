@@ -494,20 +494,22 @@ func job(ctx context.Context, s *session, name string, in api.NodeAction, result
 	return nil
 }
 
+// readInput 读文件；- 表示标准输入。
+func readInput(file string) ([]byte, error) {
+	if file == "-" {
+		return io.ReadAll(os.Stdin)
+	}
+	return os.ReadFile(file)
+}
+
 func apply(ctx context.Context, s *session, file string, yes, dry, down bool) error {
 	if file == "" {
 		return errUsage
 	}
-	var b []byte
-	var err error
-	if file == "-" {
-		if !yes && !dry {
-			return errors.New("从标准输入读 YAML 时没法再询问，请加 --yes 或 --dry-run")
-		}
-		b, err = io.ReadAll(os.Stdin)
-	} else {
-		b, err = os.ReadFile(file)
+	if file == "-" && !yes && !dry {
+		return errors.New("从标准输入读 YAML 时没法再询问，请加 --yes 或 --dry-run")
 	}
+	b, err := readInput(file)
 	if err != nil {
 		return err
 	}

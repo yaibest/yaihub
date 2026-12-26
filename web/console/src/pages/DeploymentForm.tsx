@@ -53,6 +53,7 @@ interface Seed {
   base?: Pick<Deployment, 'spec'>
   service?: string
   preset?: string
+  notes?: readonly string[]
   copyOf?: string
   /** 可以顺便加进去的服务。 */
   join?: readonly Service[]
@@ -60,7 +61,7 @@ interface Seed {
 
 function seedFrom(query: URLSearchParams): Seed | undefined {
   const draft = readDraft(query.get('draft'))
-  if (draft) return { form: fromDeployment(draft.input), base: { spec: draft.input.spec }, service: draft.service, preset: draft.preset }
+  if (draft) return { form: fromDeployment(draft.input), base: { spec: draft.input.spec }, service: draft.service, preset: draft.preset, notes: draft.notes }
   const ref = modelFrom(query)
   return ref && { form: { source: ref.source, modelId: ref.id, revision: ref.revision ?? '', name: defaultName(ref.id) } }
 }
@@ -200,6 +201,11 @@ function Editor({ engines, current, seed: initial, onReload }: { engines: readon
         <Callout tone="warn" title="这个部署刚被其他人修改过">
           <p>你正在编辑的是旧版本，保存会失败。重新加载会丢弃你在这里的修改。</p>
           <div className="row mt"><Btn small onClick={onReload}>重新加载</Btn></div>
+        </Callout>
+      )}
+      {seed?.notes && (
+        <Callout tone={seed.notes.length ? 'warn' : undefined} title={seed.notes.length ? '已从命令导入，这几处请确认' : '已从命令导入，全部内容都带过来了'}>
+          {seed.notes.length > 0 && <ul>{seed.notes.map((text) => <li key={text}>{text}</li>)}</ul>}
         </Callout>
       )}
       <form className="form-page" onSubmit={(e: FormEvent) => e.preventDefault()}>

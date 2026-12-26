@@ -153,6 +153,17 @@ targets: [{ deployment: demo, weight: 100 }]
 	if out := must(t, "", args...); !strings.Contains(out, "balanced") || !strings.Contains(out, "省资源") {
 		t.Fatalf("推荐不对：\n%s", out)
 	}
+	// 从命令导入，输出的 YAML 能直接 apply。
+	if err := os.WriteFile(f, []byte("docker run --gpus all -v /data:/data vllm/vllm-openai:v0.35.0 --model /data/m --max-model-len 8192"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := must(t, "", "deploy", "import", "-f", f); !strings.Contains(out, "--max-model-len=8192") || !strings.Contains(out, "engineVersion: v0.35.0") {
+		t.Fatalf("导入命令不对：\n%s", out)
+	} else if err := os.WriteFile(f, []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "", "apply", "-f", f, "--yes")
+	must(t, "", "deploy", "rm", "m")
 	// 自己存的预设：YAML 提交、列出、用来推荐、删除。
 	if err := os.WriteFile(f, []byte("kind: Preset\nname: support\ntitle: 客服\nvalues: { context_length: \"16384\" }\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -443,6 +443,16 @@ export function createMock(options: { delay?: number } = {}): Mock {
           await sleep(options.delay ?? 0)
           return json(recommend(await body(), state.deployments.map((d) => d.name), [...PRESETS, ...state.presets]))
         }
+        if (name === 'import-command') {
+          need('operator')
+          const { command } = await body<{ command: string }>()
+          const model = /vllm serve ([\w.-]+\/[\w.-]+)/.exec(command)?.[1]
+          if (!model) throw new Fail(400, 'invalid', '没有认出引擎。支持 vllm serve')
+          return json({
+            input: { name: 'imported', project: 'default', replicas: 1, spec: { model: { source: 'huggingface', id: model }, engine: 'vllm', engineVersion: 'v0.35.0', resources: { layout: { tp: 2 } }, args: ['--max-model-len=8192', '--mine'], env: { OMP_NUM_THREADS: '4' } } },
+            service: 'chat', notes: command.includes('HF_TOKEN') ? ['HF_TOKEN 是密钥，没有带过来。请先存成凭据再引用'] : [],
+          })
+        }
         if (name === 'preview') {
           await sleep(options.delay ?? 0)
           return json(preview(await body()))

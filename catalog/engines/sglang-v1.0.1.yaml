@@ -25,9 +25,9 @@ multi_node:
   all: ["--nnodes={{nnodes}}", "--node-rank={{node_rank}}", "--dist-init-addr={{master_addr}}:{{dist_port}}"]
   serve_from: leader
 aliases:
-  --tp-size: [--tensor-parallel-size]
-  --pp-size: [--pipeline-parallel-size]
-  --dp-size: [--data-parallel-size]
+  --tp-size: [--tensor-parallel-size, --tp]   # --tp 是官方文档里的简写，由 argparse 按前缀识别
+  --pp-size: [--pipeline-parallel-size, --pp]
+  --dp-size: [--data-parallel-size, --dp]
   --dist-init-addr: [--nccl-init-addr]
 params:                 # 控制台的参数表单，见 docs/design/03-engines.md#参数表单
   - key: context_length
@@ -75,6 +75,11 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     type: bool
     inverted: true
 remote_code_args: [--trust-remote-code]
+import:                 # 从命令导入时怎样认出它
+  commands: [sglang.launch_server, sglang serve]
+  model: [--model]
+  revision: [--revision]
+  modelscope_env: [SGLANG_USE_MODELSCOPE]
 adapters:
   args: [--enable-lora, --lora-paths]
   each: ["{{adapter_name}}={{adapter_path}}"]

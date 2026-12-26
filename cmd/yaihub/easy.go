@@ -50,6 +50,7 @@ func deploymentYAML(in *api.DeploymentInput) ([]byte, error) {
 func init() {
 	var source, owner, typ, preset, tier, engine, project string
 	var page, replicas int
+	var file string
 	var confirmShared bool
 	from := func(f *flag.FlagSet) { f.StringVar(&source, "source", "modelscope", "modelscope 或 huggingface") }
 
@@ -134,6 +135,27 @@ func init() {
 		}
 		fmt.Fprintf(os.Stderr, "以上是估算，未经压测。直接部署：yaihub deploy recommend %s --source %s --preset %s --tier %s | yaihub apply -f - --yes\n", p[0], source, preset, pick)
 		return nil
+	})})
+
+	register(command{"deploy import", "[-f 文件]", "把 vllm serve、docker run 这类命令换成部署的 YAML；命令从文件或标准输入读", remote(0, 0, func(f *flag.FlagSet) {
+		f.StringVar(&file, "f", "-", "写着命令的文件；- 表示标准输入")
+	}, func(ctx context.Context, s *session, _ []string) error {
+		b, err := readInput(file)
+		if err != nil {
+			return err
+		}
+		var out api.ImportedCommand
+		if err := s.call(ctx, "POST", "/deployments/import-command", api.CommandInput{Command: string(b)}, &out); err != nil {
+			return err
+		}
+		for _, n := range out.Notes {
+			fmt.Fprintln(os.Stderr, "请确认："+n)
+		}
+		y, err := deploymentYAML(&out.Input)
+		if err == nil {
+			_, err = os.Stdout.Write(y)
+		}
+		return err
 	})})
 
 	register(command{"preset ls", "", "列出预设：内置的，和自己项目里存的。用 yaihub apply 提交 kind: Preset 来新建或修改", remote(0, 0, nil, func(ctx context.Context, s *session, _ []string) error {

@@ -108,3 +108,29 @@ func TestCustomPresets(t *testing.T) { // 2-H8
 		t.Errorf("项目删除后还有 %v", got)
 	}
 }
+
+// 从命令导入：结果能原样提交；不执行命令，也不创建部署；名字沿用原来的模型名并避开重复。
+func TestImportCommandAPI(t *testing.T) { // 2-H9
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.node(simnode.Config{Name: "gpu-01", Devices: 2})
+	in := api.CommandInput{Command: "docker run --gpus all -v /data:/m -e HF_TOKEN=hf_abc vllm/vllm-openai:v0.35.0 --model /m/qwen --served-model-name qwen -tp 2 --max-model-len 8192"}
+	var out api.ImportedCommand
+	c.admin.ok("POST", "/deployments/import-command", in, &out)
+	sp := out.Input.Spec
+	if out.Input.Name != "qwen" || out.Service != "qwen" || sp.Model.Id != "/data/qwen" || sp.Resources.Layout.Tp != 2 || len(out.Notes) != 1 {
+		t.Errorf("解析结果：%+v", out)
+	}
+	var ds []api.Deployment
+	if c.admin.ok("GET", "/deployments", nil, &ds); len(ds) != 0 {
+		t.Fatalf("只应解析，却建了部署：%+v", ds)
+	}
+	c.admin.ok("POST", "/deployments/preview", out.Input, nil)
+	c.admin.ok("POST", "/deployments", out.Input, nil)
+	if c.admin.ok("POST", "/deployments/import-command", in, &out); out.Input.Name != "qwen-2" || out.Service != "qwen" {
+		t.Errorf("名字没有避开已有的部署：%s，服务 %s", out.Input.Name, out.Service)
+	}
+	if msg := c.admin.fails(http.StatusBadRequest, "POST", "/deployments/import-command", api.CommandInput{Command: "ollama run x"}); !strings.Contains(msg, "vllm serve") {
+		t.Errorf("应说明支持哪些命令：%s", msg)
+	}
+}
