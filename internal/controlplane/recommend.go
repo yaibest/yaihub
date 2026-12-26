@@ -92,12 +92,12 @@ func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memo
 	return 0, 0
 }
 
-// slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到百分之一，要补上。
+// slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到百分之一，引擎能用的总量又比驱动报的少约百分之二，都要补上。
 func (c card) slack() int64 {
 	if c.Device == nil {
 		return 0
 	}
-	return c.Info.MemoryBytes / 100
+	return c.Info.MemoryBytes * 3 / 100
 }
 
 func maxFree(cards []card) (best card) {
@@ -377,9 +377,9 @@ func (e *estimator) shortage() string {
 func (e *estimator) plans(limit int) []plan {
 	var out []plan
 	best := maxFree(e.cards)
-	free := best.free
-	if len(e.ev.MemoryBudgetArgs) == 0 {
-		free = 0 // 不能限制显存的引擎不推荐共享
+	free := int64(0) // 不能限制显存的引擎不推荐共享
+	if len(e.ev.MemoryBudgetArgs) > 0 && best.Device != nil {
+		free = min(best.free, int64(float64(best.Info.MemoryBytes)*wholeUse)) // 共享给的不会比整张卡能用的还多
 	}
 	round := func(n int64) int64 { return min((n+budgetStep-1)/budgetStep*budgetStep, free/(100<<20)*(100<<20)) }
 	share := func(tier api.RecommendOptionTier, title string, context int, n float64) (plan, bool) {

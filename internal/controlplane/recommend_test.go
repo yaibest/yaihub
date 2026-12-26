@@ -126,6 +126,9 @@ var yes = true
 // Qwen3-VL-2B-Instruct-FP8：权重 3.23 GiB。
 var vl2 = api.ModelHints{Type: "chat", SizeBytes: 3_468_000_000, KvBytesPerToken: 114688, ContextLength: 262144, AttentionHeads: 16, Vision: &yes}
 
+// Qwen3-VL-8B-Instruct：权重 16.33 GiB。
+var vl8 = api.ModelHints{Type: "chat", SizeBytes: 17_534_000_000, KvBytesPerToken: 147456, ContextLength: 262144, AttentionHeads: 32, Vision: &yes}
+
 // 每一档都用真正的调度规则放过一遍；不管怎么变，给出的都要放得下。
 func TestRecommendTiers(t *testing.T) { // 2-H6
 	small := api.ModelHints{Type: "chat", SizeBytes: 1_500_000_000, KvBytesPerToken: 114688, ContextLength: 40960, AttentionHeads: 16}
@@ -139,16 +142,18 @@ func TestRecommendTiers(t *testing.T) { // 2-H6
 		want    string // 各档：放法/上下文
 		problem string
 	}{
-		"空卡放得下":     {hints: qwen8, cards: 1, memory: 80 * gb, want: "lean=19Gi/8192 balanced=36Gi/32768 performance=1卡/32768"},
-		"过六成就给整卡":   {hints: qwen8, cards: 1, memory: 48 * gb, want: "lean=18.5Gi/8192 balanced=1卡/32768"},
-		"剩余少就减配置":   {hints: qwen8, cards: 1, memory: 24 * gb, want: "lean=18.5Gi/8192 balanced=1卡/32768"},
-		"小模型共享":     {hints: small, cards: 1, memory: 24 * gb, edit: other(16 * gb), want: "lean=4.5Gi/8192 balanced=6.7Gi/32768"},
+		"空卡放得下":     {hints: qwen8, cards: 1, memory: 80 * gb, want: "lean=20.5Gi/8192 balanced=37.5Gi/32768 performance=1卡/32768"},
+		"过六成就给整卡":   {hints: qwen8, cards: 1, memory: 48 * gb, want: "lean=19.5Gi/8192 balanced=1卡/32768"},
+		"剩余少就减配置":   {hints: qwen8, cards: 1, memory: 24 * gb, want: "lean=19Gi/8192 balanced=1卡/32768"},
+		"小模型共享":     {hints: small, cards: 1, memory: 24 * gb, edit: other(16 * gb), want: "lean=4.5Gi/8192 balanced=5.5Gi/16384"},
 		"两张卡才放得下":   {hints: qwen8, cards: 2, memory: 12 * gb, want: "balanced=2卡/16384"},
 		"放不下说出还差多少": {hints: qwen8, cards: 1, memory: 16 * gb, edit: other(10 * gb), problem: "平台外的程序占着 10"},
 		"没有可用的卡":    {hints: qwen8, cards: 1, memory: 80 * gb, edit: func(s *sim) { s.w.Nodes["n1"].State = api.NodeLost }, problem: "没有能用的加速卡"},
 		"不知道大小":     {hints: api.ModelHints{Type: "chat"}, cards: 1, memory: 80 * gb, problem: "读不到模型大小"},
 		// 真机上量过：Qwen3-VL-2B-FP8 用 8K 上下文，权重和 KV 以外要 3 GiB，见设计 16。
-		"能看图的多留": {hints: vl2, cards: 1, memory: 24 * gb, edit: other(14 * gb), want: "lean=8Gi/8192 balanced=8.7Gi/16384"},
+		// 真机上量过：24 GiB 的 3090 上，Qwen3-VL-8B 用 16K 上下文差 0.2 GiB 起不来，8K 可以。
+		"预算换成比例有损失": {hints: vl8, cards: 1, memory: 24 * gb, want: "balanced=1卡/8192"},
+		"能看图的多留":    {hints: vl2, cards: 1, memory: 24 * gb, edit: other(14 * gb), want: "lean=8.5Gi/8192"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSim(t, c.cards)
