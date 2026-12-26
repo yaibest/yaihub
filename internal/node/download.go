@@ -26,6 +26,7 @@ import (
 	"time"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
 // remoteFile 是上游给出的文件信息。
@@ -282,7 +283,12 @@ func matchAny(p string, pats []string) bool {
 }
 
 // 仓库里有 safetensors 时，这些是同一份权重的其他格式，或与推理无关。
-var duplicateWeights = []string{"*.bin", "*.pt", "*.pth", "*.ckpt", "*.onnx", "*.onnx_data", "*.gguf", "*.ggml", "*.h5", "*.msgpack", "*.tflite", "*.ot", "*.mlmodel", "original/", "onnx/", "openvino/", "coreml/", "metal/"}
+var duplicateWeights = []string{"*.bin", "*.pt", "*.pth", "*.ckpt", "*.onnx", "*.onnx_data", "*.gguf", "*.ggml", "*.h5", "*.msgpack", "*.tflite", "*.ot", "*.mlmodel"}
+
+func duplicateWeight(p string) bool {
+	top, _, nested := strings.Cut(p, "/")
+	return nested && slices.Contains(wire.DuplicateWeightDirs, top) || matchAny(p, duplicateWeights)
+}
 
 var alwaysSkip = []string{".gitattributes", ".gitignore", "*.md", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.mp4", "*.pdf"}
 
@@ -300,7 +306,7 @@ func selectFiles(files []remoteFile, include, exclude []string) []remoteFile {
 			}
 			continue
 		}
-		if matchAny(f.Path, alwaysSkip) || st && matchAny(f.Path, duplicateWeights) {
+		if matchAny(f.Path, alwaysSkip) || st && duplicateWeight(f.Path) {
 			continue
 		}
 		out = append(out, f)

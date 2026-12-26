@@ -21,7 +21,7 @@ import (
 // 估算用的常数，见 docs/design/15-easy-deploy.md#怎么算。
 const (
 	baseOverhead   = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
-	visionExtra    = 3 << 29   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
+	visionExtra    = 2 << 30   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
 	minPool        = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
 	leanContext    = 8192
 	defaultContext = 32768
