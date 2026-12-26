@@ -318,6 +318,10 @@ func (s *Server) modelViews(ctx context.Context, id string) ([]api.ModelVersion,
 	if err := loadDeployments(ctx, s.db, w, ""); err != nil {
 		return nil, err
 	}
+	var nodes int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM nodes`).Scan(&nodes); err != nil {
+		return nil, err
+	}
 	usedOn := map[string]map[string]bool{}
 	users := map[string][]string{}
 	standby := map[string]int{}
@@ -392,7 +396,8 @@ func (s *Server) modelViews(ctx context.Context, id string) ([]api.ModelVersion,
 			v.Files = m.Files
 		}
 		if len(v.UsedBy) > 0 {
-			v.StandbyWanted = standby[m.ID]
+			// 没有别的节点可放时不算缺：单机永远满足不了。
+			v.StandbyWanted = min(standby[m.ID], max(nodes-len(usedOn[m.ID]), 0))
 			for i := range v.Caches {
 				if c := &v.Caches[i]; c.State == api.CacheComplete && c.Use != "used" {
 					v.StandbyReady++

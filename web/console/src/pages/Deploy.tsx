@@ -14,7 +14,7 @@ import { can, useUser } from '../lib/permissions.ts'
 import { go, href } from '../lib/router.ts'
 import { Btn, Callout, Empty, LinkBtn, Load, Note, PageHead, Panel, Spinner } from '../ui/basic.tsx'
 import { createDeployment } from '../ui/deployments.tsx'
-import { Field, Input, Select } from '../ui/form.tsx'
+import { Check, Field, Input, Select } from '../ui/form.tsx'
 import { presetsFor } from '../lib/params.ts'
 import { PresetOptions } from '../ui/ParamForm.tsx'
 import { ProjectField, useDefaultProject } from '../ui/project.tsx'
@@ -36,6 +36,7 @@ function Recommend({ model }: { model: NonNullable<ReturnType<typeof modelFrom>>
   const [chosenPreset, setPreset] = useState('general')
   const [token, setToken] = useState('')
   const [picked, setPicked] = useState<RecommendOption['tier']>('balanced')
+  const [trust, setTrust] = useState(false)
   const [typedName, setName] = useState<string>()
   const [service, setService] = useState<string>()
   const [chosenProject, setProject] = useState('')
@@ -52,10 +53,10 @@ function Recommend({ model }: { model: NonNullable<ReturnType<typeof modelFrom>>
   const stale = !query.data && !query.error
   const data = query.data ?? (query.error ? undefined : last)
 
-  const option = data?.options.find((o) => o.tier === picked) ?? data?.options.find((o) => o.tier === 'balanced') ?? data?.options.at(-1)
+  const option = data?.options.find((o) => o.tier === picked) ?? data?.options.find((o) => o.tier === 'balanced') ?? data?.options[0]
   const name = typedName ?? option?.input.name ?? ''
   const serviceName = service ?? name
-  const input = useMemo((): DeploymentInput | null => (option ? { ...option.input, name, project: project || option.input.project } : null), [option, name, project])
+  const input = useMemo((): DeploymentInput | null => (option ? { ...option.input, name, project: project || option.input.project, spec: { ...option.input.spec, trustRemoteCode: trust || undefined } } : null), [option, name, project, trust])
   const problem = !NAME_RULE.test(name)
     ? '部署名只能用小写字母、数字、点和短横线，且以字母或数字开头和结尾。'
     : deployments.some((d) => d.name === name) ? `部署名 ${name} 已被占用，请换一个。` : undefined
@@ -70,6 +71,7 @@ function Recommend({ model }: { model: NonNullable<ReturnType<typeof modelFrom>>
         <div className="flex min-w-0 flex-col gap-4">
           <Panel title="模型" note={sourceLabel(model.source)}>
             {data ? <HintsView hints={data.model} perReplica={undefined} onUse={() => undefined} /> : query.error ? null : <span className="row"><Spinner />正在读取模型信息…</span>}
+            {data?.model.remoteCode && <Check checked={trust} onChange={setTrust}>我信任这个仓库，允许运行里面的代码（trust_remote_code）</Check>}
             {secrets.length > 0 && (model.source === 'huggingface' || model.source === 'modelscope') && (
               <details className="mt"><summary>私有或需要授权的模型</summary>
                 <Field label="访问令牌"><Select value={token} onChange={(e) => setToken(e.target.value)}><option value="">用默认配置</option>{secrets.map((s) => <option key={s.name}>{s.name}</option>)}</Select></Field>

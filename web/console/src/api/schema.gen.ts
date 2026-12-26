@@ -1832,6 +1832,8 @@ export interface components {
             architecture?: string;
             /** @description 模型能看图。没有这一项表示不知道 */
             vision?: boolean;
+            /** @description 仓库带有自己的代码，引擎没有内置支持它时要打开 trustRemoteCode */
+            remoteCode?: boolean;
             /** Format: int64 */
             sizeBytes?: number;
             attentionHeads?: number;

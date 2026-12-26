@@ -533,6 +533,7 @@ components:
         type: { type: string, enum: [chat, embedding, rerank, asr, tts] }
         architecture: { type: string }
         vision: { type: boolean, x-go-type: '*bool', description: 模型能看图。没有这一项表示不知道 }
+        remoteCode: { type: boolean, description: 仓库带有自己的代码，引擎没有内置支持它时要打开 trustRemoteCode }
         sizeBytes: { type: integer, format: int64 }
         attentionHeads: { type: integer }
         layers: { type: integer }
