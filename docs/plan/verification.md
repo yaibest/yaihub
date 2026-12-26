@@ -61,7 +61,7 @@
 | 1A-C6 | 完成 | 坏镜像退回、接管后连不上控制面退回、正常升级，引擎启动时间不变 → `dind:Upgrade` | — |
 | 1A-D1 | 完成 | 四个调用、超时、版本号写在 `plugin-api.md`；调用和卡死处理 → `TestFakePlugin`。第 2 阶段只加了字段 | — |
 | 1A-D2 | 进行中 | 用 dgxa100、dgxh100、dgxh200 模拟库测 → `TestInventory`、`TestTopologyWithoutNVLink`、`TestHealth`、`TestXidEvents`、`TestXidEventsWithoutECC`、`TestMetricsAndAllocate`；5070 Ti、4090 D、4 × 5090 上与 `nvidia-smi` 一致，见 [S-01](../spikes/s01-go-nvml.md#真机结果) | 数据中心卡的 ECC、行重映射、NVLink、MIG |
-| 1A-D3 | 进行中 | CDI 见 S-02；没开 CDI 时退回按 UUID → `TestDriverRequestFallback`；5090 上容器只看到分配的卡，见 [S-02](../spikes/s02-device-injection.md#真机结果) | 真机上的 CDI 方式 |
+| 1A-D3 | 完成 | CDI 见 S-02；没开 CDI 时退回按 UUID → `TestDriverRequestFallback`；5090 上容器只看到分配的卡，见 [S-02](../spikes/s02-device-injection.md#真机结果)；RTX 3090 + Docker 29 上，引擎容器按 CDI 注入（`nvidia.com/gpu=GPU-…`），能正常推理 | — |
 | 1A-E1 | 完成 | 进度和阶段上报 → `dind:Lifecycle`、`Download`；下令前先备好镜像和模型 → `dind:Commands`、`MultiNode`；镜像、模型、检查、创建、就绪、加入的超时 → `TestPhaseTimeout`（测共用的计时函数）；加载和就绪的真实超时 → `dind:PhaseTimeout` | — |
 | 1A-E2 | 完成 | 等价命令解析后与容器参数逐字段相等、无凭据、非特权、不自动重启、`/model` 只读 → `TestCommandMatchesContainer`；预览 → `TestPreview`；内置引擎默认都不带 `trust-remote-code` → `TestBuiltinCatalog`；策略拦截 → `TestPolicy` | — |
 | 1A-E3 | 完成 | 8 个副本不冲突、跳过被占用的 20002 → `dind:Ports`；启动时撞端口自动换 → `dind:Crash`；分布式端口 → `TestDistPorts` | — |

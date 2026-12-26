@@ -109,3 +109,25 @@ func TestStandbyKeepsDisk(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// 只有一台节点时没有地方放热备，不算缺；加了节点再要求。
+func TestStandbyOnSingleNode(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.fakeEngine()
+	c.node(simnode.Config{Name: "gpu-01", Devices: 1})
+	sp := localSpec()
+	sp.Model = api.ModelRef{Source: api.SourceHuggingFace, Id: "o/m", Revision: strings.Repeat("a", 40)}
+	c.admin.ok("POST", "/deployments", api.DeploymentInput{Name: "demo", Replicas: ptr(1), Spec: sp}, nil)
+	c.waitState("demo", api.DepRunning)
+	wanted := func() (int, int) {
+		var ms []api.ModelVersion
+		c.admin.ok("GET", "/models", nil, &ms)
+		return ms[0].StandbyWanted, ms[0].StandbyReady
+	}
+	if n, _ := wanted(); n != 0 {
+		t.Errorf("单机不应提示缺热备：要 %d 份", n)
+	}
+	c.node(simnode.Config{Name: "gpu-02", Devices: 1})
+	eventually(t, 10*time.Second, "加了节点后备一份", func() bool { n, ready := wanted(); return n == 1 && ready == 1 })
+}

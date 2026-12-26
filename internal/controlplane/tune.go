@@ -462,11 +462,15 @@ func (s *Server) tryCandidate(ctx context.Context, r *tuneRun, i int) (err error
 			return false, errors.New("临时部署被删掉了")
 		}
 		for _, x := range w.byDeployment()[name] {
+			dg := x.Diagnosis
+			for _, m := range x.Members {
+				dg = cmp.Or(dg, m.Diagnosis)
+			}
 			switch {
 			case x.State == api.ReplicaRunning:
 				return true, nil
-			case x.Diagnosis != nil: // 参数不合适，再试也一样
-				return false, fmt.Errorf("启动失败：%s。%s", x.Diagnosis.Title, strings.Join(x.Diagnosis.Matched[:min(1, len(x.Diagnosis.Matched))], ""))
+			case dg != nil: // 参数不合适，再试也一样，不等自动重试
+				return false, fmt.Errorf("启动失败：%s。%s", dg.Title, strings.Join(dg.Matched[:min(1, len(dg.Matched))], ""))
 			case x.State == api.ReplicaFailed:
 				return false, fmt.Errorf("启动失败：%s", x.Reason)
 			case x.State == api.ReplicaWaiting && time.Since(began) > tuneWait:

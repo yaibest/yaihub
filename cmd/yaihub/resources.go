@@ -278,6 +278,9 @@ func init() {
 				msg := r.Reason
 				if r.Diagnosis.Title != "" {
 					msg = r.Diagnosis.Title + "。" + r.Diagnosis.Advice
+					if r.State != api.ReplicaFailed {
+						msg = "正在重试。上一次：" + msg
+					}
 				}
 				for _, m := range r.Members {
 					add(r.Id, r.Index, r.Revision, r.State, m.Node, strings.Trim(fmt.Sprint(m.DeviceIndexes), "[]"), m.Phase, msg)
