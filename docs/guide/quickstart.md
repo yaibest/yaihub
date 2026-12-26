@@ -7,7 +7,7 @@
 ```bash
 curl -fL https://github.com/yaibest/yaihub/releases/download/v0.1.0-rc.1/yaihub-compose-0.1.0-rc.1.tar.gz | tar xz
 cd compose
-./install.sh --address <本机地址>
+./install.sh --address <本机地址>      # 国内拉镜像慢时，再加 --registry ghcr.nju.edu.cn
 ```
 
 结束时会打印控制台地址、用户名和初始密码。浏览器打开控制台，登录后按提示改密码。浏览器提示证书不受信任是正常的：默认用平台自己签发的证书。

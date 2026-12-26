@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # 安装或升级控制节点。重复运行是安全的：已有的 .env 和数据都保留。
 #   ./install.sh --address 10.0.0.1 [--dir /var/lib/yaihub-control] [--port 8080] [--gateway-port 8000] [--cert 证书 --key 私钥]
+#                [--registry ghcr.nju.edu.cn]    从 ghcr.io 的镜像站拉平台自己的镜像
 #   ./install.sh --offline images/control.tar --address 10.0.0.1    离线安装：先导入安装包里的镜像
 set -eu
 cd "$(dirname "$0")"
-address="" dir="" cert="" key="" offline="" port=8080 gwport=8000
+address="" dir="" cert="" key="" offline="" registry="" port=8080 gwport=8000
 while [ $# -gt 0 ]; do
   case "$1" in
     --address) address=$2; shift 2 ;;
@@ -15,7 +16,8 @@ while [ $# -gt 0 ]; do
     --port) port=$2; shift 2 ;;
     --gateway-port) gwport=$2; shift 2 ;;
     --offline) offline=$2; shift 2 ;;
-    *) sed -n '3,6p' "$0" | sed 's/^# *//'; exit 1 ;;
+    --registry) registry=${2%/}; shift 2 ;;
+    *) sed -n '3,7p' "$0" | sed 's/^# *//'; exit 1 ;;
   esac
 done
 die() { echo "错误：$1" >&2; exit 1; }
@@ -42,7 +44,14 @@ if [ ! -f .env ]; then
   } > .env
 fi
 value() { sed -n "s/^$1=//p" .env | tail -1; }
-set_value() { grep -v "^$1=" .env > .env.new || true; echo "$1=$2" >> .env.new; mv .env.new .env; }
+set_value() { (umask 077; grep -v "^$1=" .env > .env.new || true; echo "$1=$2" >> .env.new); mv .env.new .env; }
+if [ -n "$registry" ]; then # 版本沿用现在的：先看 .env，再看 compose.yaml 里的默认值
+  for x in "YAIHUB_IMAGE server" "YAIHUB_NODE_IMAGE node"; do
+    name=${x% *} image=$(value "${x% *}")
+    [ -n "$image" ] || image=$(sed -n "s/.*{$name:-\([^}]*\)}.*/\1/p" compose.yaml | head -1)
+    set_value "$name" "$registry/yaibest/yaihub-${x#* }:${image##*:}"
+  done
+fi
 data=$(value YAIHUB_DIR)
 mkdir -p "$data/tls"
 if [ -n "$cert$key" ]; then
