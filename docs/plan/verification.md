@@ -44,7 +44,7 @@
 | 1A-A3 | 进行中 | 每种模拟行为 → `TestEnvironment`、`TestFailures`、`TestFailTimesAndUntil`、`TestLifecycle`、`TestHangAndQueue`；参数和端口错误 → `TestUnknownArgument`、`TestPortInUse`；五类接口 → `TestEndpoints`、`TestRealtime`；指标名和日志标志 → `TestLifecycle` 按引擎目录逐个核对 | 依据是 vLLM v0.35.0 的 CPU 镜像和源码，没有和显卡版对过 |
 | 1A-A4 | 完成 | 盘点、健康、指标、分配，任意数量和拓扑，注入 Xid、ECC、掉卡、超时、崩溃 → `TestFakePlugin` | — |
 | 1A-A5 | 完成 | `make dev` 起停整套环境，端到端测试每次都用它；说明在 `docs/dev/README.md` | — |
-| 1A-A6 | 进行中 | `test/e2e`：起停环境、提交 YAML、发请求、注入故障 | 合并到主干时自动运行已写进 CI，没有真正运行过 |
+| 1A-A6 | 完成 | `test/e2e`：起停环境、提交 YAML、发请求、注入故障；PR #2 合并后在主干自动运行并通过 | — |
 | 1A-B1 | 完成 | `TestMigrateUpDownUp`；表结构见 `internal/store/migrations` | — |
 | 1A-B2 | 完成 | `TestEndToEnd`、`TestOptimisticLock` | — |
 | 1A-B3 | 完成 | `TestCLI`：先显示差异、确认后执行、重复提交无变化；`TestE2EFlow` | — |
