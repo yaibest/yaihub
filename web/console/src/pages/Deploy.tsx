@@ -52,7 +52,7 @@ function Recommend({ model }: { model: NonNullable<ReturnType<typeof modelFrom>>
   const stale = !query.data && !query.error
   const data = query.data ?? (query.error ? undefined : last)
 
-  const option = data?.options.find((o) => o.tier === picked) ?? data?.options.find((o) => o.tier === 'balanced') ?? data?.options.at(-1)
+  const option = data?.options.find((o) => o.tier === picked) ?? data?.options.find((o) => o.tier === 'balanced') ?? data?.options[0]
   const name = typedName ?? option?.input.name ?? ''
   const serviceName = service ?? name
   const input = useMemo((): DeploymentInput | null => (option ? { ...option.input, name, project: project || option.input.project } : null), [option, name, project])

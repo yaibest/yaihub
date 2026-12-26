@@ -111,7 +111,7 @@
 | 1A-L2 | 完成 | 各项结果齐全，网关反向访问节点 → `TestE2EConnectivity`；镜像仓库凭据有效、无效 → `dind:Registry`；真实模型源 → `dind:PublicSources` | — |
 | 1A-L3 | 进行中 | 加速卡健康、磁盘、网络四项里的三项能运行 → `dind:Commands` | 单机 nccl-tests 在用例里是跳过的，要真机 |
 | 1A-M1 | 完成 | `test/e2e/offline.sh` 用 `install.sh` 从零装好并打印地址和初始密码 | — |
-| 1A-M2 | 进行中 | [安装文档](../guide/install.md)；安装命令由 `offline.sh` 原样执行过 | 没有人在真机上照着文档从零装过 |
+| 1A-M2 | 完成 | [安装文档](../guide/install.md)；安装命令由 `offline.sh` 原样执行过；2026-12-27 在 x86 的 Ubuntu 24.04 + RTX 3090 上，只按 [快速开始](../guide/quickstart.md) 用发布的 v0.1.0-rc.1 从零装好：节点一次加入，11 项检查全过，部署 Qwen3-0.6B 后能调用；备份、升级也按文档做过 | ghcr.io 直连很慢（7 分半），文档已写镜像站的装法；由没用过的人来装，见 1A-N1 |
 | 1A-M3 | 进行中 | `docs/guide` 五篇 | 示例里的真实模型没有在显卡上跑过 |
 | 1A-M4 | 进行中 | README 已写 | 对比结论和 U1–U6 实测数据为空 |
 | 1A-N1 | 进行中 | 步骤和 2026-12-24 的真机记录见 [易用性测试](../dev/usability-tests.md#记录) | 由没用过的人实测；真拔网线；只有新版引擎支持的模型 |
@@ -174,8 +174,8 @@
 | 2-F4 | 进行中 | `test/compat`，20:16 重跑：Agents SDK 0.29.0 共 9 项、Claude Code 2.1.355 共 2 项、Dify 官方插件 0.0.93 共 7 项，全部通过 | 整套 Dify（1.21.0）没有跑，步骤在 `test/compat/README.md` |
 | 2-G1 | 进行中 | 切片识别 → `TestMIG`（模拟库）；切片上报、整卡拒绝、只给单卡 → `dind:MIG`、`TestMIGMerge` | 真机，包括 `nvidia.com/gpu=MIG-<UUID>` 注入 |
 | 2-G2 | 完成 | `TestWarmStandby`；热备缓存不清理由 `TestCache` 覆盖 | — |
-| 2-G3 | 完成 | 沿用升级和退回 → `dind:Upgrade`；分批和确认 → `TestStagedUpgrade`<br>`TestStagedUpgrade`：第一批、确认、其余；`TestUpgradeStopsOnFailure`：失败后停下；升级期间 137 个请求零失败，引擎不重启 | — |
-| 2-G4 | 进行中 | arm64 镜像全程使用；amd64 镜像已构建，节点代理、下载器、NVIDIA 插件在模拟环境里能启动 | 没有在真实 x86 机器和麒麟、统信、openEuler 上测过 |
+| 2-G3 | 完成 | 沿用升级和退回 → `dind:Upgrade`；分批和确认 → `TestStagedUpgrade`<br>`TestStagedUpgrade`：第一批、确认、其余；`TestUpgradeStopsOnFailure`：失败后停下；升级期间 137 个请求零失败，引擎不重启；真机（RTX 3090）：从 v0.1.0-rc.1 升到开发版，vLLM 没有重启；依次重启控制面、升级节点代理、重建网关，期间 100 个请求只有重建网关时失败 1 个 | — |
+| 2-G4 | 进行中 | arm64 镜像全程使用；amd64 镜像已构建，节点代理、下载器、NVIDIA 插件在模拟环境里能启动 | 没有在麒麟、统信、openEuler 上测过。x86 的 Ubuntu 24.04 已在真机上装过，见 1A-M2 |
 | 2-H1 | 完成 | `easy.test.tsx`：从列表和旧修订复制、名字不重复、以权重 0 加进原来的服务；已缓存和导入的模型带着来源和版本进来。命令行 `deploy copy` → `commands_test.go` | — |
 | 2-H2 | 完成 | `TestPreview`；真机：节点端口段从 23000 开始，预览给出 `--port=23000` | — |
 | 2-H3 | 完成 | `TestParamArgs`、`TestCheckParams`；`easy.test.tsx`：双向同步、换引擎换参数名、换不过去的列出来、没有 `params` 的引擎只有文本框 | — |
