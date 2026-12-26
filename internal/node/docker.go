@@ -354,28 +354,51 @@ func (p *pullTrack) stalled(now time.Time) bool {
 	return now.Sub(p.moved) >= pullStall
 }
 
+// digestWait 是本地已有镜像时，等仓库回答的时间。标签很少变，仓库连不上时不值得让部署干等。
+const digestWait = 3 * time.Second
+
 // digest 查询镜像在仓库里的摘要；查不到时退回本地镜像记录的摘要。
 func (d *docker) digest(ctx context.Context, ref string, auth *pb.SecretValue) (string, error) {
-	qctx, cancel := context.WithTimeout(ctx, dockerSlow)
+	local, err := d.localDigest(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	wait := dockerSlow
+	if local != "" {
+		wait = digestWait
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	r, err := d.c.DistributionInspect(qctx, ref, client.DistributionInspectOptions{EncodedRegistryAuth: encodeAuth(auth, ref)})
-	if err == nil {
+	r, err := d.c.DistributionInspect(ctx, ref, client.DistributionInspectOptions{EncodedRegistryAuth: encodeAuth(auth, ref)})
+	switch {
+	case err == nil:
 		return r.Descriptor.Digest.String(), nil
+	case local != "":
+		return local, nil
 	}
-	repo, rerr := launch.RepoName(ref)
-	if rerr != nil {
-		return "", rerr
+	return "", err
+}
+
+// localDigest 返回本地镜像从仓库拉下来时的摘要；没有这个镜像，或它是本地构建的，返回空。
+func (d *docker) localDigest(ctx context.Context, ref string) (string, error) {
+	repo, err := launch.RepoName(ref)
+	if err != nil {
+		return "", err
 	}
-	if img, ierr := d.c.ImageInspect(qctx, ref); ierr == nil {
-		for _, rd := range img.RepoDigests {
-			if n, perr := reference.ParseNormalizedNamed(rd); perr == nil && n.Name() == repo {
-				if dg, ok := n.(reference.Digested); ok {
-					return dg.Digest().String(), nil
-				}
+	ctx, cancel := context.WithTimeout(ctx, digestWait)
+	defer cancel()
+	img, err := d.c.ImageInspect(ctx, ref)
+	if err != nil { // 没有镜像，或 Docker 一时没回应：照常去问仓库
+		return "", nil //nolint:nilerr // 理由同上
+	}
+	for _, rd := range img.RepoDigests {
+		if n, err := reference.ParseNormalizedNamed(rd); err == nil && n.Name() == repo {
+			if dg, ok := n.(reference.Digested); ok {
+				return dg.Digest().String(), nil
 			}
 		}
 	}
-	return "", err
+	return "", nil
 }
 
 // build 构建派生镜像，返回全部构建日志。

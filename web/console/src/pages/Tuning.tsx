@@ -62,7 +62,7 @@ function PlanDialog({ d, onClose }: { d: Deployment; onClose: () => void }) {
               {t.candidates.map((c, i) => (i === 0
                 ? <Check key={c.title} checked disabled onChange={() => undefined}>{c.title}（用来对比）</Check>
                 : <Check key={c.title} checked={!off.includes(c.title)} onChange={(on) => setOff(on ? off.filter((x) => x !== c.title) : [...off, c.title])}>{c.title}</Check>))}
-              <p className="mt">约 <b>{num(minutes)} 分钟</b>{t.placement?.node && <>，占用 {t.placement.node} 上的 {num(t.placement.devices?.length || 1)} 张卡</>}。比的是{sloText(t.slo)}时的最大吞吐。</p>
+              <p className="mt">约 <b>{num(minutes)} 分钟</b>{t.placement?.node && <>，占用 {t.placement.node} 上的 {num(t.placement.devices?.length || 1)} 张卡</>}。比的是延迟达标时的最大吞吐（{sloText(t.slo)}）。</p>
               {t.message && <Note status={WARN}>{t.message}。可以先停掉别的部署，再回来调优。</Note>}
               {t.warnings.map((w) => <Note key={w} status={WARN}>{w}</Note>)}
               <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="bench.write" disabled={!!t.message || count < 2} onClick={() => start(t)}>开始</Btn></ModalFoot>
