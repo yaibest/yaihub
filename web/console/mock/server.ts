@@ -2,6 +2,7 @@
 // 假控制面：按 OpenAPI 的形状回答，开发服务器和测试共用。只用于开发，不进产物。
 import { parse } from 'yaml'
 import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, UsageRow, Voice } from './types.ts'
+import type { Preset } from '../src/api/types.ts'
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
 import { createState, type MockState } from './data.ts'
@@ -421,13 +422,26 @@ export function createMock(options: { delay?: number } = {}): Mock {
       case 'hub':
         await sleep(options.delay ?? 0)
         return json(searchHub(q))
-      case 'presets':
-        return json(PRESETS)
+      case 'presets': {
+        if (method === 'GET') return json([...PRESETS, ...state.presets])
+        need('operator')
+        if (method === 'DELETE') {
+          state.presets = state.presets.filter((p) => p.name !== name)
+          return none()
+        }
+        const input = await body<{ name: string; project?: string; version?: number; spec: Partial<Preset> & Pick<Preset, 'values'> }>()
+        const old = state.presets.find((p) => p.name === (name || input.name))
+        if (old && method === 'POST') throw new Fail(409, 'conflict', `预设 ${input.name} 已存在`)
+        if (old) sameVersion(old.version ?? 0, input.version)
+        const next: Preset = { title: input.name, description: '', concurrency: 4, ...input.spec, name: input.name, project: old?.project ?? input.project ?? 'default', version: (old?.version ?? 0) + 1, createdBy: user.name }
+        state.presets = [...state.presets.filter((p) => p !== old), next]
+        return json(next, method === 'POST' ? 201 : 200)
+      }
       case 'deployments': {
         if (name === 'recommend') {
           need('operator')
           await sleep(options.delay ?? 0)
-          return json(recommend(await body(), state.deployments.map((d) => d.name)))
+          return json(recommend(await body(), state.deployments.map((d) => d.name), [...PRESETS, ...state.presets]))
         }
         if (name === 'preview') {
           await sleep(options.delay ?? 0)

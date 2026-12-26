@@ -3,6 +3,7 @@
 import type {
   ApiKey, AuditLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, User, Voice,
+  Preset,
 } from '../src/api/types.ts'
 import { PARAMS } from './deploy.ts'
 
@@ -37,6 +38,7 @@ export interface MockState {
   projects: Omit<Project, 'devicesUsed' | 'members'>[]
   pools: Omit<Pool, 'nodes' | 'devices' | 'devicesUsed' | 'projects'>[]
   voices: Voice[]
+  presets: Preset[]
   benchmarks: Benchmark[]
   upgrades: NodeUpgrade[]
 }
@@ -290,6 +292,7 @@ export function createState(now = Date.now()): MockState {
       { name: 'default', version: 1, description: '没有指定资源池的节点' },
       { name: 'prod', version: 2, description: '生产', gatewayAddress: 'https://ai-prod.corp:8000', gateways: ['gw-prod-1'], settings: { httpsProxy: 'http://proxy-prod.corp:3128' } },
     ],
+    presets: [],
     voices: [
       { name: 'xiaoming', project: 'speech', consent: '王小明，2026-12-01 签署授权书', text: '今天天气不错', description: '客服男声', services: ['tts'], contentType: 'audio/wav', sizeBytes: 412_000, uploadedBy: 'zhang', createdAt: at(86400 * 6), lastUsedAt: at(600), requests: 812, usage: [{ keyId: 'k1', keyName: '客服系统', requests: 812, lastUsedAt: at(600) }] },
     ],

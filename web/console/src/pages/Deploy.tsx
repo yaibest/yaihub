@@ -15,6 +15,7 @@ import { go, href } from '../lib/router.ts'
 import { Btn, Callout, Empty, LinkBtn, Load, Note, PageHead, Panel, Spinner } from '../ui/basic.tsx'
 import { createDeployment } from '../ui/deployments.tsx'
 import { Field, Input, Select } from '../ui/form.tsx'
+import { presetsFor } from '../lib/params.ts'
 import { PresetOptions } from '../ui/ParamForm.tsx'
 import { ProjectField, useDefaultProject } from '../ui/project.tsx'
 import { WARN } from '../ui/status.tsx'
@@ -29,11 +30,10 @@ export function DeployPage({ query }: { query: URLSearchParams }) {
 }
 
 function Recommend({ model }: { model: NonNullable<ReturnType<typeof modelFrom>> }) {
-  const presets = usePresets().data ?? []
   const secrets = (useSecrets().data ?? []).filter((s) => s.type === 'token')
   const services = useServices().data ?? []
   const deployments = useDeployments().data ?? []
-  const [preset, setPreset] = useState('general')
+  const [chosenPreset, setPreset] = useState('general')
   const [token, setToken] = useState('')
   const [picked, setPicked] = useState<RecommendOption['tier']>('balanced')
   const [typedName, setName] = useState<string>()
@@ -41,6 +41,9 @@ function Recommend({ model }: { model: NonNullable<ReturnType<typeof modelFrom>>
   const [chosenProject, setProject] = useState('')
   const fallback = useDefaultProject()
   const project = chosenProject || fallback
+  const presets = presetsFor(usePresets().data ?? [], project)
+  // 换到别的项目后，原来项目里存的预设就不能用了
+  const preset = presets.some((p) => p.name === chosenPreset) ? chosenPreset : 'general'
   const body = { model: { ...model, tokenSecret: token || undefined }, preset, project: project || undefined }
   const query = useQuery(`recommend/${JSON.stringify(body)}`, () => api('post', '/deployments/recommend', { body }), 0)
   // 换用途时先留着上一次的结果，避免闪

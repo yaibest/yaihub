@@ -2739,9 +2739,38 @@ type PoolInput struct {
 type Preset struct {
 	// Concurrency 推荐配置的目标：同时放得下几个用满上下文的请求
 	Concurrency float64 `json:"concurrency"`
+	CreatedBy   string  `json:"createdBy,omitempty,omitzero"`
 	Description string  `json:"description"`
 	Name        string  `json:"name"`
-	Title       string  `json:"title"`
+
+	// Project 所属项目；内置的预设没有
+	Project   string    `json:"project,omitempty,omitzero"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty,omitzero"`
+
+	// Values 参数表单的 key → 值
+	Values  map[string]string `json:"values"`
+	Version int64             `json:"version,omitempty,omitzero"`
+}
+
+// PresetInput defines model for PresetInput.
+type PresetInput struct {
+	Name string `json:"name"`
+
+	// Project 所属项目
+	Project string     `json:"project,omitempty,omitzero"`
+	Spec    PresetSpec `json:"spec"`
+	Version int64      `json:"version,omitempty,omitzero"`
+}
+
+// PresetSpec defines model for PresetSpec.
+type PresetSpec struct {
+	// Concurrency 推荐配置的目标，不填是 4
+	Concurrency float64 `json:"concurrency,omitempty,omitzero"`
+	Description string  `json:"description,omitempty,omitzero"`
+
+	// Title 不填用名字
+	Title string `json:"title,omitempty,omitzero"`
 
 	// Values 参数表单的 key → 值
 	Values map[string]string `json:"values"`
@@ -3444,6 +3473,12 @@ type CreatePoolJSONRequestBody = PoolInput
 // UpdatePoolJSONRequestBody defines body for UpdatePool for application/json ContentType.
 type UpdatePoolJSONRequestBody = PoolInput
 
+// CreatePresetJSONRequestBody defines body for CreatePreset for application/json ContentType.
+type CreatePresetJSONRequestBody = PresetInput
+
+// UpdatePresetJSONRequestBody defines body for UpdatePreset for application/json ContentType.
+type UpdatePresetJSONRequestBody = PresetInput
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = ProjectInput
 
@@ -3686,9 +3721,18 @@ type ServerInterface interface {
 
 	// (PUT /pools/{name})
 	UpdatePool(w http.ResponseWriter, r *http.Request, name ObjectName)
-	// ListPresets 内置的预设
+	// ListPresets 内置的预设，和自己所在项目里的预设
 	// (GET /presets)
 	ListPresets(w http.ResponseWriter, r *http.Request)
+	// CreatePreset 把一组配置存为预设，项目内共用
+	// (POST /presets)
+	CreatePreset(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /presets/{name})
+	DeletePreset(w http.ResponseWriter, r *http.Request, name ObjectName)
+	// UpdatePreset 修改预设，不影响已有的部署
+	// (PUT /presets/{name})
+	UpdatePreset(w http.ResponseWriter, r *http.Request, name ObjectName)
 
 	// (GET /projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -5794,6 +5838,72 @@ func (siw *ServerInterfaceWrapper) ListPresets(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// CreatePreset operation middleware
+func (siw *ServerInterfaceWrapper) CreatePreset(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreatePreset(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeletePreset operation middleware
+func (siw *ServerInterfaceWrapper) DeletePreset(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeletePreset(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdatePreset operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePreset(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePreset(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
 
@@ -6672,6 +6782,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity-profiles", wrapper.ListCapacityProfiles)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hub/models", wrapper.SearchHub)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/presets", wrapper.ListPresets)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/presets", wrapper.CreatePreset)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/presets/{name}", wrapper.DeletePreset)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/presets/{name}", wrapper.UpdatePreset)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/deployments/recommend", wrapper.RecommendDeployment)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/recipes", wrapper.ListRecipes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/services", wrapper.ListServices)

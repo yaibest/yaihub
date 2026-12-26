@@ -71,6 +71,7 @@ var projectObjects = []struct{ path, param, what, query string }{
 	{"/secrets/{name}", "name", "凭据", `SELECT project FROM secrets WHERE name=$1`},
 	{"/api-keys/{id}", "id", "API 密钥", `SELECT project FROM api_keys WHERE id=$1`},
 	{"/voices/{name}", "name", "音色", `SELECT project FROM voices WHERE lower(name)=lower($1)`},
+	{"/presets/{name}", "name", "预设", `SELECT project FROM presets WHERE name=$1`},
 	{"/benchmarks/{id}", "id", "压测", `SELECT ` + benchProject + ` FROM benchmarks b WHERE id=$1`},
 	{"/projects/{name}", "name", "项目", `SELECT name FROM projects WHERE name=$1`},
 }
@@ -145,6 +146,7 @@ const objectProject = `SELECT CASE split_part($1::text,'/',1)
 	WHEN 'secret' THEN coalesce((SELECT project FROM secrets WHERE name=split_part($1,'/',2)), last.project, '-')
 	WHEN 'api-key' THEN coalesce((SELECT project FROM api_keys WHERE id=split_part($1,'/',2)), last.project, '-')
 	WHEN 'voice' THEN coalesce((SELECT project FROM voices WHERE lower(name)=lower(substr($1, 7))), last.project, '-')
+	WHEN 'preset' THEN coalesce((SELECT project FROM presets WHERE name=substr($1, 8)), last.project, '-')
 	WHEN 'project' THEN split_part($1,'/',2)
 	ELSE '' END
 	FROM (SELECT (SELECT project FROM events WHERE object=$1 ORDER BY time DESC LIMIT 1) AS project) last`

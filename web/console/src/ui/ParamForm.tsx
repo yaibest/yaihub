@@ -2,9 +2,13 @@
 // 启动参数的表单和预设。和原始参数文本框是同一份内容的两种显示。
 import { useId, useState } from 'react'
 import type { EngineParam, EngineVersion, Preset } from '../api/types.ts'
-import { applyPreset, changedFrom, fromBudget, rangeHint, readParam, writeParam } from '../lib/params.ts'
+import { api } from '../api/client.ts'
+import { applyPreset, changedFrom, fromBudget, presetsFor, rangeHint, readParam, writeParam } from '../lib/params.ts'
+import { useCan } from '../lib/permissions.ts'
 import { Note } from './basic.tsx'
+import { act, confirmDialog } from './dialog.tsx'
 import { Check, Field, Input, Select } from './form.tsx'
+import { SavePreset } from './PresetDialog.tsx'
 
 type Spec = EngineVersion['spec']
 /** 一开始就显示的字段数，其余收在“更多参数”里。 */
@@ -62,14 +66,20 @@ function ParamField({ param: p, value, onChange }: { param: EngineParam; value: 
   )
 }
 
-/** 预设：点一下填进表单，标出改过的字段，可以还原。 */
-export function PresetPicker({ presets, spec, args, current, onPick }: {
+/** 预设：点一下填进表单，标出改过的字段，可以还原；也能把现在的配置存为预设。 */
+export function PresetPicker({ presets: all, project, spec, args, current, onPick, onSaved }: {
+  /** 全部能看到的预设，这里只列出能在 project 里用的。 */
   presets: readonly Preset[]
+  project: string
   spec: Spec
   args: readonly string[]
   current?: string
   onPick: (name: string, args: string[], skipped: string[]) => void
+  onSaved: (name: string | undefined) => void
 }) {
+  const [saving, setSaving] = useState(false)
+  const writable = useCan('preset.write')
+  const presets = presetsFor(all, project)
   if (!spec.params?.length || presets.length === 0) return null
   const chosen = presets.find((p) => p.name === current)
   const pick = (p: Preset) => {
@@ -77,12 +87,23 @@ export function PresetPicker({ presets, spec, args, current, onPick }: {
     onPick(p.name, next.args, next.skipped)
   }
   const changed = chosen ? changedFrom(spec, args, chosen) : []
+  const remove = async (p: Preset) => {
+    const ok = await confirmDialog({ title: `删除预设“${p.title}”？`, body: <p>项目里的其他人也不能再用它。不影响已有的部署。</p>, confirm: '删除', danger: true })
+    if (ok && (await act(() => api('delete', '/presets/{name}', { path: { name: p.name } }), '已删除'))) onSaved(undefined)
+  }
   return (
     <>
       <PresetOptions presets={presets} value={current} onChange={(name) => { const p = presets.find((x) => x.name === name); if (p) pick(p) }} />
       {chosen && changed.length > 0 && (
         <Note>和“{chosen.title}”不同的：{changed.map((p) => p.title).join('、')}。<button type="button" className="link" onClick={() => pick(chosen)}>还原</button></Note>
       )}
+      {writable && (
+        <p className="row small">
+          <button type="button" className="link" onClick={() => setSaving(true)}>把现在的配置存为预设</button>
+          {chosen?.project && <button type="button" className="link" onClick={() => remove(chosen)}>删除“{chosen.title}”</button>}
+        </p>
+      )}
+      {saving && <SavePreset spec={spec} args={args} project={project} presets={all} current={chosen} onSaved={onSaved} onClose={() => setSaving(false)} />}
     </>
   )
 }
