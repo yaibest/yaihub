@@ -908,11 +908,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 内置的预设 */
+        /** 内置的预设，和自己所在项目里的预设 */
         get: operations["listPresets"];
         put?: never;
-        post?: never;
+        /** 把一组配置存为预设，项目内共用 */
+        post: operations["createPreset"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** 修改预设，不影响已有的部署 */
+        put: operations["updatePreset"];
+        post?: never;
+        delete: operations["deletePreset"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1877,6 +1897,35 @@ export interface components {
              * @description 推荐配置的目标：同时放得下几个用满上下文的请求
              */
             concurrency: number;
+            /** @description 所属项目；内置的预设没有 */
+            project?: string;
+            /** Format: int64 */
+            version?: number;
+            createdBy?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        PresetSpec: {
+            /** @description 不填用名字 */
+            title?: string;
+            description?: string;
+            /** @description 参数表单的 key → 值 */
+            values: {
+                [key: string]: string;
+            };
+            /**
+             * Format: double
+             * @description 推荐配置的目标，不填是 4
+             */
+            concurrency?: number;
+        };
+        PresetInput: {
+            /** @description 所属项目 */
+            project?: string;
+            name: string;
+            /** Format: int64 */
+            version?: number;
+            spec: components["schemas"]["PresetSpec"];
         };
         HubModel: {
             source: components["schemas"]["ModelSource"];
@@ -4835,6 +4884,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Preset"][];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createPreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updatePreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

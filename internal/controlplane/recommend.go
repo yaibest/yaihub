@@ -20,13 +20,14 @@ import (
 
 // 估算用的常数，见 docs/design/15-easy-deploy.md#怎么算。
 const (
-	baseOverhead  = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
-	visionExtra   = 3 << 29   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
-	minPool       = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
-	leanContext   = 8192
-	wholeUse      = 0.9 // 整卡副本，引擎默认大约用掉整张卡的九成
-	budgetStep    = 512 << 20
-	defaultPreset = "general"
+	baseOverhead   = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
+	visionExtra    = 3 << 29   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
+	minPool        = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
+	leanContext    = 8192
+	defaultContext = 32768
+	wholeUse       = 0.9 // 整卡副本，引擎默认大约用掉整张卡的九成
+	budgetStep     = 512 << 20
+	defaultPreset  = "general"
 )
 
 // card 是一张能用的卡和它现在剩多少显存。
@@ -141,11 +142,6 @@ func fit(size int64, vision bool, cards []card) api.HubFit {
 func gibUp(n int64) string   { return fmt.Sprintf("%.1f GiB", math.Ceil(float64(n)/(1<<30)*10)/10) }
 func gibDown(n int64) string { return fmt.Sprintf("%.1f GiB", math.Floor(float64(n)/(1<<30)*10)/10) }
 
-// ListPresets 列出内置的预设。
-func (s *Server) ListPresets(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.presets)
-}
-
 // 模型类型对应的推理接口，用来挑引擎。
 var typeEndpoints = map[string]string{"chat": "chat", "embedding": "embeddings", "rerank": "rerank", "asr": "transcriptions", "tts": "speech"}
 
@@ -194,14 +190,14 @@ func (s *Server) RecommendDeployment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput) (api.Recommendation, error) {
 	out := api.Recommendation{Options: []api.RecommendOption{}, Notes: []string{}, Alternatives: []api.HubModel{}}
 	in.Preset = cmp.Or(in.Preset, defaultPreset)
-	i := slices.IndexFunc(s.presets, func(p api.Preset) bool { return p.Name == in.Preset })
-	if i < 0 {
-		return out, notFound("预设", in.Preset)
-	}
 	if err := checkSecret(ctx, s.db, in.Model.TokenSecret, api.SecretToken); err != nil {
 		return out, err
 	}
 	project, err := resolveProject(ctx, s.db, in.Project, "")
+	if err != nil {
+		return out, err
+	}
+	preset, err := s.presetIn(ctx, in.Preset, project)
 	if err != nil {
 		return out, err
 	}
@@ -226,7 +222,7 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	}
 	h.SuggestedDevices = suggestDevices(h.SizeBytes, world)
 	out.Model, out.Engine, out.EngineVersion, out.Preset = h, ev.Engine, ev.Name, in.Preset
-	e := &estimator{world: world, ev: &ev.Spec, hints: &h, preset: s.presets[i], in: in, project: project}
+	e := &estimator{world: world, ev: &ev.Spec, hints: &h, preset: preset, in: in, project: project}
 	if err := e.run(&out); err != nil {
 		return out, err
 	}
@@ -309,7 +305,9 @@ func (e *estimator) run(out *api.Recommendation) error {
 	limit := 0
 	if e.chat {
 		e.kv = h.KvBytesPerToken
-		limit, _ = strconv.Atoi(e.preset.Values[catalog.ParamContext])
+		if limit, _ = strconv.Atoi(e.preset.Values[catalog.ParamContext]); limit <= 0 {
+			limit = defaultContext // 用户存的预设可以不写上下文，或写成引擎自己的格式
+		}
 		if h.ContextLength > 0 && h.ContextLength < limit {
 			limit = h.ContextLength
 			out.Notes = append(out.Notes, fmt.Sprintf("模型最长支持 %s token，上下文长度按它来", kilo(limit)))

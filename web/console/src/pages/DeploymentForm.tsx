@@ -282,7 +282,7 @@ function Editor({ engines, current, seed: initial, onReload }: { engines: readon
           <Step n={4} title="启动参数">
             {version && (
               <>
-                <PresetPicker presets={presets} spec={version} args={toLines(form.args)} current={preset} onPick={(name, args, skipped) => {
+                <PresetPicker presets={presets} project={form.project} onSaved={setPreset} spec={version} args={toLines(form.args)} current={preset} onPick={(name, args, skipped) => {
                   setPreset(name)
                   setArgs(args)
                   setNotes(skipped.length ? [`${engine?.title ?? form.engine} 没有这些参数，已跳过：${skipped.map(keyTitle).join('、')}。`] : [])

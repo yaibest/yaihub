@@ -153,6 +153,18 @@ targets: [{ deployment: demo, weight: 100 }]
 	if out := must(t, "", args...); !strings.Contains(out, "balanced") || !strings.Contains(out, "省资源") {
 		t.Fatalf("推荐不对：\n%s", out)
 	}
+	// 自己存的预设：YAML 提交、列出、用来推荐、删除。
+	if err := os.WriteFile(f, []byte("kind: Preset\nname: support\ntitle: 客服\nvalues: { context_length: \"16384\" }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "", "apply", "-f", f, "--yes")
+	if out := must(t, "", "preset", "ls"); !strings.Contains(out, "general") || !strings.Contains(line(out, "客服"), "support") {
+		t.Fatalf("预设列表不对：\n%s", out)
+	}
+	if out := must(t, "", append(args, "--preset", "support", "--project", "default")...); !strings.Contains(out, "16384") {
+		t.Fatalf("没有按自己存的预设推荐：\n%s", out)
+	}
+	must(t, "", "preset", "rm", "support")
 	// 输出的 YAML 能直接 apply。
 	if err := os.WriteFile(f, []byte(must(t, "", append(args, "--tier", "balanced")...)), 0o600); err != nil {
 		t.Fatal(err)

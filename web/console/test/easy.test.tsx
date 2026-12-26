@@ -7,7 +7,7 @@ import { PARAMS, PRESETS } from '../mock/deploy.ts'
 import type { EngineParam, EngineVersion } from '../src/api/types.ts'
 import { freeName } from '../src/lib/deploymentForm.ts'
 import { parseModel } from '../src/lib/hub.ts'
-import { applyPreset, changedFrom, fromBudget, rangeHint, readParam, switchEngine, writeParam } from '../src/lib/params.ts'
+import { applyPreset, changedFrom, fromBudget, presetsFor, rangeHint, readParam, switchEngine, toPreset, writeParam } from '../src/lib/params.ts'
 import { choose, openApp, panel, rowAction, useMockServer } from './helpers.tsx'
 
 const vllm = PARAMS.vllm as EngineVersion['spec']
@@ -57,6 +57,13 @@ describe('参数表单和文本框是同一份内容', () => {
     expect(switchEngine(vllm, sglang, ['--max-model-len=8192', '--performance-mode=throughput', '--gpu-memory-utilization=0.8', '--no-enable-prefix-caching', '--mine=1'])).toEqual({
       args: ['--mine=1', '--context-length=8192', '--disable-radix-cache'], lost: ['性能侧重', '显存占比'], kept: ['--mine'],
     })
+  })
+  it('存成预设的值用通用的写法，别的项目的预设不列出来', () => {
+    const own = { ...toPreset(vllm, ['--performance-mode=interactivity', '--max-num-seqs', '16', '--no-enable-prefix-caching']) }
+    expect(own).toEqual({ values: { max_concurrency: '16', performance_mode: 'low_latency', prefix_cache: 'false' }, left: [] })
+    const mine = { ...preset('general'), name: 'x', project: 'red', values: own.values }
+    expect(applyPreset(sglang, [], mine).args).toEqual(['--max-running-requests=16', '--disable-radix-cache'])
+    expect([presetsFor([mine], 'red').length, presetsFor([mine], 'blue').length, presetsFor([preset('general')], 'blue').length]).toEqual([1, 0, 1])
   })
   it('换预设时清掉上一个预设填的，留着用户自己改的', () => {
     const first = applyPreset(vllm, ['--mine=1'], preset('low-latency'))
@@ -202,6 +209,38 @@ describe('自定义表单', () => {
     expect(args().split('\n')).toEqual(['--max-model-len=16384', '--max-num-seqs=16', '--performance-mode=interactivity'])
     await choose(user, screen.getByRole('combobox', { name: '性能侧重' }), '高吞吐')
     expect(args()).toContain('--performance-mode=throughput')
+  })
+  it('把现在的配置存为预设：说清存什么、不存什么；覆盖、删除、换引擎都能用', async () => {
+    const user = await open()
+    await user.type(screen.getByLabelText('上下文长度'), '6144')
+    await user.type(screen.getByRole('textbox', { name: '启动参数' }), '\n--gpu-memory-utilization=0.8\n--mine=1')
+    await user.click(button('把现在的配置存为预设'))
+    let dialog = within(await screen.findByRole('dialog', { name: '存为预设' }))
+    expect(dialog.getByText('上下文长度：6144')).toBeTruthy()
+    expect(dialog.getByText(/不会存的：显存占比、--mine/)).toBeTruthy()
+    await user.type(dialog.getByLabelText('标题'), '客服')
+    await user.type(dialog.getByLabelText(/^名字/), 'general')
+    expect(dialog.getByText(/是内置预设/)).toBeTruthy()
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: '覆盖' }).disabled).toBe(true)
+    await user.clear(dialog.getByLabelText(/^名字/))
+    await user.type(dialog.getByLabelText(/^名字/), 'support')
+    await user.click(dialog.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(server.mock.state.presets).toMatchObject([{ name: 'support', title: '客服', project: 'default', values: { context_length: '6144' }, concurrency: 4 }]))
+    expect((await screen.findByRole('button', { name: /^客服/ })).getAttribute('aria-pressed')).toBe('true')
+
+    // 改了再存，默认覆盖它
+    await user.clear(screen.getByLabelText('上下文长度'))
+    await user.type(screen.getByLabelText('上下文长度'), '12288')
+    await user.click(button('把现在的配置存为预设'))
+    dialog = within(await screen.findByRole('dialog', { name: '存为预设' }))
+    expect(dialog.getByText(/会覆盖已有的预设“客服”/)).toBeTruthy()
+    await user.click(dialog.getByRole('button', { name: '覆盖' }))
+    await waitFor(() => expect(server.mock.state.presets).toMatchObject([{ version: 2, values: { context_length: '12288' } }]))
+
+    await user.click(await screen.findByRole('button', { name: '删除“客服”' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '删除' }))
+    await waitFor(() => expect(server.mock.state.presets).toEqual([]))
+    expect(args()).toContain('--max-model-len=12288') // 填好的内容还在
   })
   it('共享一张卡时不显示显存占比；换引擎时换参数名并说明；没有 params 的引擎只有文本框', async () => {
     const user = await open()

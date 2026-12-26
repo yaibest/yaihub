@@ -16,6 +16,7 @@ const NEED = {
   'device.mark': 'operator',
   'deployment.write': 'operator',
   'service.write': 'operator',
+  'preset.write': 'operator',
   'model.write': 'operator',
   'engine.write': 'operator',
   'key.write': 'admin',

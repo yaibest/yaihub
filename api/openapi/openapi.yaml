@@ -193,7 +193,12 @@ paths:
         - { name: page, in: query, schema: { type: integer }, description: 从 1 开始 }
       responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/HubPage' } } } }, default: { $ref: '#/components/responses/Error' } }
   /presets:
-    get: { operationId: listPresets, tags: [models], summary: 内置的预设, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Preset' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    get: { operationId: listPresets, tags: [models], summary: 内置的预设，和自己所在项目里的预设, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Preset' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createPreset, tags: [models], summary: 把一组配置存为预设，项目内共用, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PresetInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Preset' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /presets/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    put: { operationId: updatePreset, tags: [models], summary: 修改预设，不影响已有的部署, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PresetInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Preset' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deletePreset, tags: [models], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
   /deployments/recommend:
     post: { operationId: recommendDeployment, tags: [deployments], summary: 按模型、预设和现在剩余的显存给出几档配置；只推荐，不拦截, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RecommendInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Recommendation' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /recipes:
@@ -594,6 +599,20 @@ components:
         description: { type: string }
         values: { type: object, additionalProperties: { type: string }, description: 参数表单的 key → 值 }
         concurrency: { type: number, format: double, description: 推荐配置的目标：同时放得下几个用满上下文的请求 }
+        project: { type: string, description: 所属项目；内置的预设没有 }
+        version: { type: integer, format: int64 }
+        createdBy: { type: string }
+        updatedAt: { type: string, format: date-time }
+    PresetSpec:
+      type: object
+      required: [values]
+      additionalProperties: false
+      properties:
+        title: { type: string, description: 不填用名字 }
+        description: { type: string }
+        values: { type: object, additionalProperties: { type: string }, description: 参数表单的 key → 值 }
+        concurrency: { type: number, format: double, description: 推荐配置的目标，不填是 4 }
+    PresetInput: { type: object, required: [name, spec], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/PresetSpec' } } }
     HubModel:
       type: object
       required: [source, id, fit]

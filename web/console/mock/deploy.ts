@@ -35,10 +35,10 @@ export function searchHub(q: URLSearchParams) {
   return { items: items.map((m) => ({ ...m, source })), total: source === 'modelscope' ? items.length : -1, more: false }
 }
 
-export function recommend(input: RecommendInput, taken: readonly string[]): Recommendation {
+export function recommend(input: RecommendInput, taken: readonly string[], presets: readonly Preset[] = PRESETS): Recommendation {
   const id = input.model.id
   const size = (HUB.find((m) => m.id === id)?.sizeBytes ?? 4 * GB)
-  const preset = PRESETS.find((p) => p.name === input.preset) ?? PRESETS[0]
+  const preset = presets.find((p) => p.name === input.preset) ?? PRESETS[0]
   const target = Number(preset?.values.context_length ?? 32768)
   const model = { type: 'chat' as const, architecture: 'Qwen3ForCausalLM', vision: id.includes('-VL-'), sizeBytes: size, contextLength: 131072, warnings: [] }
   const base = { model, engine: 'vllm', engineVersion: 'v0.35.0', preset: preset?.name ?? 'general', notes: [] }

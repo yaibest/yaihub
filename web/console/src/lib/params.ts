@@ -95,3 +95,21 @@ export function applyPreset(spec: Spec, args: readonly string[], preset: Preset,
 /** 和预设不一样的字段。 */
 export const changedFrom = (spec: Spec, args: readonly string[], preset: Preset): EngineParam[] =>
   (spec.params ?? []).filter((p) => preset.values[p.key] !== undefined && readParam(spec, args, p) !== preset.values[p.key])
+
+/** 在这个项目里能用的预设：内置的，和项目自己存的。 */
+export const presetsFor = (presets: readonly Preset[], project: string): Preset[] => presets.filter((p) => !p.project || p.project === project)
+
+/** 把现在的配置变成预设：只取换引擎也通用的字段，其余的名字列在 left 里。 */
+export function toPreset(spec: Spec, args: readonly string[]): { values: Record<string, string>; left: string[] } {
+  let rest = [...args]
+  const values: Record<string, string> = {}
+  const left: string[] = []
+  for (const p of spec.params ?? []) {
+    const value = readParam(spec, rest, p)
+    if (!value) continue
+    rest = writeParam(spec, rest, p, '')
+    if (p.portable === false) left.push(p.title)
+    else values[p.key] = value
+  }
+  return { values, left: [...left, ...rest.map(flagOf).filter((f) => f.startsWith('-'))] }
+}

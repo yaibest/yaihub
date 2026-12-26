@@ -34,6 +34,7 @@ type applyStep struct {
 	change *change
 	svc    *api.ServiceInput
 	engine *api.EngineVersionSpec
+	preset *api.PresetInput
 	text   string
 }
 
@@ -96,6 +97,10 @@ func (s *Server) Apply(w http.ResponseWriter, r *http.Request) {
 					if _, err := s.saveService(ctx, tx, *st.svc, st.item.Action == "create"); err != nil {
 						return err
 					}
+				case st.preset != nil:
+					if _, err := s.savePreset(ctx, tx, *st.preset, st.item.Action == "create"); err != nil {
+						return err
+					}
 				}
 			}
 			return nil
@@ -115,6 +120,8 @@ func (s *Server) Apply(w http.ResponseWriter, r *http.Request) {
 				out.Items[i].Warnings = append(out.Items[i].Warnings, st.change.warnings...)
 			case st.svc != nil:
 				s.emitService(ctx, st.svc.Name, st.svc.Spec, st.item.Action == "create")
+			case st.preset != nil:
+				s.emitPreset(ctx, st.preset.Name, st.item.Action == "create")
 			case st.engine != nil:
 				s.emit(ctx, api.LevelInfo, "engine/"+st.engine.Engine+"/"+st.engine.Name, "EngineVersionSaved", "通过 YAML 保存了引擎版本")
 			}
@@ -223,8 +230,37 @@ func (s *Server) planApply(ctx context.Context, docs []*yaml.Node, in api.ApplyI
 					st.item.Action = "unchanged"
 				}
 			}
+		case "Preset":
+			v := api.PresetInput{}
+			if err := yamlx.DecodeNode(n, &v.Spec, "kind", "name", "project"); err != nil {
+				return nil, invalid("%v", err)
+			}
+			if x := yamlx.Find(n, "name"); x != nil {
+				v.Name = x.Value
+			}
+			if x := yamlx.Find(n, "project"); x != nil {
+				v.Project = x.Value
+			}
+			if err := s.checkPreset(&v); err != nil {
+				return nil, err
+			}
+			old, err := store.One[preset](ctx, s.db, `SELECT * FROM presets WHERE name=$1`, v.Name)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			if v.Project, err = resolveProject(ctx, s.db, v.Project, old.Project); err != nil {
+				return nil, err
+			}
+			st.preset = &v
+			st.item = api.ApplyItem{Kind: kind, Name: v.Name, Action: "create"}
+			if old.Name != "" {
+				st.item.Action = "update"
+				if st.item.Changes = diffFields(old.Spec, v.Spec); len(st.item.Changes) == 0 {
+					st.item.Action = "unchanged"
+				}
+			}
 		default:
-			return nil, invalid("%v", yamlx.Errorf(n, "kind", "应为 Deployment、Service 或 EngineVersion"))
+			return nil, invalid("%v", yamlx.Errorf(n, "kind", "应为 Deployment、Service、Preset 或 EngineVersion"))
 		}
 		id := st.item.Kind + "/" + st.item.Name
 		if seen[id] {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -47,7 +48,7 @@ func deploymentYAML(in *api.DeploymentInput) ([]byte, error) {
 }
 
 func init() {
-	var source, owner, typ, preset, tier, engine string
+	var source, owner, typ, preset, tier, engine, project string
 	var page, replicas int
 	var confirmShared bool
 	from := func(f *flag.FlagSet) { f.StringVar(&source, "source", "modelscope", "modelscope 或 huggingface") }
@@ -83,14 +84,15 @@ func init() {
 		return nil
 	})})
 
-	register(command{"deploy recommend", "模型 [--source modelscope] [--preset general] [--tier balanced]", "按现有机器给出几档配置；加 --tier 输出那一档的 YAML", remote(1, 1, func(f *flag.FlagSet) {
+	register(command{"deploy recommend", "模型 [--source modelscope] [--preset general] [--project 项目] [--tier balanced]", "按现有机器给出几档配置；加 --tier 输出那一档的 YAML", remote(1, 1, func(f *flag.FlagSet) {
 		from(f)
-		f.StringVar(&preset, "preset", "general", "用途：general、low-latency、throughput、long-context 或 small-memory")
+		f.StringVar(&preset, "preset", "general", "预设的名字，见 yaihub preset ls")
+		f.StringVar(&project, "project", "", "部署到哪个项目；项目里存的预设要写上它才能用")
 		f.StringVar(&engine, "engine", "", "引擎；默认由平台选")
 		f.StringVar(&tier, "tier", "", "lean、balanced 或 performance")
 	}, func(ctx context.Context, s *session, p []string) error {
 		var out api.Recommendation
-		if err := s.call(ctx, "POST", "/deployments/recommend", api.RecommendInput{Model: api.ModelRef{Source: api.ModelSource(source), Id: p[0]}, Preset: preset, Engine: engine}, &out); err != nil {
+		if err := s.call(ctx, "POST", "/deployments/recommend", api.RecommendInput{Model: api.ModelRef{Source: api.ModelSource(source), Id: p[0]}, Preset: preset, Engine: engine, Project: project}, &out); err != nil {
 			return err
 		}
 		for _, n := range append(append([]string{}, out.Model.Warnings...), out.Notes...) {
@@ -132,6 +134,27 @@ func init() {
 		}
 		fmt.Fprintf(os.Stderr, "以上是估算，未经压测。直接部署：yaihub deploy recommend %s --source %s --preset %s --tier %s | yaihub apply -f - --yes\n", p[0], source, preset, pick)
 		return nil
+	})})
+
+	register(command{"preset ls", "", "列出预设：内置的，和自己项目里存的。用 yaihub apply 提交 kind: Preset 来新建或修改", remote(0, 0, nil, func(ctx context.Context, s *session, _ []string) error {
+		var ps []api.Preset
+		if err := s.call(ctx, "GET", "/presets", nil, &ps); err != nil {
+			return err
+		}
+		table("名称\t项目\t标题\t目标并发\t配置", func(add func(...any)) {
+			for _, p := range ps {
+				var vs []string
+				for k, v := range p.Values {
+					vs = append(vs, k+"="+v)
+				}
+				slices.Sort(vs)
+				add(p.Name, cmp.Or(p.Project, "内置"), p.Title, p.Concurrency, strings.Join(vs, " "))
+			}
+		})
+		return nil
+	})})
+	register(command{"preset rm", "名称", "删除预设，不影响已有的部署", remote(1, 1, nil, func(ctx context.Context, s *session, p []string) error {
+		return s.call(ctx, "DELETE", "/presets/"+esc(p[0]), nil, nil)
 	})})
 
 	register(command{"deploy copy", "旧名 新名 [--replicas 副本数]", "复制一个部署的配置", remote(2, 2, func(f *flag.FlagSet) {
