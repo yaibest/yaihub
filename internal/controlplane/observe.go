@@ -256,6 +256,7 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 	}
 	type agg struct {
 		req, in, out, errs int64
+		images             int64
 		ttft, latency      hist
 		last               time.Time
 	}
@@ -278,6 +279,7 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 		a.req++
 		a.in += r.InputTokens
 		a.out += r.OutputTokens
+		a.images += r.Images
 		if failed(r.Status) {
 			a.errs++
 		} else {
@@ -309,11 +311,11 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 		b := &pgx.Batch{}
 		used := map[string]time.Time{}
 		for k, a := range sums {
-			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-				ON CONFLICT (minute, key_id, service) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, output_tokens=t.output_tokens+excluded.output_tokens, errors=t.errors+excluded.errors,
+			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+				ON CONFLICT (minute, key_id, service) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, output_tokens=t.output_tokens+excluded.output_tokens, errors=t.errors+excluded.errors, images=t.images+excluded.images,
 				ttft_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.ttft_hist, excluded.ttft_hist) WITH ORDINALITY AS u(a,b,i)),
 				latency_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.latency_hist, excluded.latency_hist) WITH ORDINALITY AS u(a,b,i))`,
-				time.Unix(k.minute*60, 0), k.id, k.services, a.req, a.in, a.out, a.errs, a.ttft[:], a.latency[:])
+				time.Unix(k.minute*60, 0), k.id, k.services, a.req, a.in, a.out, a.errs, a.ttft[:], a.latency[:], a.images)
 			if a.last.After(used[k.id]) {
 				used[k.id] = a.last
 			}
@@ -368,6 +370,7 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 		Req     int64     `db:"requests"`
 		In      int64     `db:"input_tokens"`
 		Out     int64     `db:"output_tokens"`
+		Images  int64     `db:"images"`
 		Errs    int64     `db:"errors"`
 		Ttft    []int64   `db:"ttft"`
 		Latency []int64   `db:"latency"`
@@ -394,7 +397,7 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 				AND ($7='' OR coalesce((SELECT project FROM api_keys WHERE id=key_id), (SELECT project FROM services WHERE name=service), '')=$7)),
 		h AS (SELECT t, key_id, service, i, sum(a) AS a, sum(b) AS b FROM u, unnest(ttft_hist, latency_hist) WITH ORDINALITY AS x(a,b,i) GROUP BY t, key_id, service, i),
 		hh AS (SELECT t, key_id, service, array_agg(a::bigint ORDER BY i) AS ttft, array_agg(b::bigint ORDER BY i) AS latency FROM h GROUP BY t, key_id, service),
-		g AS (SELECT t, key_id, service, sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens, sum(errors)::bigint AS errors FROM u GROUP BY t, key_id, service)
+		g AS (SELECT t, key_id, service, sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens, sum(images)::bigint AS images, sum(errors)::bigint AS errors FROM u GROUP BY t, key_id, service)
 		SELECT g.*, hh.ttft, hh.latency, coalesce(k.name,'') AS key_name, coalesce(k.project, v.project, '') AS project FROM g JOIN hh USING (t, key_id, service) LEFT JOIN api_keys k ON k.id=g.key_id LEFT JOIN services v ON v.name=g.service ORDER BY t DESC, service, key_id LIMIT 10000`,
 		st, p.Since, p.Until, p.Key, p.Service, scopeOf(r.Context()), p.Project)
 	if err != nil {
@@ -406,15 +409,15 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 		if x.Key == "" || x.Key == playgroundID {
 			x.KeyName = "控制台体验"
 		}
-		out[i] = api.UsageRow{Time: x.Time, Key: x.Key, KeyName: x.KeyName, Service: x.Service, Project: x.Project, Requests: x.Req, InputTokens: x.In, OutputTokens: x.Out, Errors: x.Errs,
+		out[i] = api.UsageRow{Time: x.Time, Key: x.Key, KeyName: x.KeyName, Service: x.Service, Project: x.Project, Requests: x.Req, InputTokens: x.In, OutputTokens: x.Out, Images: x.Images, Errors: x.Errs,
 			TtftP50: quantile(x.Ttft, .5), TtftP95: quantile(x.Ttft, .95), LatencyP50: quantile(x.Latency, .5), LatencyP95: quantile(x.Latency, .95)}
 	}
 	if p.Format == "csv" {
-		lines := [][]string{{"时间", "项目", "密钥", "密钥名称", "服务", "请求数", "输入 token", "输出 token", "错误数", "首字延迟 P50(ms)", "首字延迟 P95(ms)", "总延迟 P50(ms)", "总延迟 P95(ms)"}}
+		lines := [][]string{{"时间", "项目", "密钥", "密钥名称", "服务", "请求数", "输入 token", "输出 token", "图片张数", "错误数", "首字延迟 P50(ms)", "首字延迟 P95(ms)", "总延迟 P50(ms)", "总延迟 P95(ms)"}}
 		for _, x := range out {
 			f := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
 			d := func(v int64) string { return strconv.FormatInt(v, 10) }
-			lines = append(lines, []string{x.Time.Format(time.RFC3339), x.Project, x.Key, x.KeyName, x.Service, d(x.Requests), d(x.InputTokens), d(x.OutputTokens), d(x.Errors), f(x.TtftP50), f(x.TtftP95), f(x.LatencyP50), f(x.LatencyP95)})
+			lines = append(lines, []string{x.Time.Format(time.RFC3339), x.Project, x.Key, x.KeyName, x.Service, d(x.Requests), d(x.InputTokens), d(x.OutputTokens), d(x.Images), d(x.Errors), f(x.TtftP50), f(x.TtftP95), f(x.LatencyP50), f(x.LatencyP95)})
 		}
 		writeCSV(w, "usage.csv", lines)
 		return

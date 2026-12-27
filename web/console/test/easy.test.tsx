@@ -135,6 +135,17 @@ describe('模型广场', () => {
     expect(writes().map((c) => c.path)).toEqual(['/deployments', '/services'])
     expect(writes()[0]?.body).toMatchObject({ name: 'qwen3-8b', spec: { model: { source: 'modelscope', id: 'Qwen/Qwen3-8B' }, args: ['--max-model-len=32768'] } })
   })
+  it('图片模型：提示不是 diffusers 格式的，推荐页不问用途', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/hub?type=image')
+    const results = await panel('ModelScope')
+    expect(results.getByText(/可能不能直接部署/).closest('tr')?.textContent).toContain('Comfy-Org')
+    const line = results.getByText('black-forest-labs/FLUX.2-klein-4B').closest('tr') as HTMLElement
+    await user.click(within(line).getByRole('link', { name: '部署' }))
+    expect(await screen.findByText(/4 步就够/)).toBeTruthy()
+    expect(screen.getByText(/一次只画一个请求的图/)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: '用来做什么' })).toBeNull()
+  })
   it('粘贴网页地址直接进入推荐，不拿去搜索', async () => {
     const user = userEvent.setup()
     openApp('zhang', '#/hub')

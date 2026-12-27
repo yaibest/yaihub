@@ -584,6 +584,7 @@ const (
 	Asr       ModelHintsType = "asr"
 	Chat      ModelHintsType = "chat"
 	Embedding ModelHintsType = "embedding"
+	Image     ModelHintsType = "image"
 	Rerank    ModelHintsType = "rerank"
 	Tts       ModelHintsType = "tts"
 )
@@ -596,6 +597,8 @@ func (e ModelHintsType) Valid() bool {
 	case Chat:
 		return true
 	case Embedding:
+		return true
+	case Image:
 		return true
 	case Rerank:
 		return true
@@ -1136,6 +1139,7 @@ type ApiKey struct {
 	CreatedAt   time.Time  `json:"createdAt,omitempty,omitzero"`
 	ExpiresAt   *time.Time `json:"expiresAt,omitzero"`
 	Id          string     `json:"id"`
+	Ipm         int64      `json:"ipm,omitempty,omitzero"`
 	LastUsedAt  *time.Time `json:"lastUsedAt,omitzero"`
 	MaxInflight int        `json:"maxInflight,omitempty,omitzero"`
 	MaxSessions int        `json:"maxSessions,omitempty,omitzero"`
@@ -1162,6 +1166,9 @@ type ApiKeyCreated struct {
 // ApiKeyInput defines model for ApiKeyInput.
 type ApiKeyInput struct {
 	ExpiresAt *time.Time `json:"expiresAt,omitzero"`
+
+	// Ipm 每分钟图片张数上限，0 表示不限
+	Ipm int64 `json:"ipm,omitempty,omitzero"`
 
 	// MaxInflight 在途请求上限，0 表示不限
 	MaxInflight int `json:"maxInflight,omitempty,omitzero"`
@@ -2229,6 +2236,9 @@ type HubModel struct {
 	License string `json:"license,omitempty,omitzero"`
 	Likes   int64  `json:"likes,omitempty,omitzero"`
 
+	// Notice 部署前要知道的事，例如多半不能直接部署
+	Notice string `json:"notice,omitempty,omitzero"`
+
 	// Params 参数量
 	Params int64 `json:"params,omitempty,omitzero"`
 
@@ -2359,6 +2369,9 @@ type Level string
 
 // Limits 0 表示不限
 type Limits struct {
+	// Ipm 每分钟图片张数
+	Ipm int64 `json:"ipm,omitempty,omitzero"`
+
 	// MaxInflight 在途请求数
 	MaxInflight int `json:"maxInflight,omitempty,omitzero"`
 
@@ -2470,6 +2483,9 @@ type ModelHints struct {
 	Architecture   string `json:"architecture,omitempty,omitzero"`
 	AttentionHeads int    `json:"attentionHeads,omitempty,omitzero"`
 	ContextLength  int    `json:"contextLength,omitempty,omitzero"`
+
+	// DenoiserBytes 权重里反复计算的生成部分有多大，显存不够时可以逐层放到内存。只有图片模型才有
+	DenoiserBytes int64 `json:"denoiserBytes,omitempty,omitzero"`
 
 	// Dtype config.json 写的权重精度，例如 float32
 	Dtype string `json:"dtype,omitempty,omitzero"`
@@ -3311,7 +3327,10 @@ type UpgradeNodeState string
 
 // UsageRow defines model for UsageRow.
 type UsageRow struct {
-	Errors       int64   `json:"errors"`
+	Errors int64 `json:"errors"`
+
+	// Images 生成的图片张数
+	Images       int64   `json:"images,omitempty,omitzero"`
 	InputTokens  int64   `json:"inputTokens"`
 	Key          string  `json:"key,omitempty,omitzero"`
 	KeyName      string  `json:"keyName,omitempty,omitzero"`
@@ -3516,7 +3535,7 @@ type SearchHubParams struct {
 	// Owner 只看这个组织的
 	Owner string `form:"owner,omitempty" json:"owner,omitempty,omitzero"`
 
-	// Type chat、embedding、rerank、asr、tts
+	// Type chat、embedding、rerank、asr、tts、image
 	Type string `form:"type,omitempty" json:"type,omitempty,omitzero"`
 
 	// Sort hot（默认）、downloads、updated

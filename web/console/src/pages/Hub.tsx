@@ -20,7 +20,7 @@ export const ModelTabs = ({ current }: { current: 'hub' | 'models' }) => (
   <Tabs current={current} items={[['hub', '模型广场', href('hub')], ['models', '已缓存', href('models')]]} />
 )
 
-const TYPES = ['chat', 'embedding', 'rerank', 'asr', 'tts'] as const
+const TYPES = ['chat', 'embedding', 'rerank', 'asr', 'tts', 'image'] as const
 type Source = 'modelscope' | 'huggingface'
 type Sort = 'downloads' | 'updated'
 
@@ -31,7 +31,7 @@ export function HubPage() {
   const source: Source = query.get('source') === 'huggingface' ? 'huggingface' : 'modelscope'
   const settled = useDebounced(query.get('q') ?? '')
   const q = settled.trim()
-  // 平台能部署的只有这几类；没搜索时先看对话模型，免得满屏是图像模型
+  // 平台能部署的只有这几类；没搜索时先看对话模型，免得满屏是只给画图软件用的模型
   const picked = query.get('type')
   const type = TYPES.find((t) => t === picked) ?? (picked === 'all' || q ? undefined : 'chat')
   const owner = useDebounced(query.get('owner') ?? '').trim()
@@ -152,6 +152,7 @@ function Results({ items }: { items: readonly HubModel[] }) {
                   {m.vision && <Tag>能看图</Tag>}
                   {m.recipe && <Tag>有配方</Tag>}
                   {m.gated && <Tag>需要授权</Tag>}
+                  {m.notice && <span title={m.notice}><Tag>可能不能直接部署</Tag></span>}
                   {m.license && <span>{m.license}</span>}
                 </div>
               </td>

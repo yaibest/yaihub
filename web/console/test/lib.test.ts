@@ -152,8 +152,8 @@ describe('其他', () => {
     expect(niceMax(0).max).toBe(1)
   })
   it('用量按密钥汇总', () => {
-    const row = { time: '2026-01-01T00:00:00Z', key: 'k', keyName: 'K', service: 's', requests: 2, inputTokens: 3, outputTokens: 4, errors: 1 }
-    expect(totalsBy([row, row], 'key')).toEqual([{ id: 'k', name: 'K', requests: 4, inputTokens: 6, outputTokens: 8, errors: 2 }])
+    const row = { time: '2026-01-01T00:00:00Z', key: 'k', keyName: 'K', service: 's', requests: 2, inputTokens: 3, outputTokens: 4, images: 5, errors: 1 }
+    expect(totalsBy([row, row], 'key')).toEqual([{ id: 'k', name: 'K', requests: 4, inputTokens: 6, outputTokens: 8, images: 10, errors: 2 }])
   })
   it('环境配置读入再提交不变', () => {
     const { env } = createState().settings

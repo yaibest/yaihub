@@ -5,6 +5,7 @@ package controlplane
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -278,6 +279,16 @@ func newFakeSearch(t *testing.T) *fakeSearch {
 			var limit int
 			_, _ = fmt.Sscan(q.Get("limit"), &limit)
 			_ = json.NewEncoder(w).Encode(rows[:min(limit, len(rows))])
+		case r.URL.Path == "/openapi/v1/models" && q.Get("filter.task") == "text-to-image-synthesis":
+			_, _ = fmt.Fprintf(w, `{"success":true,"data":{"total_count":2,"models":[{"id":"black-forest-labs/FLUX.2-klein-4B","tasks":["text-to-image-synthesis"],"downloads":9,"file_size":%d,"tags":["library:diffusers"]},{"id":"Comfy-Org/flux","tasks":["text-to-image-synthesis"],"downloads":8,"file_size":%d,"tags":["library:safetensors"]}]}}`, 24*gb, 8*gb)
+		case r.URL.Path == "/openapi/v1/models" && q.Get("filter.task") == "image-to-image":
+			_, _ = fmt.Fprint(w, `{"success":true,"data":{"total_count":0,"models":[]}}`)
+		case r.URL.Path == "/api/models/black-forest-labs/FLUX.2-klein-4B", strings.HasPrefix(r.URL.Path, "/api/models/black-forest-labs/FLUX.2-klein-4B/"):
+			_, _ = fmt.Fprintf(w, `{"sha":%q,"pipeline_tag":"text-to-image","siblings":[{"rfilename":"model_index.json","size":400},{"rfilename":"flux-2-klein-4b.safetensors","size":%d},{"rfilename":"transformer/config.json","size":9},{"rfilename":"text_encoder/config.json","size":9},{"rfilename":"transformer/diffusion_pytorch_model.safetensors","size":%d},{"rfilename":"text_encoder/model.safetensors","size":%d}]}`, strings.Repeat("c", 40), 8*gb, 8*gb, 8*gb)
+		case strings.HasSuffix(r.URL.Path, "/FLUX.2-klein-4B/resolve/"+strings.Repeat("c", 40)+"/model_index.json"), strings.HasSuffix(r.URL.Path, "/FLUX.2-klein-4B/resolve/main/model_index.json"):
+			_, _ = fmt.Fprint(w, `{"_class_name":"Flux2KleinPipeline"}`)
+		case strings.Contains(r.URL.Path, "FLUX.2-klein-4B") && strings.HasSuffix(r.URL.Path, "/config.json"):
+			http.NotFound(w, r)
 		case r.URL.Path == "/openapi/v1/models" && q.Get("filter.task") == "image-text-to-text":
 			_, _ = fmt.Fprintf(w, `{"success":true,"data":{"total_count":3,"models":[{"id":"Qwen/Qwen3-VL-8B","tasks":["image-text-to-text"],"downloads":9,"file_size":%d,"tags":["library:safetensors"]}]}}`, 16*gb)
 		case r.URL.Path == "/openapi/v1/models":
@@ -507,8 +518,63 @@ func TestWeightSize(t *testing.T) {
 		"多种量化不相加":  {map[string]int64{"m-Q4_K_M.gguf": 5, "m-Q8_0.gguf": 8}, 0, true},
 		"附带 GGUF":  {map[string]int64{"model.safetensors": 3, "m-Q8_0.gguf": 8}, 3, false},
 	} {
-		if size, gguf := weightSize(c.files); size != c.size || gguf != c.gguf {
-			t.Errorf("%s：得到 %d、%v", name, size, gguf)
+		if w := weightSize(c.files); w.Size != c.size || w.GGUF != c.gguf || w.Pipeline {
+			t.Errorf("%s：得到 %+v", name, w)
+		}
+	}
+	// 组件式仓库：FLUX.2-klein-4B 的根目录有合成一个文件的同一份权重，SDXL 每个组件还有 fp16。
+	w := weightSize(map[string]int64{
+		"model_index.json": 1, "flux.safetensors": 77, "transformer/config.json": 1, "transformer/diffusion_pytorch_model.safetensors": 77, "transformer/diffusion_pytorch_model.fp16.safetensors": 38,
+		"text_encoder/config.json": 1, "text_encoder/model-1.safetensors": 50, "text_encoder/model-2.safetensors": 30, "vae/config.json": 1, "vae/diffusion_pytorch_model.safetensors": 2,
+	})
+	if w != (weights{Size: 159, Denoiser: 77, Pipeline: true}) {
+		t.Errorf("%+v", w)
+	}
+}
+
+// 图片模型：FLUX.2-klein-4B，真机上峰值 19.5 GiB；生成部分逐层放到内存后 13.6 GiB。
+func TestRecommendImage(t *testing.T) { // 2-I4
+	t.Parallel()
+	klein := api.ModelHints{Type: "image", SizeBytes: 15_964_000_000, DenoiserBytes: 7_751_000_000}
+	unknown := klein
+	unknown.DenoiserBytes = 0
+	for name, c := range map[string]struct {
+		hints   api.ModelHints
+		memory  int64
+		edit    func(*sim)
+		want    string
+		need    float64 // GiB
+		offload bool
+		problem string
+	}{
+		"整卡放得下":     {hints: klein, memory: 24 * gb, want: "balanced=1卡/0", need: 19.9},
+		"放不下就放到内存":  {hints: klein, memory: 16 * gb, want: "lean=1卡/0", need: 13.6, offload: true},
+		"分不出生成部分":   {hints: unknown, memory: 16 * gb, problem: "至少要约 19.9 GiB 显存；"},
+		"放到内存也放不下":  {hints: klein, memory: 12 * gb, problem: "至少要约 13.7 GiB 显存，这已经把生成部分放到了内存"},
+		"有人占着就不能整卡": {hints: klein, memory: 24 * gb, edit: other(4 * gb), problem: "现在没有空闲的卡"},
+	} {
+		s := newSim(t, 1)
+		setMemory(s.w.Nodes["n1"], c.memory)
+		if c.edit != nil {
+			c.edit(s)
+		}
+		r := estimate(t, s.w, c.hints, defaultPreset, "vllm-omni-image")
+		if got := tiers(r); got != c.want || !strings.Contains(r.Problem, c.problem) || (r.Problem == "") != (c.problem == "") {
+			t.Errorf("%s：得到 %q，原因 %q", name, got, r.Problem)
+			continue
+		}
+		for _, o := range r.Options {
+			args := strings.Join(o.Input.Spec.Args, " ")
+			if m := float64(o.MemoryBytes) / float64(gb); math.Abs(m-c.need) > 0.1 || o.Concurrency != 0 || strings.Contains(args, `"mode":"layer"`) != c.offload {
+				t.Errorf("%s：%.1f GiB，%s", name, m, args)
+			}
+		}
+	}
+	for size, want := range map[int64]api.HubFitState{0: api.FitUnknown, 14 * gb: api.FitCard, 40 * gb: api.FitUnknown, 80 * gb: api.FitNone} {
+		s := newSim(t, 1)
+		setMemory(s.w.Nodes["n1"], 24*gb)
+		if f := hubFit(&api.HubModel{Type: "image", SizeBytes: size}, s.w.cards(Request{})); f.State != want {
+			t.Errorf("%d：%+v", size/gb, f)
 		}
 	}
 }

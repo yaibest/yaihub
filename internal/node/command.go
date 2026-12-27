@@ -122,12 +122,18 @@ func (a *Agent) readModelMeta(ctx context.Context, p string) ([]byte, error) {
 	} else if err := a.checkPath(p); err != nil {
 		return nil, err
 	}
-	b, err := a.host.readFile(ctx, dir, "config.json")
+	name := "config.json"
+	b, err := a.host.readFile(ctx, dir, name)
+	if err != nil { // 由几个组件组成的图片模型只有这个文件
+		if x, e := a.host.readFile(ctx, dir, wire.PipelineIndex); e == nil {
+			b, err, name = x, nil, wire.PipelineIndex
+		}
+	}
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s/config.json 失败：%w", dir, err)
+		return nil, fmt.Errorf("读取 %s/%s 失败：%w", dir, name, err)
 	}
 	if !json.Valid(b) {
-		return nil, fmt.Errorf("%s/config.json 不是合法的 JSON", dir)
+		return nil, fmt.Errorf("%s/%s 不是合法的 JSON", dir, name)
 	}
 	return b, nil
 }

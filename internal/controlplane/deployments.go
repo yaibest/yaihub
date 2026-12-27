@@ -794,7 +794,7 @@ func (s *Server) PreviewDeployment(w http.ResponseWriter, r *http.Request) {
 		env, _ := s.effective(nil, &in.Spec)
 		out.Model = s.identify(ctx, in.Spec.Model, env, "")
 		s.recommend(&out.Model, in.Spec.Model)
-		out.Model.SuggestedDevices = suggestDevices(out.Model.SizeBytes, world)
+		out.Model.SuggestedDevices = suggestDevices(&out.Model, world)
 		if rev.ModelID == "" && out.Model.Revision != "" {
 			ref := in.Spec.Model
 			ref.Revision = out.Model.Revision

@@ -74,7 +74,7 @@ func TestLimitsOffline(t *testing.T) {
 	q := []quota{{subject: "key/a", rpm: 10}}
 	got := 0
 	for range 20 {
-		if tk, _, e := l.enter(t.Context(), q, false, 2); e == nil {
+		if tk, _, e := l.enter(t.Context(), q, takeRequest, 2); e == nil {
 			got++
 			tk.done(0)
 			tk.done(0)
@@ -102,14 +102,14 @@ func TestLimitsOffline(t *testing.T) {
 			}
 		}
 	}()
-	if _, _, e := l.enter(t.Context(), q, false, 2); e != nil {
+	if _, _, e := l.enter(t.Context(), q, takeRequest, 2); e != nil {
 		t.Fatal("还剩 1 个：", e)
 	}
-	if _, _, e := l.enter(t.Context(), q, false, 2); e == nil {
+	if _, _, e := l.enter(t.Context(), q, takeRequest, 2); e == nil {
 		t.Fatal("5+4+1 已到上限")
 	}
 	l.disconnected()
-	if _, _, e := l.enter(t.Context(), q, false, 2); e == nil {
+	if _, _, e := l.enter(t.Context(), q, takeRequest, 2); e == nil {
 		t.Fatal("断开后本地已超过 5")
 	}
 }

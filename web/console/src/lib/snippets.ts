@@ -11,10 +11,13 @@ export function useGatewayUrl(): string {
   return /^https?:\/\//.test(address) ? address : `http://${address}`
 }
 
-/** image 表示示例里带一张图片。 */
-export type SnippetInput = { text?: string; voice?: string; format?: string; image?: boolean }
+/** image 表示示例里带一张图片：对话是看图，图片生成是改图。 */
+export type SnippetInput = { text?: string; voice?: string; format?: string; image?: boolean; size?: string; count?: number; steps?: number }
 const ASK = '图里有什么？'
-const shell = (value: unknown) => JSON.stringify(value).replace(/'/g, `'\\''`)
+const DRAW = '雪地里的一只红狐狸'
+const REDRAW = '把背景换成海边'
+const quote = (text: string) => text.replace(/'/g, `'\\''`)
+const shell = (value: unknown) => quote(JSON.stringify(value))
 
 export function curlFor(gateway: string, service: string, kind: string | undefined, input: SnippetInput = {}): string {
   const head = (path: string) => `curl ${gateway}/v1/${path} \\\n  -H "Authorization: Bearer $YAIHUB_KEY"`
@@ -29,6 +32,13 @@ export function curlFor(gateway: string, service: string, kind: string | undefin
         { model: service, input: input.text ?? '您好，请问有什么可以帮您？', voice: input.voice || 'default', response_format: input.format ?? 'wav' },
         ` \\\n  -o hello.${input.format ?? 'wav'}`,
       )
+    case 'image': {
+      const { size, count = 1, steps } = input
+      const save = ` \\\n  | jq -r '.data[0].b64_json' | base64 -d > image.png`
+      if (!input.image) return json('images/generations', { model: service, prompt: input.text || DRAW, size: size ?? '1024x1024', n: count, num_inference_steps: steps }, save)
+      const more = [size && `size=${size}`, count > 1 && `n=${count}`, steps && `num_inference_steps=${steps}`].filter(Boolean).map((f) => ` -F ${f}`).join('')
+      return `${head('images/edits')} \\\n  -F model=${service} -F image=@photo.jpg${more} \\\n  --form-string 'prompt=${quote(input.text || REDRAW)}'${save}`
+    }
     case 'embedding':
       return json('embeddings', { model: service, input: ['退货流程是什么'] })
     case 'rerank':
@@ -51,6 +61,11 @@ export function pythonFor(gateway: string, service: string, kind: string | undef
       return `${head}result = client.audio.transcriptions.create(\n    model=${s(service)}, file=open("meeting.wav", "rb")\n)\nprint(result.text)`
     case 'tts':
       return `${head}audio = client.audio.speech.create(\n    model=${s(service)}, voice=${s(input.voice || 'default')},\n    input=${s(input.text ?? '您好，请问有什么可以帮您？')}, response_format=${s(input.format ?? 'wav')},\n)\naudio.write_to_file("hello.${input.format ?? 'wav'}")`
+    case 'image': {
+      const { size, count = 1, steps } = input
+      const args = [`model=${s(service)}`, input.image && 'image=open("photo.jpg", "rb")', `prompt=${s(input.text || (input.image ? REDRAW : DRAW))}`, (size || !input.image) && `size=${s(size ?? '1024x1024')}`, count > 1 && `n=${count}`, steps && `extra_body={"num_inference_steps": ${steps}}`].filter(Boolean)
+      return `import base64\n\n${head}result = client.images.${input.image ? 'edit' : 'generate'}(\n${args.map((a) => `    ${a},\n`).join('')})\nfor i, image in enumerate(result.data):\n    open(f"image-{i}.png", "wb").write(base64.b64decode(image.b64_json))`
+    }
     case 'embedding':
       return `${head}result = client.embeddings.create(model=${s(service)}, input=["退货流程是什么"])\nprint(result.data[0].embedding)`
     case 'rerank':

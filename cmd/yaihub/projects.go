@@ -24,7 +24,7 @@ type projectFlags struct {
 	fs                       *flag.FlagSet
 	desc, pools, members     string
 	quota, sessions, waiting int
-	rpm, tpm                 int64
+	rpm, tpm, ipm            int64
 }
 
 func (x *projectFlags) register(f *flag.FlagSet) {
@@ -35,6 +35,7 @@ func (x *projectFlags) register(f *flag.FlagSet) {
 	f.StringVar(&x.members, "members", "", "成员，逗号分隔")
 	f.Int64Var(&x.rpm, "rpm", 0, "每分钟请求数，0 表示不限")
 	f.Int64Var(&x.tpm, "tpm", 0, "每分钟 token 数，0 表示不限")
+	f.Int64Var(&x.ipm, "ipm", 0, "每分钟图片张数，0 表示不限")
 	f.IntVar(&x.sessions, "max-sessions", 0, "实时会话数，0 表示不限")
 	f.IntVar(&x.waiting, "max-inflight", 0, "在途请求数，0 表示不限")
 }
@@ -56,6 +57,8 @@ func (x *projectFlags) body(p api.Project) map[string]any {
 			p.Limits.Rpm = x.rpm
 		case "tpm":
 			p.Limits.Tpm = x.tpm
+		case "ipm":
+			p.Limits.Ipm = x.ipm
 		case "max-sessions":
 			p.Limits.MaxSessions = x.sessions
 		case "max-inflight":

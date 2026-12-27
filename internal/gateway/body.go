@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/textproto"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -17,6 +20,7 @@ const (
 	maxJSONBody   = 64 << 20
 	maxUploadBody = 512 << 20
 	maxFormValue  = 64 << 10
+	maxFormText   = 1 << 20 // 不是文件、也不是内嵌图片的字段
 	spoolInMemory = 1 << 20
 )
 
@@ -29,6 +33,7 @@ type payload struct {
 	voice      string // 语音合成的音色名
 	previous   string // Responses 接口的 previous_response_id
 	estimate   int64  // 大致的输入 token 数，用于按负载选副本
+	images     int64  // 要生成几张图片，只对图片接口有意义
 	// open 按 names 改写后生成请求体。
 	open  func(names) (body io.Reader, size int64)
 	close func()
@@ -128,7 +133,7 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &payload{close: func() {}}
+	p := &payload{close: func() {}, images: 1}
 	type edit struct {
 		at   span
 		text string
@@ -148,6 +153,8 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 			edits = append(edits, edit{at: m.value, kind: m.name})
 		case "stream":
 			p.stream = string(v) == "true"
+		case "n":
+			p.images = count(strings.Trim(string(v), `"`))
 		case "voice", "previous_response_id":
 			var s string
 			if json.Unmarshal(v, &s) != nil || s == "" {
@@ -208,6 +215,15 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 		return bytes.NewReader(out), int64(len(out))
 	}
 	return p, nil
+}
+
+// count 读出要生成几张。写错了由引擎报错，这里按 1 张算。
+func count(s string) int64 {
+	n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || !(n >= 1) {
+		return 1
+	}
+	return int64(min(n, 1e6))
 }
 
 var base64Mark = []byte(";base64,")
@@ -278,8 +294,35 @@ func (s *spool) close() {
 	}
 }
 
+// checkPart 拒绝网关和引擎可能读出不同字段名的写法，否则可以借此绕过地址检查。
+func checkPart(h textproto.MIMEHeader) error {
+	d := h["Content-Disposition"]
+	if len(d) != 1 || strings.Contains(outsideQuotes(d[0]), "*") {
+		return errors.New("表单每个部分应该只有一个 Content-Disposition，参数名不能带 *")
+	}
+	return nil
+}
+
+// outsideQuotes 去掉引号里的内容。
+func outsideQuotes(s string) string {
+	var out strings.Builder
+	in := false
+	for i := 0; i < len(s); i++ {
+		switch {
+		case in && s[i] == '\\':
+			i++
+		case s[i] == '"':
+			in = !in
+		case !in:
+			out.WriteByte(s[i])
+		}
+	}
+	return out.String()
+}
+
 // parseForm 读取文件上传的表单，记下模型名的位置。分隔符和各部分的顺序保持不变。
-func parseForm(r io.Reader, boundary, dir string) (_ *payload, err error) {
+// check 检查一个字段的内容里有没有不允许的地址；内容很长时只给它开头。
+func parseForm(r io.Reader, boundary, dir string, check func(name string, v []byte) error) (_ *payload, err error) {
 	s := &spool{dir: dir}
 	defer func() {
 		if err != nil {
@@ -290,7 +333,7 @@ func parseForm(r io.Reader, boundary, dir string) (_ *payload, err error) {
 	if err := out.SetBoundary(boundary); err != nil {
 		return nil, fmt.Errorf("表单分隔符不合法：%w", err)
 	}
-	p := &payload{close: s.close}
+	p := &payload{close: s.close, images: 1}
 	at := int64(-1)
 	for {
 		part, err := in.NextRawPart()
@@ -300,13 +343,27 @@ func parseForm(r io.Reader, boundary, dir string) (_ *payload, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("读取表单失败：%w", err)
 		}
+		if err := checkPart(part.Header); err != nil {
+			return nil, err
+		}
 		w, err := out.CreatePart(part.Header)
 		if err != nil {
 			return nil, err
 		}
 		name := part.FormName()
-		if part.FileName() != "" || (name != "model" && name != "stream") {
-			if _, err := io.Copy(w, part); err != nil {
+		if part.FileName() != "" || !slices.Contains([]string{"model", "stream", "n"}, name) {
+			// 引擎会不会把一个部分当成文件，网关说不准，所以文件的开头也检查。
+			head, err := io.ReadAll(io.LimitReader(part, maxFormText+1))
+			if err != nil {
+				return nil, fmt.Errorf("读取表单失败：%w", err)
+			}
+			if len(head) > maxFormText && part.FileName() == "" && !bytes.HasPrefix(head, []byte("data:")) {
+				return nil, fmt.Errorf("表单字段 %s 过长", name)
+			}
+			if err := check(name, head); err != nil {
+				return nil, err
+			}
+			if _, err := io.Copy(w, io.MultiReader(bytes.NewReader(head), part)); err != nil {
 				return nil, fmt.Errorf("读取表单失败：%w", err)
 			}
 			continue
@@ -325,7 +382,11 @@ func parseForm(r io.Reader, boundary, dir string) (_ *payload, err error) {
 			p.model, at = string(v), s.n
 			continue
 		}
-		p.stream = strings.EqualFold(string(v), "true") || string(v) == "1"
+		if name == "n" {
+			p.images = count(string(v))
+		} else {
+			p.stream = strings.EqualFold(string(v), "true") || string(v) == "1"
+		}
 		if _, err := w.Write(v); err != nil {
 			return nil, err
 		}

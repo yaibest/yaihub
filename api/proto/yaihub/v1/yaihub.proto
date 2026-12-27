@@ -271,6 +271,7 @@ message RequestRecord {
   bool stream = 11;
   string endpoint = 12;
   string voice = 13;              // 用到的平台音色标识，用于记录谁使用过
+  int64 images = 14;              // 生成的图片张数
 }
 message GatewayStats {
   int64 snapshot_version = 1;
@@ -290,6 +291,7 @@ message LimitCount {
   int64 tokens = 4;
   int64 sessions = 5;
   int64 inflight = 6;
+  int64 images = 7;
 }
 // 其他网关的计数之和，只含变化的对象。
 message LimitShare {
@@ -329,6 +331,7 @@ message GwProject {
   int64 tpm = 3;
   int32 max_sessions = 4;
   int32 max_inflight = 5;
+  int64 ipm = 6;                  // 每分钟图片张数
 }
 message GwVoice {
   string id = 1;                  // 重新上传后改变
@@ -391,6 +394,7 @@ message GwKey {
   int64 rpm = 7;                  // 每分钟请求数，0 表示不限
   int64 tpm = 8;                  // 每分钟 token 数
   int32 max_sessions = 9;         // 同时进行的实时会话数
+  int64 ipm = 10;                 // 每分钟图片张数
   bool benchmark = 20;            // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
   string benchmark_replica = 21;  // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 }

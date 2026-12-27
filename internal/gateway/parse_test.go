@@ -96,7 +96,7 @@ func TestParseForm(t *testing.T) {
 	for _, file := range [][]byte{small, big} {
 		in, boundary := form(t, [][2]string{{"language", "zh"}, {"file", "a.wav"}, {"model", "svc"}, {"stream", "true"}}, file)
 		want, _ := form(t, [][2]string{{"language", "zh"}, {"file", "a.wav"}, {"model", "deployment-1"}, {"stream", "true"}}, file)
-		p, err := parseForm(strings.NewReader(in), boundary, t.TempDir())
+		p, err := parseForm(strings.NewReader(in), boundary, t.TempDir(), new(config).checkField)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestParseForm(t *testing.T) {
 	}
 	for _, fs := range [][][2]string{{{"file", "a"}}, {{"model", "a"}, {"model", "b"}}} {
 		in, boundary := form(t, fs, small)
-		if _, err := parseForm(strings.NewReader(in), boundary, t.TempDir()); err == nil {
+		if _, err := parseForm(strings.NewReader(in), boundary, t.TempDir(), new(config).checkField); err == nil {
 			t.Error("应该报错")
 		}
 	}

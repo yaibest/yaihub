@@ -61,9 +61,10 @@ describe('项目', () => {
     expect(button('创建')).toHaveProperty('disabled', true)
     await user.click(screen.getByRole('checkbox', { name: /^prod/ }))
     await user.click(screen.getByRole('checkbox', { name: /^zhang/ }))
+    await fill(/每分钟图片/, '60')
     await click('创建')
     await waitFor(() => expect(writes()).toHaveLength(1))
-    expect(writes()[0]).toMatchObject({ path: '/projects', body: { name: 'vision', deviceQuota: 8, pools: ['prod'], members: ['zhang'] } })
+    expect(writes()[0]).toMatchObject({ path: '/projects', body: { name: 'vision', deviceQuota: 8, limits: { ipm: 60 }, pools: ['prod'], members: ['zhang'] } })
   })
   it('管理员可以把对象移进来', async () => {
     const user = userEvent.setup()
@@ -131,8 +132,25 @@ it('密钥：限额可以改，不填就不限', async () => {
   openApp('admin', '#/keys')
   await rowAction(user, '客服系统', '编辑')
   await fill(/每分钟请求/, '100')
+  await fill(/每分钟图片/, '30')
   await click('保存')
-  await waitFor(() => expect(writes()[0]).toMatchObject({ method: 'PUT', body: { rpm: 100, tpm: 2_000_000, maxSessions: 100 } }))
+  await waitFor(() => expect(writes()[0]).toMatchObject({ method: 'PUT', body: { rpm: 100, tpm: 2_000_000, ipm: 30, maxSessions: 100 } }))
+})
+
+it('图片生成：用量里有张数，容量页说明不能压测，压测里选不到', async () => {
+  const user = userEvent.setup()
+  const { unmount } = openApp('admin', '#/usage')
+  expect((await screen.findAllByText('生成图片')).length).toBeGreaterThan(1)
+  expect((await screen.findAllByRole('columnheader', { name: '图片' })).length).toBe(3)
+  unmount()
+  const next = openApp('admin', '#/deployments/flux.2-klein-4b/capacity')
+  expect(await screen.findByText(/图片生成还不能压测/)).toBeTruthy()
+  next.unmount()
+  openApp('admin', '#/bench')
+  await click('新建压测')
+  await user.click(await screen.findByRole('combobox', { name: /部署/ }))
+  expect(await screen.findByRole('option', { name: /qwen3-tts/ })).toBeTruthy()
+  expect(screen.queryByRole('option', { name: /flux/ })).toBeNull()
 })
 
 it('服务：可以分流到 LoRA，并按引擎负载选副本', async () => {

@@ -10,7 +10,7 @@ const spec = (file: string) => {
   const { params, aliases } = catalog(`engines/${file}.yaml`) as EngineVersion['spec']
   return { params, aliases }
 }
-export const PARAMS: Record<string, Partial<EngineVersion['spec']>> = { vllm: spec('vllm-v0.35.0'), sglang: spec('sglang-v1.0.1') }
+export const PARAMS: Record<string, Partial<EngineVersion['spec']>> = { vllm: spec('vllm-v0.35.0'), sglang: spec('sglang-v1.0.1'), 'vllm-omni-image': spec('vllm-omni-image-v0.34.0') }
 
 const GB = 1e9
 const fit = (size: number): HubFit =>
@@ -24,8 +24,11 @@ const HUB = ([
   ['Qwen/Qwen3-Next-80B', 'chat', 120, 80, undefined, undefined],
   ['Qwen/Qwen3-Embedding-0.6B', 'embedding', 1.2, 0.6, undefined, undefined],
   ['meta-llama/Llama-4-8B-Instruct', 'chat', 16, 8, undefined, 'Llama 4'],
+  ['black-forest-labs/FLUX.2-klein-4B', 'image', 16, 8, undefined, 'FLUX.2-klein'],
+  ['Comfy-Org/flux-single-file', 'image', 24, 12, undefined, undefined],
 ] as const).map(([id, type, size, params, title, recipe], i): Omit<HubModel, 'source'> => ({
   id, type, vision: id.includes('-VL-') || undefined, title, recipe, sizeBytes: size * GB, params: params * GB, downloads: 900_000 - i * 70_000, license: 'apache-2.0', gated: id.startsWith('meta'), safetensors: true, updatedAt: '2026-11-20T00:00:00Z', fit: fit(size * GB),
+  notice: id.startsWith('Comfy') ? '多半是给 ComfyUI 等工具用的单个文件，或只是 LoRA，可能不能直接部署' : undefined,
 }))
 
 export function searchHub(q: URLSearchParams) {
@@ -35,9 +38,27 @@ export function searchHub(q: URLSearchParams) {
   return { items: items.map((m) => ({ ...m, source })), total: source === 'modelscope' ? items.length : -1, more: false }
 }
 
+const freeName = (id: string, taken: readonly string[]) => {
+  const want = (id.split('/').pop() ?? 'model').toLowerCase()
+  let name = want
+  for (let i = 2; taken.includes(name); i++) name = `${want}-${i}`
+  return name
+}
+
+/** 图片模型只有一档：独占一张卡。 */
+const recommendImage = (input: RecommendInput, name: string, sizeBytes: number): Recommendation => ({
+  model: { type: 'image', architecture: 'Flux2KleinPipeline', sizeBytes, warnings: [] }, engine: 'vllm-omni-image', engineVersion: 'v0.34.0', preset: 'general', alternatives: [],
+  notes: ['FLUX.2-klein：这个模型 4 步就够，已设为默认；请求里可以用 num_inference_steps 改'],
+  options: [{
+    tier: 'balanced', title: '均衡', reasons: ['独占一张空闲的卡，不受别的副本影响'], memoryBytes: sizeBytes + 5 * 2 ** 30, placement: { node: 'gpu-03', devices: [1] },
+    input: { name, project: input.project, replicas: 1, spec: { model: input.model, engine: 'vllm-omni-image', engineVersion: 'v0.34.0', args: ['--default-sampling-params={"0":{"num_inference_steps":4}}'], resources: { layout: { tp: 1 } } } },
+  }],
+})
+
 export function recommend(input: RecommendInput, taken: readonly string[], presets: readonly Preset[] = PRESETS): Recommendation {
   const id = input.model.id
   const size = (HUB.find((m) => m.id === id)?.sizeBytes ?? 4 * GB)
+  if (HUB.find((m) => m.id === id)?.type === 'image') return recommendImage(input, freeName(id, taken), size)
   const preset = presets.find((p) => p.name === input.preset) ?? PRESETS[0]
   const target = Number(preset?.values.context_length ?? 32768)
   const model = { type: 'chat' as const, architecture: 'Qwen3ForCausalLM', vision: id.includes('-VL-'), sizeBytes: size, contextLength: 131072, ...(id.includes('MiniCPM') ? { remoteCode: true, warnings: ['这个仓库带有自己的代码。引擎没有内置支持它时，要打开“远程代码”才能启动；只对信任的来源打开'] } : { warnings: [] }) }
@@ -47,9 +68,7 @@ export function recommend(input: RecommendInput, taken: readonly string[], prese
     const alternatives = HUB.filter((m) => m.id.startsWith(id.split('-', 1)[0] ?? '') && m.type === 'chat' && (m.sizeBytes ?? 0) < 70 * GB).map((m) => ({ ...m, source: input.model.source }))
     return { ...base, options: [], problem: fit(size).text, alternatives }
   }
-  const want = (id.split('/').pop() ?? 'model').toLowerCase()
-  let name = want
-  for (let i = 2; taken.includes(name); i++) name = `${want}-${i}`
+  const name = freeName(id, taken)
   const option = (tier: RecommendOption['tier'], title: string, context: number, budget: number | undefined, concurrency: number, reason: string): RecommendOption => ({
     tier, title, contextLength: context, concurrency, reasons: [reason], memoryBytes: (budget ?? 72) * 2 ** 30, placement: { node: 'gpu-03', devices: [1] },
     input: { name, project: input.project, replicas: 1, spec: { model: input.model, engine: 'vllm', engineVersion: 'v0.35.0', args: [`--max-model-len=${context}`], resources: { layout: { tp: 1 }, ...(budget ? { memoryBudget: `${budget}Gi` } : {}) } } },

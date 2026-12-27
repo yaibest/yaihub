@@ -52,6 +52,7 @@ var EndpointPaths = map[string][]string{
 	"rerank":         {"/v1/rerank"},
 	"transcriptions": {"/v1/audio/transcriptions"},
 	"speech":         {"/v1/audio/speech"},
+	"images":         {"/v1/images/generations", "/v1/images/edits"},
 	"realtime":       {"/v1/realtime"},
 	"responses":      {"/v1/responses"},
 	"messages":       {"/v1/messages", "/v1/messages/count_tokens"},

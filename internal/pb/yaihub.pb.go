@@ -2667,7 +2667,8 @@ type RequestRecord struct {
 	LatencyMs     float64                `protobuf:"fixed64,10,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
 	Stream        bool                   `protobuf:"varint,11,opt,name=stream,proto3" json:"stream,omitempty"`
 	Endpoint      string                 `protobuf:"bytes,12,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
-	Voice         string                 `protobuf:"bytes,13,opt,name=voice,proto3" json:"voice,omitempty"` // 用到的平台音色标识，用于记录谁使用过
+	Voice         string                 `protobuf:"bytes,13,opt,name=voice,proto3" json:"voice,omitempty"`    // 用到的平台音色标识，用于记录谁使用过
+	Images        int64                  `protobuf:"varint,14,opt,name=images,proto3" json:"images,omitempty"` // 生成的图片张数
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2793,6 +2794,13 @@ func (x *RequestRecord) GetVoice() string {
 	return ""
 }
 
+func (x *RequestRecord) GetImages() int64 {
+	if x != nil {
+		return x.Images
+	}
+	return 0
+}
+
 type GatewayStats struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	SnapshotVersion int64                  `protobuf:"varint,1,opt,name=snapshot_version,json=snapshotVersion,proto3" json:"snapshot_version,omitempty"`
@@ -2902,6 +2910,7 @@ type LimitCount struct {
 	Tokens        int64                  `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
 	Sessions      int64                  `protobuf:"varint,5,opt,name=sessions,proto3" json:"sessions,omitempty"`
 	Inflight      int64                  `protobuf:"varint,6,opt,name=inflight,proto3" json:"inflight,omitempty"`
+	Images        int64                  `protobuf:"varint,7,opt,name=images,proto3" json:"images,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2974,6 +2983,13 @@ func (x *LimitCount) GetSessions() int64 {
 func (x *LimitCount) GetInflight() int64 {
 	if x != nil {
 		return x.Inflight
+	}
+	return 0
+}
+
+func (x *LimitCount) GetImages() int64 {
+	if x != nil {
+		return x.Images
 	}
 	return 0
 }
@@ -3457,6 +3473,7 @@ type GwProject struct {
 	Tpm           int64                  `protobuf:"varint,3,opt,name=tpm,proto3" json:"tpm,omitempty"`
 	MaxSessions   int32                  `protobuf:"varint,4,opt,name=max_sessions,json=maxSessions,proto3" json:"max_sessions,omitempty"`
 	MaxInflight   int32                  `protobuf:"varint,5,opt,name=max_inflight,json=maxInflight,proto3" json:"max_inflight,omitempty"`
+	Ipm           int64                  `protobuf:"varint,6,opt,name=ipm,proto3" json:"ipm,omitempty"` // 每分钟图片张数
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3522,6 +3539,13 @@ func (x *GwProject) GetMaxSessions() int32 {
 func (x *GwProject) GetMaxInflight() int32 {
 	if x != nil {
 		return x.MaxInflight
+	}
+	return 0
+}
+
+func (x *GwProject) GetIpm() int64 {
+	if x != nil {
+		return x.Ipm
 	}
 	return 0
 }
@@ -4071,6 +4095,7 @@ type GwKey struct {
 	Rpm              int64                  `protobuf:"varint,7,opt,name=rpm,proto3" json:"rpm,omitempty"`                                                   // 每分钟请求数，0 表示不限
 	Tpm              int64                  `protobuf:"varint,8,opt,name=tpm,proto3" json:"tpm,omitempty"`                                                   // 每分钟 token 数
 	MaxSessions      int32                  `protobuf:"varint,9,opt,name=max_sessions,json=maxSessions,proto3" json:"max_sessions,omitempty"`                // 同时进行的实时会话数
+	Ipm              int64                  `protobuf:"varint,10,opt,name=ipm,proto3" json:"ipm,omitempty"`                                                  // 每分钟图片张数
 	Benchmark        bool                   `protobuf:"varint,20,opt,name=benchmark,proto3" json:"benchmark,omitempty"`                                      // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
 	BenchmarkReplica string                 `protobuf:"bytes,21,opt,name=benchmark_replica,json=benchmarkReplica,proto3" json:"benchmark_replica,omitempty"` // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 	unknownFields    protoimpl.UnknownFields
@@ -4166,6 +4191,13 @@ func (x *GwKey) GetTpm() int64 {
 func (x *GwKey) GetMaxSessions() int32 {
 	if x != nil {
 		return x.MaxSessions
+	}
+	return 0
+}
+
+func (x *GwKey) GetIpm() int64 {
+	if x != nil {
+		return x.Ipm
 	}
 	return 0
 }
@@ -4427,7 +4459,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\n" +
 	"UsageBatch\x12\x19\n" +
 	"\bbatch_id\x18\x01 \x01(\tR\abatchId\x122\n" +
-	"\arecords\x18\x02 \x03(\v2\x18.yaihub.v1.RequestRecordR\arecords\"\xfa\x02\n" +
+	"\arecords\x18\x02 \x03(\v2\x18.yaihub.v1.RequestRecordR\arecords\"\x92\x03\n" +
 	"\rRequestRecord\x12\x17\n" +
 	"\aunix_ms\x18\x01 \x01(\x03R\x06unixMs\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x18\n" +
@@ -4446,7 +4478,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	" \x01(\x01R\tlatencyMs\x12\x16\n" +
 	"\x06stream\x18\v \x01(\bR\x06stream\x12\x1a\n" +
 	"\bendpoint\x18\f \x01(\tR\bendpoint\x12\x14\n" +
-	"\x05voice\x18\r \x01(\tR\x05voice\"\xdf\x04\n" +
+	"\x05voice\x18\r \x01(\tR\x05voice\x12\x16\n" +
+	"\x06images\x18\x0e \x01(\x03R\x06images\"\xdf\x04\n" +
 	"\fGatewayStats\x12)\n" +
 	"\x10snapshot_version\x18\x01 \x01(\x03R\x0fsnapshotVersion\x12A\n" +
 	"\binflight\x18\x02 \x03(\v2%.yaihub.v1.GatewayStats.InflightEntryR\binflight\x12\x18\n" +
@@ -4466,7 +4499,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\x1aB\n" +
 	"\x14ServiceSessionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xaa\x01\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xc2\x01\n" +
 	"\n" +
 	"LimitCount\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\tR\asubject\x12\x16\n" +
@@ -4474,7 +4507,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\brequests\x18\x03 \x01(\x03R\brequests\x12\x16\n" +
 	"\x06tokens\x18\x04 \x01(\x03R\x06tokens\x12\x1a\n" +
 	"\bsessions\x18\x05 \x01(\x03R\bsessions\x12\x1a\n" +
-	"\binflight\x18\x06 \x01(\x03R\binflight\"M\n" +
+	"\binflight\x18\x06 \x01(\x03R\binflight\x12\x16\n" +
+	"\x06images\x18\a \x01(\x03R\x06images\"M\n" +
 	"\n" +
 	"LimitShare\x12-\n" +
 	"\x06others\x18\x01 \x03(\v2\x15.yaihub.v1.LimitCountR\x06others\x12\x10\n" +
@@ -4511,13 +4545,14 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x06voices\x18\t \x03(\v2\x12.yaihub.v1.GwVoiceR\x06voices\x12\x18\n" +
 	"\aservers\x18\n" +
 	" \x03(\tR\aservers\x12#\n" +
-	"\rmedia_domains\x18\v \x03(\tR\fmediaDomains\"\x89\x01\n" +
+	"\rmedia_domains\x18\v \x03(\tR\fmediaDomains\"\x9b\x01\n" +
 	"\tGwProject\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03rpm\x18\x02 \x01(\x03R\x03rpm\x12\x10\n" +
 	"\x03tpm\x18\x03 \x01(\x03R\x03tpm\x12!\n" +
 	"\fmax_sessions\x18\x04 \x01(\x05R\vmaxSessions\x12!\n" +
-	"\fmax_inflight\x18\x05 \x01(\x05R\vmaxInflight\"I\n" +
+	"\fmax_inflight\x18\x05 \x01(\x05R\vmaxInflight\x12\x10\n" +
+	"\x03ipm\x18\x06 \x01(\x03R\x03ipm\"I\n" +
 	"\aGwVoice\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -4572,7 +4607,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"audioField\x12#\n" +
 	"\rconsent_field\x18\x05 \x01(\tR\fconsentField\x12\x1d\n" +
 	"\n" +
-	"text_field\x18\x06 \x01(\tR\ttextField\"\xb9\x02\n" +
+	"text_field\x18\x06 \x01(\tR\ttextField\"\xcb\x02\n" +
 	"\x05GwKey\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12\x1a\n" +
@@ -4582,7 +4617,9 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\aproject\x18\x06 \x01(\tR\aproject\x12\x10\n" +
 	"\x03rpm\x18\a \x01(\x03R\x03rpm\x12\x10\n" +
 	"\x03tpm\x18\b \x01(\x03R\x03tpm\x12!\n" +
-	"\fmax_sessions\x18\t \x01(\x05R\vmaxSessions\x12\x1c\n" +
+	"\fmax_sessions\x18\t \x01(\x05R\vmaxSessions\x12\x10\n" +
+	"\x03ipm\x18\n" +
+	" \x01(\x03R\x03ipm\x12\x1c\n" +
 	"\tbenchmark\x18\x14 \x01(\bR\tbenchmark\x12+\n" +
 	"\x11benchmark_replica\x18\x15 \x01(\tR\x10benchmarkReplica2\xc3\x01\n" +
 	"\vNodeService\x127\n" +

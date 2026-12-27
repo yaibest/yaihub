@@ -18,9 +18,9 @@ func (s *Server) ListRecipes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// recommend 给识别结果配上配方。只用来预填；工具调用和推理解析器只对对话模型有意义。
+// recommend 给识别结果配上配方。只用来预填；现有的配方只和对话、图片模型有关。
 func (s *Server) recommend(h *api.ModelHints, ref api.ModelRef) {
-	if h.Type != "" && h.Type != api.ModelHintsType("chat") {
+	if h.Type != "" && h.Type != "chat" && h.Type != "image" {
 		return
 	}
 	if r := catalog.MatchRecipe(s.recipes, ref.Id, h.Architecture); r != nil {

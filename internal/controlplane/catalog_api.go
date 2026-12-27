@@ -576,12 +576,13 @@ type apiKey struct {
 	Project     string     `db:"project"`
 	RPM         int64      `db:"rpm"`
 	TPM         int64      `db:"tpm"`
+	IPM         int64      `db:"ipm"`
 	MaxSessions int        `db:"max_sessions"`
 }
 
 func (k *apiKey) view() api.ApiKey {
 	return api.ApiKey{Id: k.ID, Name: k.Name, Project: k.Project, Version: k.Version, Prefix: k.Prefix, Services: k.Services, Owner: k.Owner, ExpiresAt: k.ExpiresAt,
-		MaxInflight: k.MaxInflight, Rpm: k.RPM, Tpm: k.TPM, MaxSessions: k.MaxSessions, Revoked: k.Revoked, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, RequestsToday: k.Today}
+		MaxInflight: k.MaxInflight, Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: k.MaxSessions, Revoked: k.Revoked, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, RequestsToday: k.Today}
 }
 
 func checkKey(ctx context.Context, q store.Querier, in *api.ApiKeyInput) error {
@@ -591,7 +592,7 @@ func checkKey(ctx context.Context, q store.Querier, in *api.ApiKeyInput) error {
 	if in.MaxInflight < 0 || in.MaxInflight > 1_000_000 {
 		return invalid("在途请求上限应在 0–1000000 之间，0 表示不限")
 	}
-	if in.Rpm < 0 || in.Rpm > 1e9 || in.Tpm < 0 || in.Tpm > 1e12 || in.MaxSessions < 0 || in.MaxSessions > 1_000_000 {
+	if in.Rpm < 0 || in.Rpm > 1e9 || in.Tpm < 0 || in.Tpm > 1e12 || in.Ipm < 0 || in.Ipm > 1e9 || in.MaxSessions < 0 || in.MaxSessions > 1_000_000 {
 		return invalid("限流的上限不能是负数，也不能过大；0 表示不限")
 	}
 	for _, n := range in.Services {
@@ -646,8 +647,8 @@ func (s *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) { //nolint
 		}
 		id, key := wire.ReplicaID(), wire.NewSecret("yk-")
 		auditOf(ctx).object, auditOf(ctx).detail = "api-key/"+id, "名称 "+in.Name
-		if _, err := s.db.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, expires_at, max_inflight, project, rpm, tpm, max_sessions) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-			id, in.Name, wire.HashKey(key), key[:9], nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, project, in.Rpm, in.Tpm, in.MaxSessions); err != nil {
+		if _, err := s.db.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, expires_at, max_inflight, project, rpm, tpm, max_sessions, ipm) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+			id, in.Name, wire.HashKey(key), key[:9], nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, project, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm); err != nil {
 			return api.ApiKeyCreated{}, err
 		}
 		s.emit(ctx, api.LevelInfo, "api-key/"+id, "ApiKeyCreated", "创建了 API 密钥 "+in.Name)
@@ -674,8 +675,8 @@ func (s *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, id string)
 		if in.Version == 0 {
 			return api.ApiKey{}, invalid("更新时要带上 version")
 		}
-		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,
-			id, in.Version, in.Name, nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, in.Rpm, in.Tpm, in.MaxSessions)
+		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, ipm=$11, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,
+			id, in.Version, in.Name, nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm)
 		if err != nil {
 			return api.ApiKey{}, err
 		}

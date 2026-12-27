@@ -16,8 +16,8 @@ import { DISABLED, ENABLED, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
 /** 没有设置的不写；全都没有时写“不限”。 */
-export const keyLimits = (k: Pick<ApiKey, 'rpm' | 'tpm' | 'maxInflight' | 'maxSessions'>): string =>
-  [k.rpm && `${num(k.rpm)} 请求/分钟`, k.tpm && `${num(k.tpm)} token/分钟`, k.maxInflight && `在途 ${num(k.maxInflight)}`, k.maxSessions && `会话 ${num(k.maxSessions)}`].filter(Boolean).join('，') || '不限'
+export const keyLimits = (k: Pick<ApiKey, 'rpm' | 'tpm' | 'ipm' | 'maxInflight' | 'maxSessions'>): string =>
+  [k.rpm && `${num(k.rpm)} 请求/分钟`, k.tpm && `${num(k.tpm)} token/分钟`, k.ipm && `${num(k.ipm)} 张图片/分钟`, k.maxInflight && `在途 ${num(k.maxInflight)}`, k.maxSessions && `会话 ${num(k.maxSessions)}`].filter(Boolean).join('，') || '不限'
 
 export function KeysPage() {
   const query = useQuery('api-keys', () => api('get', '/api-keys'))
@@ -83,7 +83,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
   const [name, setName] = useState(current?.name ?? '')
   const [owner, setOwner] = useState(current?.owner ?? user.name)
   const [day, setDay] = useState(toDay(current?.expiresAt))
-  const [limits, setLimits] = useState({ rpm: String(current?.rpm ?? 0), tpm: String(current?.tpm ?? 0), maxInflight: String(current?.maxInflight ?? 0), maxSessions: String(current?.maxSessions ?? 0) })
+  const [limits, setLimits] = useState({ rpm: String(current?.rpm ?? 0), tpm: String(current?.tpm ?? 0), ipm: String(current?.ipm ?? 0), maxInflight: String(current?.maxInflight ?? 0), maxSessions: String(current?.maxSessions ?? 0) })
   const fallback = useDefaultProject()
   const [picked, setProject] = useState(current?.project)
   const project = picked ?? fallback
@@ -106,6 +106,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       project: project || undefined,
       rpm: count(limits.rpm),
       tpm: count(limits.tpm),
+      ipm: count(limits.ipm),
       maxInflight: count(limits.maxInflight),
       maxSessions: count(limits.maxSessions),
     }
@@ -135,6 +136,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       <div className="grid2">
         {limit('每分钟请求数', 'rpm')}
         {limit('每分钟 token 数', 'tpm')}
+        {limit('每分钟图片张数', 'ipm')}
         {limit('在途请求数', 'maxInflight')}
         {limit('实时会话数', 'maxSessions')}
       </div>

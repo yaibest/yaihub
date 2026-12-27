@@ -160,6 +160,16 @@ func TestSelectFiles(t *testing.T) {
 	if got := names(selectFiles(in, []string{"*.json"}, []string{"tok*"})); !slices.Equal(got, []string{"config.json"}) {
 		t.Errorf("include/exclude：%v", got)
 	}
+	var pipe []remoteFile // 组件式仓库
+	for _, p := range []string{"model_index.json", "flux.safetensors", "unet/m.safetensors", "unet/m.fp16.safetensors", "vae/m.fp16.safetensors"} {
+		pipe = append(pipe, remoteFile{Path: p})
+	}
+	if got := names(selectFiles(pipe, nil, nil)); !slices.Equal(got, []string{"model_index.json", "unet/m.safetensors", "vae/m.fp16.safetensors"}) {
+		t.Errorf("组件式仓库：%v", got)
+	}
+	if got := names(selectFiles(pipe, []string{"flux.*"}, nil)); !slices.Equal(got, []string{"flux.safetensors"}) {
+		t.Errorf("写明要的照样下载：%v", got)
+	}
 	for p, ok := range map[string]bool{"a/b": true, "../a": false, "/a": false, "a/../../b": false, "": false, `a\b`: false} {
 		if safePath(p) != ok {
 			t.Errorf("safePath(%q)", p)

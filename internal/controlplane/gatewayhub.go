@@ -435,7 +435,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		return nil, err
 	}
 	for _, k := range keys {
-		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, MaxSessions: int32(k.MaxSessions)} //nolint:gosec // 已校验上限
+		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions)} //nolint:gosec // 已校验上限
 		if k.ExpiresAt != nil {
 			g.ExpiresUnix = k.ExpiresAt.Unix()
 		}

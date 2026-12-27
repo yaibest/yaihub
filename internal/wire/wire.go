@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
@@ -121,6 +123,32 @@ func filterTag(r api.ModelRef) string {
 
 // DuplicateWeightDirs 是仓库里放同一份权重的其他格式的目录：有 safetensors 时不下载，估算大小时也不算。
 var DuplicateWeightDirs = []string{"original", "onnx", "openvino", "coreml", "metal"}
+
+// VariantRe 认出同一份权重的其他精度，例如 model.fp32-00001-of-00002.safetensors。
+var VariantRe = regexp.MustCompile(`\.(fp16|bf16|fp32)[-.]`)
+
+// PipelineIndex 说明模型由哪几个组件组成，每个组件一个子目录。图片和视频模型的仓库才有。
+const PipelineIndex = "model_index.json"
+
+// PipelineDuplicates 列出组件式仓库里重复的权重：根目录的是合成一个文件的同一份权重，给别的工具用；
+// 组件目录里有默认精度的权重时，其他精度也用不到。不是组件式仓库时返回空。
+func PipelineDuplicates(paths []string) map[string]bool {
+	if !slices.Contains(paths, PipelineIndex) {
+		return nil
+	}
+	plain, out := map[string]bool{}, map[string]bool{}
+	for _, p := range paths {
+		if strings.HasSuffix(p, ".safetensors") && !VariantRe.MatchString(p) {
+			plain[path.Dir(p)] = true
+		}
+	}
+	for _, p := range paths {
+		if d := path.Dir(p); strings.HasSuffix(p, ".safetensors") && (d == "." || plain[d] && VariantRe.MatchString(p)) {
+			out[p] = true
+		}
+	}
+	return out
+}
 
 // ModelID 由来源、名字、版本和文件过滤条件决定。revision 必须已经固定。本地路径不进缓存，返回空。
 func ModelID(r api.ModelRef) string {

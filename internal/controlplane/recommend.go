@@ -23,6 +23,8 @@ const (
 	baseOverhead    = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
 	visionExtra     = 2 << 30   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
 	encoderOverhead = 3 << 28   // 编码器结构的向量、重排模型每张卡的额外显存：没有 KV 缓存，激活值也小
+	imageOverhead   = 5 << 30   // 图片模型生成时另占的显存，实测 4.6 GiB。见 docs/design/16-modalities.md#3-生成图片
+	offloadOverhead = 6 << 30   // 生成部分逐层放到内存时，卡上还要留几层，实测 5.9 GiB
 	minPool         = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
 	leanContext     = 8192
 	defaultContext  = 32768
@@ -140,12 +142,29 @@ func fit(size int64, vision bool, cards []card) api.HubFit {
 	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s，单张卡最多剩 %s", gibUp(need(1)+best.slack(need(1))), gibDown(best.free))}
 }
 
+// imageFit 判断图片模型：只能放在一张空闲的整卡上，放不下时还可以把生成部分放到内存。
+func imageFit(size int64, cards []card) api.HubFit {
+	switch {
+	case size <= 0:
+		return api.HubFit{State: api.FitUnknown, Text: "上游没有给出大小"}
+	case len(cards) == 0:
+		return api.HubFit{State: api.FitUnknown, Text: "现在没有可用的加速卡"}
+	case !slices.ContainsFunc(cards, func(c card) bool { return c.whole }):
+		return api.HubFit{State: api.FitNone, Text: "要一张空闲的整卡，现在没有"}
+	case wholeCard(cards, size+imageOverhead) > 0:
+		return api.HubFit{State: api.FitCard, Text: "一张卡放得下"}
+	case wholeCard(cards, size/3+offloadOverhead) > 0: // 生成部分通常占一半以上，仓库里还可能有重复的权重
+		return api.HubFit{State: api.FitUnknown, Text: "可能要把部分权重放到内存"}
+	}
+	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s", gibUp(size+imageOverhead))}
+}
+
 // 说明放不下时，需要的往上取、剩下的往下取，免得四舍五入后看起来放得下。
 func gibUp(n int64) string   { return fmt.Sprintf("%.1f GiB", math.Ceil(float64(n)/(1<<30)*10)/10) }
 func gibDown(n int64) string { return fmt.Sprintf("%.1f GiB", math.Floor(float64(n)/(1<<30)*10)/10) }
 
 // 模型类型对应的推理接口，用来挑引擎。
-var typeEndpoints = map[string]string{"chat": "chat", "embedding": "embeddings", "rerank": "rerank", "asr": "transcriptions", "tts": "speech"}
+var typeEndpoints = map[string]string{"chat": "chat", "embedding": "embeddings", "rerank": "rerank", "asr": "transcriptions", "tts": "speech", "image": "images"}
 
 // pickEngine 选引擎：能提供这类接口的里面，优先模型配方里写在前面的，再优先接口最全的。
 func (s *Server) pickEngine(ctx context.Context, in api.RecommendInput, h *api.ModelHints) (*engineVersion, error) {
@@ -222,7 +241,7 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	if err != nil {
 		return out, err
 	}
-	h.SuggestedDevices = suggestDevices(h.SizeBytes, world)
+	h.SuggestedDevices = suggestDevices(&h, world)
 	out.Model, out.Engine, out.EngineVersion, out.Preset = h, ev.Engine, ev.Name, in.Preset
 	e := &estimator{world: world, ev: &ev.Spec, hints: &h, preset: preset, in: in, project: project}
 	if err := e.run(&out); err != nil {
@@ -250,6 +269,7 @@ type estimator struct {
 	pooled   bool  // 向量、重排
 	encoder  bool  // 编码器结构，没有 KV 缓存
 	chat     bool
+	image    bool
 	name     string
 	args     []string
 	values   map[string]string
@@ -264,6 +284,7 @@ type plan struct {
 	memory      int64 // 每张卡预计占用
 	context     int
 	concurrency float64
+	offload     bool // 把生成部分逐层放到内存
 	reasons     []string
 }
 
@@ -301,6 +322,7 @@ func (e *estimator) run(out *api.Recommendation) error {
 	e.cards = e.world.cards(req)
 	e.chat = h.Type == "" || h.Type == "chat"
 	e.pooled = h.Type == "embedding" || h.Type == "rerank"
+	e.image = h.Type == "image"
 	e.size = h.SizeBytes
 	vision := h.Vision != nil && *h.Vision
 	e.overhead = overheadOf(vision)
@@ -385,6 +407,9 @@ func (e *estimator) run(out *api.Recommendation) error {
 }
 
 func (e *estimator) shortage() string {
+	if e.image {
+		return e.imageShortage()
+	}
 	best := maxFree(e.cards)
 	need := e.need(1, min(leanContext, cmp.Or(e.hints.ContextLength, leanContext)), 1)
 	need += best.slack(need)
@@ -400,6 +425,9 @@ func (e *estimator) shortage() string {
 
 // plans 算出要尝试的各档，从省到多。
 func (e *estimator) plans(limit int) []plan {
+	if e.image {
+		return e.imagePlans()
+	}
 	var out []plan
 	best := maxFree(e.cards)
 	free := int64(0) // 不能限制显存的引擎不推荐共享
@@ -490,6 +518,57 @@ func (e *estimator) plans(limit int) []plan {
 	return out
 }
 
+// wholeCard 找一张空闲的整卡，返回它的显存；没有放得下的返回 0。
+func wholeCard(cards []card, need int64) int64 {
+	_, m := wholeGroup(cards, 0, func(n int) int64 {
+		if n > 1 {
+			return math.MaxInt64
+		}
+		return need
+	})
+	return m
+}
+
+// offloaded 是把生成部分逐层放到内存后要的显存；分不出生成部分，或引擎没有这个参数时返回 0。
+func (e *estimator) offloaded() int64 {
+	args, _ := catalog.ParamArgs(e.ev, map[string]string{catalog.ParamOffload: catalog.OffloadLayer})
+	if e.hints.DenoiserBytes <= 0 || len(args) == 0 {
+		return 0
+	}
+	return e.size - e.hints.DenoiserBytes + offloadOverhead
+}
+
+// imagePlans 是图片模型的配置。没有 KV 缓存；引擎不能限制显存，所以只用一张整卡，放不下时把生成部分放到内存。
+func (e *estimator) imagePlans() []plan {
+	if need := e.size + imageOverhead; wholeCard(e.cards, need) > 0 {
+		return []plan{{tier: api.TierBalanced, title: "均衡", devices: 1, memory: need, reasons: []string{"独占一张空闲的卡，不受别的副本影响"}}}
+	}
+	if need := e.offloaded(); need > 0 && wholeCard(e.cards, need) > 0 {
+		return []plan{{tier: api.TierLean, title: "省显存", devices: 1, memory: need, offload: true, reasons: []string{
+			fmt.Sprintf("一张卡放不下全部权重，生成部分（%s）逐层放到内存，生成会慢一些", gib(e.hints.DenoiserBytes)),
+			"独占一张空闲的卡，不受别的副本影响",
+		}}}
+	}
+	return nil
+}
+
+func (e *estimator) imageShortage() string {
+	var best card
+	for _, c := range e.cards {
+		if c.whole && (best.Device == nil || c.Info.MemoryBytes > best.Info.MemoryBytes) {
+			best = c
+		}
+	}
+	need, how := e.size+imageOverhead, ""
+	if n := e.offloaded(); n > 0 && n < need {
+		need, how = n, "，这已经把生成部分放到了内存"
+	}
+	if best.Device == nil {
+		return fmt.Sprintf("图片模型要一张空闲的整卡，至少约 %s 显存，现在没有空闲的卡", gibUp(need))
+	}
+	return fmt.Sprintf("放不下：至少要约 %s 显存%s；现在最大的空闲卡能用 %s（%s 的卡 %d）", gibUp(need), how, gibDown(int64(float64(best.Info.MemoryBytes)*wholeUse)), best.Node, best.Index)
+}
+
 func (e *estimator) whole(tier api.RecommendOptionTier, title string, devices int, memory int64, context int) plan {
 	use := int64(float64(memory) * wholeUse)
 	p := plan{tier: tier, title: title, devices: devices, memory: use, context: context, concurrency: e.holds(devices, context, use)}
@@ -521,6 +600,9 @@ func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 	}
 	if p.context > 0 {
 		values[catalog.ParamContext] = strconv.Itoa(p.context)
+	}
+	if p.offload {
+		values[catalog.ParamOffload] = catalog.OffloadLayer
 	}
 	params, _ := catalog.ParamArgs(e.ev, values)
 	spec.Args = append(append([]string{}, params...), e.args...)

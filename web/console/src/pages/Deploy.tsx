@@ -78,9 +78,11 @@ function Recommend({ model }: { model: NonNullable<ReturnType<typeof modelFrom>>
               </details>
             )}
           </Panel>
-          <Panel title="用来做什么" note="决定上下文长度和侧重，之后都能改">
-            {presets.length > 0 ? <PresetOptions presets={presets} value={preset} onChange={setPreset} /> : <Spinner />}
-          </Panel>
+          {data?.model.type !== 'image' && (
+            <Panel title="用来做什么" note="决定上下文长度和侧重，之后都能改">
+              {presets.length > 0 ? <PresetOptions presets={presets} value={preset} onChange={setPreset} /> : <Spinner />}
+            </Panel>
+          )}
           <Panel title="推荐配置" note="估算，未经压测" actions={stale ? <Spinner /> : undefined}>
             <Load query={{ ...query, data }}>
               {(r) => <Options result={r} option={option} stale={stale} onPick={setPicked} onCustom={customize} />}
@@ -137,7 +139,7 @@ function Options({ result: r, option, stale, onPick, onCustom }: {
       {r.options.length === 0 && !r.problem && <Empty>没有可推荐的配置</Empty>}
       {option?.reasons.map((text) => <Note key={text}>{text}</Note>)}
       {r.notes.map((text) => <Note key={text} status={WARN}>{text}</Note>)}
-      {r.options.length > 0 && <p className="hint">引擎 {r.engine} {r.engineVersion}。并发按每个请求都用满上下文估算，实际请求短，能同时处理的更多。</p>}
+      {r.options.length > 0 && <p className="hint">引擎 {r.engine} {r.engineVersion}。{r.model.type === 'image' ? '一个副本一次只画一个请求的图，其他请求排队；要更快就多开副本。' : '并发按每个请求都用满上下文估算，实际请求短，能同时处理的更多。'}</p>}
     </div>
   )
 }

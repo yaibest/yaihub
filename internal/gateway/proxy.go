@@ -286,9 +286,9 @@ func (c *config) quotas(who *caller) []quota {
 		return nil // 控制台的内部请求和压测不限流
 	}
 	k := who.key
-	all := []quota{{"key/" + k.Id, "这个 API 密钥", k.Rpm, k.Tpm, int64(k.MaxSessions), int64(k.MaxInflight)}}
+	all := []quota{{"key/" + k.Id, "这个 API 密钥", k.Rpm, k.Tpm, int64(k.MaxSessions), int64(k.MaxInflight), k.Ipm}}
 	if p := c.projects[k.Project]; p != nil {
-		all = append(all, quota{"project/" + p.Name, "项目 " + p.Name + " ", p.Rpm, p.Tpm, int64(p.MaxSessions), int64(p.MaxInflight)})
+		all = append(all, quota{"project/" + p.Name, "项目 " + p.Name + " ", p.Rpm, p.Tpm, int64(p.MaxSessions), int64(p.MaxInflight), p.Ipm})
 	}
 	return slices.DeleteFunc(all, func(q quota) bool { return !q.limited() })
 }
@@ -333,7 +333,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	x := &exchange{p: p, w: w, r: r, cfg: c, who: who, start: p.now()}
 	if qs := c.quotas(who); len(qs) > 0 {
-		t, b, e := p.limits.enter(r.Context(), qs, isUpgrade(r), c.gateways)
+		take := takeRequest
+		if isUpgrade(r) {
+			take = takeSession
+		}
+		t, b, e := p.limits.enter(r.Context(), qs, take, c.gateways)
 		b.header(w.Header())
 		if e != nil {
 			writeError(w, r, e)
@@ -402,6 +406,7 @@ type exchange struct {
 	firstByte time.Time
 	lease     *lease
 	used      tokens
+	images    int64
 
 	benchmark string // 压测的副本
 	byLoad    bool
@@ -434,8 +439,32 @@ func (x *exchange) serve() {
 		writeError(x.w, x.r, e)
 		return
 	}
+	images, e := x.takeImages(pl)
+	if e != nil {
+		writeError(x.w, x.r, e)
+		return
+	}
 	status, tk := x.forward(pl)
+	if status < 200 || status >= 300 {
+		images.undo()
+		x.images = 0
+	}
 	x.finish(status, tk, pl.stream)
+}
+
+// takeImages 占用这次要生成的图片张数，在转发之前。没有成功时要退回。
+func (x *exchange) takeImages(pl *payload) (*ticket, *apiError) {
+	t := &ticket{l: x.p.limits}
+	if x.r.Method != http.MethodPost || !slices.Contains(catalog.EndpointPaths["images"], x.r.URL.Path) {
+		return t, nil
+	}
+	x.images = pl.images
+	qs := slices.DeleteFunc(x.cfg.quotas(x.who), func(q quota) bool { return q.ipm <= 0 })
+	if len(qs) == 0 {
+		return t, nil
+	}
+	t, _, e := x.p.limits.enter(x.r.Context(), qs, counts{images: pl.images}, x.cfg.gateways)
+	return t, e
 }
 
 // prepare 处理请求体里除服务名以外要识别的内容：音色和之前的响应。
@@ -472,6 +501,10 @@ func (x *exchange) readBody() (*payload, *apiError) {
 		kind = "application/json"
 	}
 	fail := func(err error, limit int64) *apiError {
+		var known *apiError
+		if errors.As(err, &known) {
+			return known
+		}
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
 			return &apiError{status: http.StatusRequestEntityTooLarge, typ: "invalid_request_error", code: "request_too_large", text: fmt.Sprintf("请求体超过上限 %d MiB", limit>>20)}
@@ -483,7 +516,10 @@ func (x *exchange) readBody() (*payload, *apiError) {
 		return invalid("%s", err)
 	}
 	if kind == "multipart/form-data" {
-		pl, err := parseForm(http.MaxBytesReader(x.w, x.r.Body, maxUploadBody), params["boundary"], x.p.spoolDir)
+		if cs := params["charset"]; cs != "" && !strings.EqualFold(cs, "utf-8") {
+			return nil, invalid("表单只支持 UTF-8，不支持 charset=%s", cs)
+		}
+		pl, err := parseForm(http.MaxBytesReader(x.w, x.r.Body, maxUploadBody), params["boundary"], x.p.spoolDir, x.cfg.checkField)
 		if err != nil {
 			return nil, fail(err, maxUploadBody)
 		}
@@ -944,7 +980,7 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 	end := x.p.now()
 	x.used = tk
 	rec := &pb.RequestRecord{
-		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out,
+		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out, Images: x.images,
 		Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码
 	}
 	if !x.firstByte.IsZero() {

@@ -1410,6 +1410,11 @@ export interface components {
              * @description 每分钟 token 数
              */
             tpm?: number;
+            /**
+             * Format: int64
+             * @description 每分钟图片张数
+             */
+            ipm?: number;
             /** @description 同时进行的实时语音会话数 */
             maxSessions?: number;
             /** @description 在途请求数 */
@@ -1828,7 +1833,7 @@ export interface components {
         };
         ModelHints: {
             /** @enum {string} */
-            type?: "chat" | "embedding" | "rerank" | "asr" | "tts";
+            type?: "chat" | "embedding" | "rerank" | "asr" | "tts" | "image";
             architecture?: string;
             /** @description 模型能看图。没有这一项表示不知道 */
             vision?: boolean;
@@ -1836,6 +1841,11 @@ export interface components {
             remoteCode?: boolean;
             /** Format: int64 */
             sizeBytes?: number;
+            /**
+             * Format: int64
+             * @description 权重里反复计算的生成部分有多大，显存不够时可以逐层放到内存。只有图片模型才有
+             */
+            denoiserBytes?: number;
             attentionHeads?: number;
             layers?: number;
             contextLength?: number;
@@ -2062,6 +2072,8 @@ export interface components {
             safetensors?: boolean;
             /** @description 匹配到的模型配方 */
             recipe?: string;
+            /** @description 部署前要知道的事，例如多半不能直接部署 */
+            notice?: string;
             fit: components["schemas"]["HubFit"];
         };
         HubFit: {
@@ -2506,6 +2518,11 @@ export interface components {
              * @description 每分钟 token 数上限，0 表示不限
              */
             tpm?: number;
+            /**
+             * Format: int64
+             * @description 每分钟图片张数上限，0 表示不限
+             */
+            ipm?: number;
             /** @description 实时会话数上限，0 表示不限 */
             maxSessions?: number;
         };
@@ -2526,6 +2543,8 @@ export interface components {
             rpm?: number;
             /** Format: int64 */
             tpm?: number;
+            /** Format: int64 */
+            ipm?: number;
             maxSessions?: number;
             revoked?: boolean;
             /** Format: date-time */
@@ -2850,6 +2869,11 @@ export interface components {
             inputTokens: number;
             /** Format: int64 */
             outputTokens: number;
+            /**
+             * Format: int64
+             * @description 生成的图片张数
+             */
+            images?: number;
             /** Format: int64 */
             errors: number;
             /** Format: double */
@@ -5190,7 +5214,7 @@ export interface operations {
                 q?: string;
                 /** @description 只看这个组织的 */
                 owner?: string;
-                /** @description chat、embedding、rerank、asr、tts */
+                /** @description chat、embedding、rerank、asr、tts、image */
                 type?: string;
                 /** @description hot（默认）、downloads、updated */
                 sort?: string;

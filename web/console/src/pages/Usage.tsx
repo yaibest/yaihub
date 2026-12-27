@@ -49,16 +49,18 @@ function UsageView({ rows, step, projects }: { rows: readonly UsageRow[]; step: 
   const services = totalsBy(rows, 'service')
   const sum = (pick: (t: UsageTotal) => number) => services.reduce((n, t) => n + pick(t), 0)
   const requests = sum((t) => t.requests)
+  const images = sum((t) => t.images)
   const unit = step === 'hour' ? '每小时' : '每天'
   return (
     <>
       <Metrics>
-        {([['请求', num(requests), '次'], ['输入 token', axis(sum((t) => t.inputTokens)), '个'], ['输出 token', axis(sum((t) => t.outputTokens)), '个'], ['错误率', percent(requests ? sum((t) => t.errors) / requests : 0, 2), '']] as const).map(([label, value, small]) => (
+        {([['请求', num(requests), '次'], ['输入 token', axis(sum((t) => t.inputTokens)), '个'], ['输出 token', axis(sum((t) => t.outputTokens)), '个'], ...(images ? [['生成图片', num(images), '张'] as const] : []), ['错误率', percent(requests ? sum((t) => t.errors) / requests : 0, 2), '']] as const).map(([label, value, small]) => (
           <Metric key={label} label={label} value={value} unit={small} />
         ))}
       </Metrics>
       <LineChart title="请求数" unit={`次，${unit}`} lines={services.slice(0, 5).map((s) => ({ name: s.name, points: byTime(rows.filter((r) => (r.service ?? '') === s.id), (r) => r.requests) }))} />
       <LineChart title="token" unit={unit} lines={[{ name: '输入', points: byTime(rows, (r) => r.inputTokens) }, { name: '输出', points: byTime(rows, (r) => r.outputTokens) }]} />
+      {images > 0 && <LineChart title="生成图片" unit={`张，${unit}`} lines={[{ name: '图片', points: byTime(rows, (r) => r.images ?? 0) }]} />}
       {projects && <Totals title="按项目" items={totalsBy(rows, 'project')} total={requests} />}
       <div className="cols even"><Totals title="按 API 密钥" items={totalsBy(rows, 'key')} total={requests} /><Totals title="按服务" items={services} total={requests} /></div>
     </>
@@ -66,12 +68,13 @@ function UsageView({ rows, step, projects }: { rows: readonly UsageRow[]; step: 
 }
 
 function Totals({ title, items, total }: { title: string; items: readonly UsageTotal[]; total: number }) {
+  const images = items.some((t) => t.images)
   return (
     <Panel title={title}>
       <div className="data-table">
         <table>
-          <thead><tr><th>名称</th><th className="num">请求</th><th>占比</th><th className="num">输入 token</th><th className="num">输出 token</th><th className="num">错误</th></tr></thead>
-          <tbody>{items.map((t) => <tr key={t.id}><td className="strong">{t.name}</td><td className="num">{num(t.requests)}</td><td><Meter value={total ? t.requests / total : 0} width={70} label="请求占比" /></td><td className="num">{num(t.inputTokens)}</td><td className="num">{num(t.outputTokens)}</td><td className="num">{num(t.errors)}</td></tr>)}</tbody>
+          <thead><tr><th>名称</th><th className="num">请求</th><th>占比</th><th className="num">输入 token</th><th className="num">输出 token</th>{images && <th className="num">图片</th>}<th className="num">错误</th></tr></thead>
+          <tbody>{items.map((t) => <tr key={t.id}><td className="strong">{t.name}</td><td className="num">{num(t.requests)}</td><td><Meter value={total ? t.requests / total : 0} width={70} label="请求占比" /></td><td className="num">{num(t.inputTokens)}</td><td className="num">{num(t.outputTokens)}</td>{images && <td className="num">{num(t.images)}</td>}<td className="num">{num(t.errors)}</td></tr>)}</tbody>
         </table>
       </div>
     </Panel>

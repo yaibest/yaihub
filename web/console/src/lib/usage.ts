@@ -7,6 +7,7 @@ export interface UsageTotal {
   requests: number
   inputTokens: number
   outputTokens: number
+  images: number
   errors: number
 }
 
@@ -16,10 +17,11 @@ export function totalsBy(rows: readonly UsageRow[], by: 'key' | 'service' | 'pro
   for (const row of rows) {
     const id = (by === 'key' ? (row.key ?? row.keyName) : row[by]) ?? ''
     const name = (by === 'key' ? (row.keyName ?? row.key) : row[by]) || '未知'
-    const total = out.get(id) ?? { id, name, requests: 0, inputTokens: 0, outputTokens: 0, errors: 0 }
+    const total = out.get(id) ?? { id, name, requests: 0, inputTokens: 0, outputTokens: 0, images: 0, errors: 0 }
     total.requests += row.requests
     total.inputTokens += row.inputTokens
     total.outputTokens += row.outputTokens
+    total.images += row.images ?? 0
     total.errors += row.errors
     out.set(id, total)
   }

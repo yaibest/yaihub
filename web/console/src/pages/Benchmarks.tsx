@@ -225,7 +225,8 @@ export function BenchmarkDialog({ deployment, onClose }: { deployment?: string; 
   const [language, setLanguage] = useState<'zh' | 'en'>('zh')
   const [own, setOwn] = useState(false)
   const [slo, setSlo] = useState<Partial<Record<SloMetric, string>>>({})
-  const list = on === 'deployment' ? deployments.filter((d) => d.ready > 0) : services.filter((s) => s.state !== 'unavailable')
+  // 图片生成还不能压测
+  const list = (on === 'deployment' ? deployments.filter((d) => d.ready > 0) : services.filter((s) => s.state !== 'unavailable')).filter((x) => x.kind !== 'image')
   const chosen = list.find((x) => x.name === picked) ?? list[0]
   const type = chosen?.kind
   const speech = SPEECH.includes(type ?? '')

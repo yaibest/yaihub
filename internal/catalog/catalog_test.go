@@ -100,6 +100,48 @@ func TestOmniStageBudget(t *testing.T) { // 2-I3
 	}
 }
 
+// 图片生成：不能带上语音合成的分阶段参数，配方只能写这个引擎有的。
+func TestImageEngine(t *testing.T) { // 2-I4
+	vs, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(vs, func(v BuiltinVersion) bool { return v.Spec.Engine == "vllm-omni-image" })
+	ev := vs[i].Spec
+	if got := Paths(ev); !slices.Equal(got, []string{"/v1/images/generations", "/v1/images/edits"}) {
+		t.Errorf("接口 %v", got)
+	}
+	off, skipped := ParamArgs(ev, map[string]string{ParamOffload: OffloadLayer})
+	args, err := BuildArgs(ev, &api.DeploymentSpec{Args: off}, Vars{ModelPath: "/model", ServedName: "img", NNodes: 1})
+	if all := strings.Join(args, " "); err != nil || len(skipped) > 0 || !strings.Contains(all, "--vae-use-tiling") || !strings.Contains(all, `={"mode":"layer","components":["dit"]}`) || strings.Contains(all, "stage-overrides") {
+		t.Errorf("%v %v %v", args, skipped, err)
+	}
+	for _, p := range ev.Params {
+		for _, o := range p.Options {
+			if !json.Valid([]byte(o.Value)) {
+				t.Errorf("%s 的 %s 不是合法的 JSON：%s", p.Key, o.Key, o.Value)
+			}
+		}
+	}
+	rs, err := Recipes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := MatchRecipe(rs, "black-forest-labs/FLUX.2-klein-base-4B", ""); r != nil {
+		t.Errorf("base 版没有蒸馏过，不能用 4 步：%s", r.Name)
+	}
+	for repo, want := range map[string]string{"black-forest-labs/FLUX.2-klein-4B": `"num_inference_steps":4`, "Tongyi-MAI/Z-Image-Turbo": `"num_inference_steps":9`} {
+		r := MatchRecipe(rs, repo, "")
+		if r == nil || r.Engines[0].Engine != ev.Engine {
+			t.Fatalf("%s：%+v", repo, r)
+		}
+		_, v, _ := strings.Cut(r.Engines[0].Args[0], "=")
+		if !json.Valid([]byte(v)) || !strings.Contains(v, want) {
+			t.Errorf("%s：%s", repo, v)
+		}
+	}
+}
+
 func TestBuildArgs(t *testing.T) {
 	ev, err := ParseEngineVersion([]byte(minimal))
 	if err != nil {

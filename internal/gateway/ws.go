@@ -63,7 +63,7 @@ func (x *exchange) pickSession(tried map[string]bool) (*lease, *apiError) {
 			return nil, e
 		}
 		q := quota{subject: replicaSubject + l.replicaID, title: "副本", sessions: l.maxSessions}
-		if l.session, _, e = x.p.limits.enter(x.r.Context(), []quota{q}, true, x.cfg.gateways); e == nil {
+		if l.session, _, e = x.p.limits.enter(x.r.Context(), []quota{q}, takeSession, x.cfg.gateways); e == nil {
 			return l, nil
 		}
 		l.release()

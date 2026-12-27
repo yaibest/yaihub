@@ -124,11 +124,12 @@ func (b *limitBook) take(c *limitConn) *pb.LimitShare {
 			sum.Sessions += x.Sessions
 			sum.Inflight += x.Inflight
 			if x.Minute > sum.Minute {
-				sum.Minute, sum.Requests, sum.Tokens = x.Minute, 0, 0
+				sum.Minute, sum.Requests, sum.Tokens, sum.Images = x.Minute, 0, 0, 0
 			}
 			if x.Minute == sum.Minute {
 				sum.Requests += x.Requests
 				sum.Tokens += x.Tokens
+				sum.Images += x.Images
 			}
 		}
 		out.Others = append(out.Others, sum)
