@@ -66,5 +66,5 @@ metrics:
     ttft_seconds: vllm:time_to_first_token_seconds
     generated_tokens: vllm:generation_tokens_total
     preemptions: vllm:num_preemptions_total
-endpoints: [chat, completions, embeddings, rerank, transcriptions, speech, realtime, responses, messages]
+endpoints: [chat, completions, embeddings, rerank, transcriptions, speech, realtime, responses, messages, images]
 devices: [nvidia, fake]

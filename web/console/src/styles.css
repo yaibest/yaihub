@@ -237,6 +237,11 @@
   .attached { position: relative; }
   .attached img { width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); }
   .attached button { position: absolute; top: -6px; right: -6px; padding: 3px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel); cursor: pointer; }
+  .drawn { display: grid; gap: 12px; margin-top: 16px; }
+  .drawn[data-many] { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .drawn figure { position: relative; }
+  .drawn img { display: block; max-width: 100%; max-height: 70svh; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); }
+  .drawn a { position: absolute; top: 8px; left: 8px; padding: 6px; border-radius: var(--radius-lg); background: var(--panel); color: inherit; }
   .drop { display: block; padding: 34px; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-xl); color: var(--ink-muted); text-align: center; cursor: pointer; }
   .drop:hover { background: var(--row-hover); }
   .drop svg { display: block; margin: 0 auto 8px; }

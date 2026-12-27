@@ -83,3 +83,44 @@ export async function speak(model: string, input: string, voice: string, format:
   })
   return { audio: await res.blob(), ms: performance.now() - start, ...handledBy(res) }
 }
+
+export interface DrawInput {
+  text: string
+  /** 不填时，文生图用引擎的默认尺寸，改图跟着参考图。 */
+  size?: string
+  count: number
+  steps?: number
+  /** 参考图，data: 开头。有的话走编辑接口。 */
+  images: readonly string[]
+}
+export interface DrawnImages extends HandledBy {
+  /** data: 开头的图片。 */
+  images: string[]
+  format: string
+  size?: string
+  ms: number
+}
+
+function asBlob(url: string): Blob {
+  const [head = '', data = ''] = url.split(',', 2)
+  return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: /^data:([^;]+)/.exec(head)?.[1] })
+}
+
+export async function drawImages(model: string, { text, size, count, steps, images }: DrawInput, signal: AbortSignal): Promise<DrawnImages> {
+  const start = performance.now()
+  const fields = { model, prompt: text, ...(size && { size }), n: count, ...(steps && { num_inference_steps: steps }), response_format: 'b64_json' }
+  let init: RequestInit = { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields) }
+  if (images.length) {
+    const form = new FormData()
+    for (const [key, value] of Object.entries(fields)) form.append(key, String(value))
+    images.forEach((url, i) => {
+      const blob = asBlob(url)
+      form.append(images.length > 1 ? 'image[]' : 'image', blob, `${i + 1}.${blob.type.split('/')[1]}`)
+    })
+    init = { body: form }
+  }
+  const res = await send(url(`v1/images/${images.length ? 'edits' : 'generations'}`), { method: 'POST', ...init, signal })
+  const out = (await res.json()) as { data: { b64_json: string }[]; output_format?: string; size?: string }
+  const format = out.output_format ?? 'png'
+  return { images: out.data.map((d) => `data:image/${format};base64,${d.b64_json}`), format, size: out.size, ms: performance.now() - start, ...handledBy(res) }
+}

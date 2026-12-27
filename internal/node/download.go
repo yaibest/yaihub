@@ -295,6 +295,11 @@ var alwaysSkip = []string{".gitattributes", ".gitignore", "*.md", "*.png", "*.jp
 // selectFiles 按默认规则和部署里的 include、exclude 选出要下载的文件。
 func selectFiles(files []remoteFile, include, exclude []string) []remoteFile {
 	st := slices.ContainsFunc(files, func(f remoteFile) bool { return strings.HasSuffix(f.Path, ".safetensors") })
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	twice := wire.PipelineDuplicates(paths)
 	var out []remoteFile
 	for _, f := range files {
 		if matchAny(f.Path, exclude) {
@@ -306,7 +311,7 @@ func selectFiles(files []remoteFile, include, exclude []string) []remoteFile {
 			}
 			continue
 		}
-		if matchAny(f.Path, alwaysSkip) || st && duplicateWeight(f.Path) {
+		if matchAny(f.Path, alwaysSkip) || st && duplicateWeight(f.Path) || twice[f.Path] {
 			continue
 		}
 		out = append(out, f)

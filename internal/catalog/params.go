@@ -20,7 +20,11 @@ const (
 	ParamContext     = "context_length"
 	ParamConcurrency = "max_concurrency"
 	ParamMode        = "performance_mode"
+	ParamOffload     = "offload" // 显存不够时把一部分权重放到内存
 )
+
+// OffloadLayer 是 ParamOffload 的一个取值：图片模型的生成部分逐层放到内存。
+const OffloadLayer = "layer"
 
 func checkParams(ps []api.EngineParam) error {
 	seen := map[string]bool{}

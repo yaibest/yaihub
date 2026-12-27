@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# 图片模型的配方。引擎不管什么模型都默认 50 步，蒸馏过的模型只要几步，差十倍时间。
+# 两个都在真机上跑过；Z-Image-Turbo 的参数取自 vLLM-Omni v0.34.0 的 recipes/Tongyi-MAI/Z-Image-Turbo.md。
+kind: ModelRecipes
+source: vLLM-Omni v0.34.0 的文档和真机测试
+recipes:
+  - name: flux.2-klein
+    title: FLUX.2-klein
+    repositories: ['flux\.2-klein-[49]b']   # base 版没有蒸馏过，还是要 50 步
+    engines:
+      - engine: vllm-omni-image
+        args: ['--default-sampling-params={"0":{"num_inference_steps":4}}']
+        note: 这个模型 4 步就够，已设为默认；请求里可以用 num_inference_steps 改
+  - name: z-image-turbo
+    title: Z-Image-Turbo
+    repositories: ['z-image-turbo']
+    engines:
+      - engine: vllm-omni-image
+        args: ['--default-sampling-params={"0":{"num_inference_steps":9,"guidance_scale":0}}']
+        note: 这个模型 9 步就够，已设为默认；请求里可以用 num_inference_steps 改

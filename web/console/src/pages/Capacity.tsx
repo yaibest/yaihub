@@ -21,6 +21,10 @@ const UNITS = { tokens: 'token/秒', requests: '请求/秒' } as const
 const LINES: Record<string, string> = { load: '当前负载', capacity: '安全容量' }
 
 export function CapacityTab({ d }: { d: Deployment }) {
+  return d.kind === 'image' ? <Panel><Empty>图片生成还不能压测和自动调优，所以没有容量数据。处理得快不快，看“指标”里的请求数和延迟。</Empty></Panel> : <Capacity d={d} />
+}
+
+function Capacity({ d }: { d: Deployment }) {
   const [minutes, setMinutes] = useState(1440)
   const [goal, setGoal] = useState('')
   const target = Number(useDebounced(goal)) || undefined

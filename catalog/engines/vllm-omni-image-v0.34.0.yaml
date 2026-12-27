@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# 和 vllm-omni 是同一个镜像，单独写一份：语音合成的共享显存参数和预热内容对图片模型不适用。
+# 设计见 docs/design/16-modalities.md#3-生成图片，实测见 docs/spikes/s04-engines.md。
+kind: EngineVersion
+engine: vllm-omni-image
+name: v0.34.0
+title: vLLM-Omni 图片生成
+description: 按文字生成和编辑图片
+image: vllm/vllm-omni:v0.34.0
+command: [vllm, serve]
+requires:
+  cuda: "13.0"   # 镜像里是 13.2；同一大版本内旧驱动也能运行
+args:
+  - "{{model_path}}"
+  - --omni
+  - --served-model-name={{served_name}}
+  - --host={{bind_addr}}
+  - --port={{port}}
+  - --api-key={{api_key}}
+  - --vae-use-slicing   # 这两个让显存不随图片尺寸和张数增长，实测不影响速度
+  - --vae-use-tiling
+layout_args:            # 只对照过文档，没有在真机上测过
+  tp: --tensor-parallel-size={{tp}}
+params:
+  - key: offload
+    title: 权重放到内存
+    help: 显存不够时用，生成会慢一些，还要占用内存。不是每个模型都支持。
+    flag: --diffusion-offload-config
+    type: enum
+    portable: false
+    options:
+      - { key: layer, value: '{"mode":"layer","components":["dit"]}', title: 生成部分逐层加载 }
+      - { key: module, value: '{"mode":"module","components":["dit","text_encoder"]}', title: 生成部分和文字编码器轮流加载 }
+  - key: image_quantization
+    title: 量化生成部分
+    help: 加载时把生成部分压成 8 位，省下它的一半显存，画质可能略有变化。FP8 要 40 系及以后的卡才能完全发挥。
+    flag: --diffusion-quantization-config
+    type: enum
+    portable: false
+    options:
+      - { key: fp8, value: '{"method":"fp8"}', title: FP8 }
+      - { key: int8, value: '{"method":"int8"}', title: INT8 }
+  - key: max_image_pixels
+    title: 最大图片
+    help: 一张图最多多少像素，宽乘高。超过的请求会被拒绝。默认 8K。
+    flag: --max-generated-image-size
+    type: int
+    min: 65536
+    suggest: ["1048576", "4194304", "33177600"]
+    portable: false
+remote_code_args: [--trust-remote-code]
+import:                 # 带着上面两个固定参数时才认成这一份，否则认成 vllm-omni
+  commands: [vllm serve, vllm-omni serve]
+  model: [--model]
+  revision: [--revision]
+  modelscope_env: [VLLM_USE_MODELSCOPE]
+env:
+  VLLM_LOGGING_COLOR: "0"   # 日志里的颜色代码会妨碍阅读和诊断
+  VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"
+shm_size: 16Gi
+progress_markers:
+  loading_weights: "Loading (safetensors|pt) checkpoint shards|Starting to load model"
+  progress: 'checkpoint shards:\s+(\d+)% Completed'
+  weights_loaded: "Model loading took|Loading weights took|GPU memory after model loading"
+ready:                  # 引擎启动时自己先生成一张，不用再预热
+  http: /health
+  timeout: 15m
+metrics:                # 没有 token 和 KV 缓存；排队数和运行数的问题见 vllm-omni
+  path: /metrics
+  map: {}
+endpoints: [images]
+devices: [nvidia]

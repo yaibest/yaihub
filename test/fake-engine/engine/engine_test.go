@@ -239,7 +239,7 @@ func TestEndpoints(t *testing.T) {
 	const j = "application/json"
 	for path, want := range map[string]string{
 		"/v1/chat/completions": `"completion_tokens":3`, "/v1/completions": `"text":" 词0 词1 词2"`, "/v1/embeddings": `"embedding"`,
-		"/v1/rerank": `"relevance_score"`, "/v1/audio/speech": "RIFF", "/v1/responses": `"output_tokens":3`, "/v1/messages": `"end_turn"`,
+		"/v1/rerank": `"relevance_score"`, "/v1/audio/speech": "RIFF", "/v1/responses": `"output_tokens":3`, "/v1/messages": `"end_turn"`, "/v1/images/generations": `"b64_json":"iVBOR`,
 	} {
 		if c, b := call(t, s, path, j, `{"model":"demo","input":"x","documents":["a"]}`); c != 200 || !strings.Contains(b, want) {
 			t.Errorf("%s：%d %s", path, c, b)

@@ -36,6 +36,7 @@ type Project struct {
 	Pools       []string  `db:"pools"`
 	RPM         int64     `db:"rpm"`
 	TPM         int64     `db:"tpm"`
+	IPM         int64     `db:"ipm"`
 	MaxSessions int       `db:"max_sessions"`
 	MaxInflight int       `db:"max_inflight"`
 	CreatedAt   time.Time `db:"created_at"`
@@ -43,7 +44,7 @@ type Project struct {
 }
 
 func (p *Project) limits() api.Limits {
-	return api.Limits{Rpm: p.RPM, Tpm: p.TPM, MaxSessions: p.MaxSessions, MaxInflight: p.MaxInflight}
+	return api.Limits{Rpm: p.RPM, Tpm: p.TPM, Ipm: p.IPM, MaxSessions: p.MaxSessions, MaxInflight: p.MaxInflight}
 }
 
 // ---------- 可见范围 ----------
@@ -283,7 +284,7 @@ func (s *Server) scopeKeys(ctx context.Context, w *World, snap *pb.GatewaySnapsh
 	}
 	for _, name := range catalog.SortedKeys(w.Projects) {
 		p := w.Projects[name]
-		snap.Projects = append(snap.Projects, &pb.GwProject{Name: p.Name, Rpm: p.RPM, Tpm: p.TPM, MaxSessions: int32(p.MaxSessions), MaxInflight: int32(p.MaxInflight)}) //nolint:gosec // 已校验上限
+		snap.Projects = append(snap.Projects, &pb.GwProject{Name: p.Name, Rpm: p.RPM, Tpm: p.TPM, Ipm: p.IPM, MaxSessions: int32(p.MaxSessions), MaxInflight: int32(p.MaxInflight)}) //nolint:gosec // 已校验上限
 	}
 	type scope struct {
 		Projects []string `db:"projects"`
@@ -393,7 +394,7 @@ func checkProject(ctx context.Context, q store.Querier, in *api.ProjectInput) er
 	if in.DeviceQuota < 0 || in.DeviceQuota > 1_000_000 {
 		return invalid("卡数配额应在 0–1000000 之间，0 表示不限")
 	}
-	if min(l.Rpm, l.Tpm, int64(l.MaxSessions), int64(l.MaxInflight)) < 0 || max(l.MaxSessions, l.MaxInflight) > 1_000_000 || max(l.Rpm, l.Tpm) > 1e12 {
+	if min(l.Rpm, l.Tpm, l.Ipm, int64(l.MaxSessions), int64(l.MaxInflight)) < 0 || max(l.MaxSessions, l.MaxInflight) > 1_000_000 || max(l.Rpm, l.Tpm, l.Ipm) > 1e12 {
 		return invalid("限流的数值不能是负数，也不能过大；0 表示不限")
 	}
 	return checkNames(ctx, q, "资源池", "pools", in.Pools)
@@ -438,8 +439,8 @@ func (s *Server) CreateProject(w http.ResponseWriter, r *http.Request) {
 			return api.Project{}, err
 		}
 		err := s.locked(ctx, func(tx pgx.Tx) error {
-			tag, err := tx.Exec(ctx, `INSERT INTO projects (name, description, device_quota, pools, rpm, tpm, max_sessions, max_inflight) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-				in.Name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight)
+			tag, err := tx.Exec(ctx, `INSERT INTO projects (name, description, device_quota, pools, rpm, tpm, max_sessions, max_inflight, ipm) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+				in.Name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight, in.Limits.Ipm)
 			if err != nil {
 				return err
 			}
@@ -483,8 +484,8 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, name stri
 			if old.Version != in.Version {
 				return staleVersion("项目", name)
 			}
-			if _, err := tx.Exec(ctx, `UPDATE projects SET version=version+1, description=$2, device_quota=$3, pools=$4, rpm=$5, tpm=$6, max_sessions=$7, max_inflight=$8, updated_at=now() WHERE name=$1`,
-				name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE projects SET version=version+1, description=$2, device_quota=$3, pools=$4, rpm=$5, tpm=$6, max_sessions=$7, max_inflight=$8, ipm=$9, updated_at=now() WHERE name=$1`,
+				name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight, in.Limits.Ipm); err != nil {
 				return err
 			}
 			var members []string

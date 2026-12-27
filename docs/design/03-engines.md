@@ -90,6 +90,7 @@ endpoints:                         # 网关只透传这里列出的推理接口�
   - realtime
   - responses                      # 第 2 阶段
   - messages                       # Anthropic Messages，第 2 阶段
+                                   # 图片引擎写 images：生成和编辑两个接口
 
 devices: [nvidia]                  # 适用的设备厂商
 architectures: [Qwen3ForCausalLM]  # 已知支持的模型架构（可选），只用于提示
@@ -186,6 +187,7 @@ extras:
 | vLLM | `vllm/vllm-openai:v0.35.0` | 镜像入口 `vllm serve`；跨节点用多进程方式（`--nnodes --node-rank --master-addr`，不需要 Ray） | 对话、补全、向量、重排、语音识别、实时语音 |
 | SGLang | `lmsysorg/sglang:v1.0.1` | `python3 -m sglang.launch_server --model-path … --tp-size …`；跨节点用 `--nnodes --node-rank --dist-init-addr` | 对话、补全、向量 |
 | vLLM-Omni | `vllm/vllm-omni:v0.34.0`（官方镜像，入口为空，要写 `command`） | `vllm serve … --omni` | 语音合成、全模态对话 |
+| vLLM-Omni 图片生成 | 同上 | 同上，另写一份，原因见 [16](16-modalities.md#3-生成图片) | 生成、编辑图片 |
 | 自定义 | 用户的镜像 | 用户填写 | 用户声明 |
 
 - SGLang 的指标映射：`waiting: sglang:num_queue_reqs`、`running: sglang:num_running_reqs`、`kv_usage: sglang:token_usage`。

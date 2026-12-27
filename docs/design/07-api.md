@@ -15,6 +15,8 @@
 | `POST /v1/rerank` | 重排 |
 | `POST /v1/audio/transcriptions` | 语音识别 |
 | `POST /v1/audio/speech` | 语音合成 |
+| `POST /v1/images/generations` | 按文字生成图片 |
+| `POST /v1/images/edits` | 按文字和参考图修改图片，用表单提交 |
 | `WS /v1/realtime` | 实时语音 |
 | `POST /v1/realtime/client_secrets` | 用 API 密钥换短期令牌，给浏览器用 |
 | `POST /v1/responses` | Responses 接口；接续对话的规则见 [05](05-gateway.md#识别服务名) |

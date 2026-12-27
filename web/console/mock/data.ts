@@ -139,8 +139,9 @@ export function createState(now = Date.now()): MockState {
     dep(4, 'qwen3-asr-1.7b', 'asr', 'running', 2, 2, spec('Qwen/Qwen3-ASR-1.7B', 'vllm', 'v0.35.0', 1), { services: ['asr'], headroom: 64, warmStandby: 1, warmReady: 1 }),
     dep(5, 'qwen3-tts-1.7b', 'tts', 'running', 1, 1, { ...spec('Qwen/Qwen3-TTS-1.7B', 'vllm-omni', 'v0.12.0', 1), resources: { layout: { tp: 1 }, memoryBudget: '12Gi' }, maxSessions: 20 }, { services: ['tts'] }),
     dep(6, 'qwen3-embedding-8b', 'embedding', 'updating', 1, 1, spec('Qwen/Qwen3-Embedding-8B', 'vllm', 'v0.34.0', 1), { services: ['embed'], revision: 2, rollout: { from: 1, to: 2, updated: 0, total: 1, blocked: '只有 1 个副本，且没有空闲的卡放新副本。要继续，需要先停旧副本再起新副本，期间服务中断约 3 分钟。' } }),
-    dep(7, 'deepseek-r1', 'chat', 'waiting', 1, 0, spec('deepseek-ai/DeepSeek-R1', 'vllm', 'v0.35.0', 8), { services: [], coldStartSeconds: undefined, message: '没有节点同时空闲 8 张卡：gpu-01 空闲 2 张，gpu-02 空闲 4 张，gpu-03 空闲 5 张。' }),
+    dep(7, 'deepseek-r1', 'chat', 'waiting', 1, 0, spec('deepseek-ai/DeepSeek-R1', 'vllm', 'v0.35.0', 8), { services: [], coldStartSeconds: undefined, message: '没有节点同时空闲 8 张卡：gpu-01 空闲 2 张，gpu-02 空闲 4 张，gpu-03 空闲 4 张。' }),
     dep(8, 'private-model-v2', undefined, 'failed', 1, 0, { ...spec('/mnt/models/private-model-v2', 'custom', '1.2', 1), model: { source: 'local', id: '/mnt/models/private-model-v2' } }, { services: [], coldStartSeconds: undefined }),
+    dep(1, 'flux.2-klein-4b', 'image', 'running', 1, 1, spec('black-forest-labs/FLUX.2-klein-4B', 'vllm-omni-image', 'v0.34.0', 1, ['--default-sampling-params={"0":{"num_inference_steps":4}}']), { services: ['image'] }),
   ]
 
   const replicas: Replica[] = []
@@ -186,6 +187,7 @@ export function createState(now = Date.now()): MockState {
   place('qwen3-asr-1.7b', 2, 3, [1], 'running', { sessions: 7 })
   place('qwen3-asr-1.7b', 3, 3, [3], 'running', { standby: true, inflight: 0 })
   place('qwen3-tts-1.7b', 1, 4, [1], 'running')
+  place('flux.2-klein-4b', 1, 3, [7], 'running')
   place('qwen3-embedding-8b', 1, 4, [2], 'running', { revision: 1 })
   replicas.push({ id: 'deepseek-r1-r1', deployment: 'deepseek-r1', index: 1, revision: 1, state: 'waiting', reason: '没有节点同时空闲 8 张卡', members: [], createdAt: at(900) })
   place('private-model-v2', 1, 3, [2], 'failed', {
@@ -224,6 +226,7 @@ export function createState(now = Date.now()): MockState {
     { name: 'vllm', title: 'vLLM', description: '对话、向量、语音识别', versions: ['v0.35.0', 'v0.34.0'] },
     { name: 'sglang', title: 'SGLang', description: '对话、向量', versions: ['v1.0.1'] },
     { name: 'vllm-omni', title: 'vLLM-Omni', description: '语音合成、全模态', versions: ['v0.12.0'] },
+    { name: 'vllm-omni-image', title: 'vLLM-Omni 图片生成', description: '按文字生成和编辑图片', versions: ['v0.34.0'] },
     { name: 'custom', title: '自定义', description: '你自己的镜像', versions: ['1.2'] },
   ]
   // 自定义引擎故意不写显存参数，用来看“无法限制显存”的提示。
@@ -233,7 +236,7 @@ export function createState(now = Date.now()): MockState {
     sglang: { memory_budget_args: ['--mem-fraction-static={{memory_fraction_free}}'], memory_overhead: '2Gi' },
   }
   const versions: EngineVersion[] = engines.flatMap((e) => e.versions.map((v) => {
-    const img = `${{ vllm: 'vllm/vllm-openai', sglang: 'lmsysorg/sglang', 'vllm-omni': 'vllm/vllm-omni' }[e.name] ?? 'registry.corp/private-server'}:${v}`
+    const img = `${{ vllm: 'vllm/vllm-openai', sglang: 'lmsysorg/sglang', 'vllm-omni': 'vllm/vllm-omni', 'vllm-omni-image': 'vllm/vllm-omni' }[e.name] ?? 'registry.corp/private-server'}:${v}`
     return { engine: e.name, name: v, version: 1, builtin: e.name !== 'custom', yaml: e.name === 'vllm' ? vllmYaml(v) : yamlFor(e.name, v, img), spec: { engine: e.name, name: v, image: img, ...budget[e.name], ...PARAMS[e.name] }, createdAt: at(86400 * 30) }
   }))
 
@@ -263,6 +266,7 @@ export function createState(now = Date.now()): MockState {
       service('glm-5.3-flash', 'chat', [{ deployment: 'glm-5.3-flash', weight: 100 }], 88, 'partial', 1),
       service('asr', 'asr', [{ deployment: 'qwen3-asr-1.7b', weight: 100 }], 96),
       service('tts', 'tts', [{ deployment: 'qwen3-tts-1.7b', weight: 100 }], 41, 'available', 1),
+      service('image', 'image', [{ deployment: 'flux.2-klein-4b', weight: 100 }], 6, 'available', 1),
       service('embed', 'embedding', [{ deployment: 'qwen3-embedding-8b', weight: 100 }], 730, 'available', 1),
       service('deepseek', 'chat', [{ deployment: 'deepseek-r1', weight: 100 }], 0, 'unavailable', 0, false),
     ],

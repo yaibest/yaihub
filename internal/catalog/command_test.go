@@ -75,6 +75,10 @@ echo ok`,
 			cmd:    `vllm serve Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice --omni --port 8091`,
 			engine: "vllm-omni", model: "huggingface:Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice@",
 		},
+		"带着图片引擎的固定参数": {
+			cmd:    `vllm serve black-forest-labs/FLUX.2-klein-4B --omni --vae-use-slicing --vae-use-tiling`,
+			engine: "vllm-omni-image", model: "huggingface:black-forest-labs/FLUX.2-klein-4B@",
+		},
 		"模型写在最后": {
 			cmd:    `vllm serve --port 8000 --max-num-seqs 16 Qwen/Qwen3-8B`,
 			engine: "vllm", model: "huggingface:Qwen/Qwen3-8B@", args: []string{"--max-num-seqs=16"},

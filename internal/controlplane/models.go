@@ -451,7 +451,7 @@ func (s *Server) IdentifyModel(w http.ResponseWriter, r *http.Request) {
 		s.recommend(&h, in)
 		world, err := s.loadWorld(r.Context(), s.db)
 		if err == nil {
-			h.SuggestedDevices = suggestDevices(h.SizeBytes, world)
+			h.SuggestedDevices = suggestDevices(&h, world)
 		}
 		return h, err
 	}()

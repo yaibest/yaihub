@@ -30,12 +30,21 @@ const (
 type quota struct {
 	subject, title               string // title 用在错误提示里
 	rpm, tpm, sessions, inflight int64
+	ipm                          int64 // 每分钟图片张数
 }
 
-func (q *quota) limited() bool { return q.rpm > 0 || q.tpm > 0 || q.sessions > 0 || q.inflight > 0 }
+func (q *quota) limited() bool {
+	return q.rpm > 0 || q.tpm > 0 || q.sessions > 0 || q.inflight > 0 || q.ipm > 0
+}
 
-// counts 是一组计数。前两项只在当前这一分钟内有效，后两项是正在进行的数量。
-type counts struct{ requests, tokens, sessions, inflight int64 }
+// counts 是一组计数。sessions 和 inflight 是正在进行的数量，其他的只在当前这一分钟内有效。
+type counts struct{ requests, tokens, sessions, inflight, images int64 }
+
+// 一次请求要占用的名额。图片张数读完请求体才知道，所以单独占用。
+var (
+	takeRequest = counts{requests: 1, inflight: 1}
+	takeSession = counts{requests: 1, inflight: 1, sessions: 1}
+)
 
 type counter struct {
 	minute       int64
@@ -50,13 +59,14 @@ func (c *counter) roll(minute int64) {
 		return
 	}
 	c.minute = minute
-	c.own.requests, c.own.tokens, c.acked.requests, c.acked.tokens = 0, 0, 0, 0
+	c.own.requests, c.own.tokens, c.own.images = 0, 0, 0
+	c.acked.requests, c.acked.tokens, c.acked.images = 0, 0, 0
 }
 
 func (c *counter) elsewhere() counts {
 	o := c.others
 	if c.othersMinute != c.minute {
-		o.requests, o.tokens = 0, 0
+		o.requests, o.tokens, o.images = 0, 0, 0
 	}
 	return o
 }
@@ -117,17 +127,17 @@ const (
 	deny
 )
 
-// judge 判断一项计数还能不能再加 1。
-func judge(limit, own, acked, others int64, gateways int64, shared bool) verdict {
+// judge 判断一项计数还能不能再加 by。
+func judge(limit, own, acked, others, by, gateways int64, shared bool) verdict {
 	switch {
 	case limit <= 0:
 		return allow
 	case !shared:
-		if own >= max(1, limit/gateways) {
+		if own+by > max(1, limit/gateways) {
 			return deny
 		}
 		return allow
-	case own+others >= limit:
+	case own+others+by > limit:
 		return deny
 	case gateways > 1 && own-acked >= max(1, limit/limitError/gateways):
 		return pending
@@ -158,14 +168,15 @@ func (b *budgets) header(h http.Header) {
 
 // ticket 是一次放行，结束时归还。
 type ticket struct {
-	l       *limiter
-	qs      []quota
-	session bool
-	once    sync.Once
+	l      *limiter
+	qs     []quota
+	take   counts
+	minute int64
+	once   sync.Once
 }
 
-// enter 对全部对象一起判断，都通过才计数。gateways 是网关总数。
-func (l *limiter) enter(ctx context.Context, qs []quota, session bool, gateways int32) (*ticket, budgets, *apiError) {
+// enter 对全部对象一起判断，都通过才占用 take。gateways 是网关总数。
+func (l *limiter) enter(ctx context.Context, qs []quota, take counts, gateways int32) (*ticket, budgets, *apiError) {
 	n, end := int64(max(1, gateways)), time.Time{}
 	var clash time.Time // 最近一次和其他网关同时抢到最后的名额
 	l.mu.Lock()
@@ -173,7 +184,7 @@ func (l *limiter) enter(ctx context.Context, qs []quota, session bool, gateways 
 	for {
 		now := l.now()
 		shared := l.online && (end.IsZero() || time.Now().Before(end))
-		result, b, e := l.check(qs, session, n, shared, now)
+		result, b, e := l.check(qs, take, n, shared, now)
 		wake := end
 		switch {
 		case result == deny && (!shared || time.Since(clash) > clashWait):
@@ -182,16 +193,16 @@ func (l *limiter) enter(ctx context.Context, qs []quota, session bool, gateways 
 			wake = clash.Add(clashWait + time.Millisecond)
 		case result == allow:
 			minute := now.Unix() / 60
-			l.charge(qs, session, minute, 1)
+			l.charge(qs, take, minute, 1)
 			for _, q := range qs {
-				if n > 1 && (session || l.half(&q, l.get(q.subject, minute), n)) {
+				if n > 1 && (take.sessions > 0 || l.half(&q, l.get(q.subject, minute), n)) {
 					l.hurry() // 提前上报，尽量不让后面的请求等
 				}
 			}
-			if !shared || n == 1 || !tight(qs, session, n) || l.confirm(ctx, qs, session) {
-				return &ticket{l: l, qs: qs, session: session}, b, nil
+			if !shared || n == 1 || !tight(qs, take, n) || l.confirm(ctx, qs, take) {
+				return &ticket{l: l, qs: qs, take: take, minute: minute}, b, nil
 			}
-			l.charge(qs, session, minute, -1)
+			l.charge(qs, take, minute, -1)
 			l.hurry()
 			clash = time.Now()
 			wake = clash.Add(rand.N(clashWait / 2)) //nolint:gosec // 错开重试
@@ -213,31 +224,30 @@ func (l *limiter) enter(ctx context.Context, qs []quota, session bool, gateways 
 }
 
 // charge 占用或退回名额。
-func (l *limiter) charge(qs []quota, session bool, minute, by int64) {
+func (l *limiter) charge(qs []quota, take counts, minute, by int64) {
 	for _, q := range qs {
 		c := l.get(q.subject, l.now().Unix()/60)
 		if c.minute == minute {
-			c.own.requests += by
+			c.own.requests += by * take.requests
+			c.own.images += by * take.images
 		}
-		c.own.inflight += by
-		if session {
-			c.own.sessions += by
-		}
+		c.own.inflight += by * take.inflight
+		c.own.sessions += by * take.sessions
 		c.dirty = true
 	}
 }
 
 // tight 判断有没有很小的上限：多放行一个，误差就超过允许的比例。
-func tight(qs []quota, session bool, n int64) bool {
-	small := func(limit int64) bool { return limit > 0 && limit < limitError*n }
+func tight(qs []quota, take counts, n int64) bool {
+	small := func(limit, by int64) bool { return limit > 0 && limit < limitError*n*by }
 	return slices.ContainsFunc(qs, func(q quota) bool {
-		return small(q.rpm) || small(q.inflight) || (session && small(q.sessions))
+		return small(q.rpm, take.requests) || small(q.inflight, take.inflight) || small(q.sessions, take.sessions) || small(q.ipm, take.images)
 	})
 }
 
 // confirm 等控制面收到这次占用，再看总数有没有超。每个网关都先占用再看，所以不会一起超限。
 // 等不到时返回假，退回后按本地份额重新判断。
-func (l *limiter) confirm(ctx context.Context, qs []quota, session bool) bool {
+func (l *limiter) confirm(ctx context.Context, qs []quota, take counts) bool {
 	need, end := l.seq+1, time.Now().Add(shareWait)
 	l.hurry()
 	for l.acked < need {
@@ -249,8 +259,9 @@ func (l *limiter) confirm(ctx context.Context, qs []quota, session bool) bool {
 	for _, q := range qs {
 		c := l.get(q.subject, l.now().Unix()/60)
 		o := c.elsewhere()
-		over := func(limit, own, others int64) bool { return limit > 0 && own+others > limit }
-		if over(q.rpm, c.own.requests, o.requests) || over(q.inflight, c.own.inflight, o.inflight) || (session && over(q.sessions, c.own.sessions, o.sessions)) {
+		over := func(limit, own, others, by int64) bool { return by > 0 && limit > 0 && own+others > limit }
+		if over(q.rpm, c.own.requests, o.requests, take.requests) || over(q.inflight, c.own.inflight, o.inflight, take.inflight) ||
+			over(q.sessions, c.own.sessions, o.sessions, take.sessions) || over(q.ipm, c.own.images, o.images, take.images) {
 			return false
 		}
 	}
@@ -277,10 +288,10 @@ func (l *limiter) wait(ctx context.Context, d time.Duration, early bool) {
 // half 判断没确认的计数是不是已经用掉半块。
 func (l *limiter) half(q *quota, c *counter, n int64) bool {
 	over := func(limit, own, acked int64) bool { return limit > 0 && 2*(own-acked) >= max(1, limit/limitError/n) }
-	return over(q.rpm, c.own.requests, c.acked.requests) || over(q.tpm, c.own.tokens, c.acked.tokens) || over(q.inflight, c.own.inflight, c.acked.inflight)
+	return over(q.rpm, c.own.requests, c.acked.requests) || over(q.tpm, c.own.tokens, c.acked.tokens) || over(q.inflight, c.own.inflight, c.acked.inflight) || over(q.ipm, c.own.images, c.acked.images)
 }
 
-func (l *limiter) check(qs []quota, session bool, n int64, shared bool, now time.Time) (verdict, budgets, *apiError) {
+func (l *limiter) check(qs []quota, take counts, n int64, shared bool, now time.Time) (verdict, budgets, *apiError) {
 	minute, reset := now.Unix()/60, 60-now.Unix()%60
 	worst, b := allow, budgets{}
 	var e *apiError
@@ -299,20 +310,21 @@ func (l *limiter) check(qs []quota, session bool, n int64, shared bool, now time
 		b.requests.tighten(share(q.rpm), c.own.requests+o.requests+1, reset)
 		b.tokens.tighten(share(q.tpm), c.own.tokens+o.tokens, reset)
 		type item struct {
-			limit, own, acked, others int64
-			code, what                string
-			retry                     int64
+			limit, own, acked, others, by int64
+			code, what                    string
+			retry                         int64
 		}
-		items := []item{
-			{q.rpm, c.own.requests, c.acked.requests, o.requests, "rate_limit_exceeded", "每分钟请求数", reset},
-			{q.tpm, c.own.tokens, c.acked.tokens, o.tokens, "rate_limit_exceeded", "每分钟 token 数", reset},
-			{q.inflight, c.own.inflight, c.acked.inflight, o.inflight, "max_inflight_exceeded", "在途请求数", 1},
-		}
-		if session {
-			items = append(items, item{q.sessions, c.own.sessions, c.acked.sessions, o.sessions, "max_sessions_exceeded", "实时会话数", 5})
-		}
-		for _, x := range items {
-			v := judge(x.limit, x.own, x.acked, x.others, n, shared)
+		for _, x := range []item{
+			{q.rpm, c.own.requests, c.acked.requests, o.requests, take.requests, "rate_limit_exceeded", "每分钟请求数", reset},
+			{q.tpm, c.own.tokens, c.acked.tokens, o.tokens, take.requests, "rate_limit_exceeded", "每分钟 token 数", reset}, // 结束时才计数，这里只看满了没有
+			{q.inflight, c.own.inflight, c.acked.inflight, o.inflight, take.inflight, "max_inflight_exceeded", "在途请求数", 1},
+			{q.sessions, c.own.sessions, c.acked.sessions, o.sessions, take.sessions, "max_sessions_exceeded", "实时会话数", 5},
+			{q.ipm, c.own.images, c.acked.images, o.images, take.images, "rate_limit_exceeded", "每分钟图片张数", reset},
+		} {
+			if x.by == 0 {
+				continue
+			}
+			v := judge(x.limit, x.own, x.acked, x.others, x.by, n, shared)
 			if v == deny && e == nil {
 				note := ""
 				if !shared && n > 1 {
@@ -320,6 +332,9 @@ func (l *limiter) check(qs []quota, session bool, n int64, shared bool, now time
 				}
 				e = &apiError{status: http.StatusTooManyRequests, typ: "rate_limit_error", code: x.code, retryAfter: strconv.FormatInt(x.retry, 10),
 					text: fmt.Sprintf("%s的%s已达上限 %d%s。请 %d 秒后重试，或让管理员调大上限", q.title, x.what, x.limit, note, x.retry)}
+				if x.by > x.limit { // 等多久都不会通过
+					e.retryAfter, e.text = "", fmt.Sprintf("一次要生成 %d 张图片，超过了%s%s的上限 %d。请减少张数，或让管理员调大上限", x.by, q.title, x.what, x.limit)
+				}
 			}
 			worst = max(worst, v)
 		}
@@ -335,17 +350,28 @@ func (t *ticket) done(tokens int64) {
 		defer l.mu.Unlock()
 		for _, q := range t.qs {
 			c := l.get(q.subject, l.now().Unix()/60)
-			c.own.inflight--
-			if t.session {
-				c.own.sessions--
-			}
+			c.own.inflight -= t.take.inflight
+			c.own.sessions -= t.take.sessions
 			c.own.tokens += tokens
 			c.dirty = true
 			// 名额空出来要尽快让其他网关知道，否则它们会误拒。
-			if t.session || q.inflight > 0 || (tokens > 0 && q.tpm > 0) {
+			if t.take.sessions > 0 || q.inflight > 0 || (tokens > 0 && q.tpm > 0) {
 				l.hurry()
 			}
 		}
+	})
+}
+
+// undo 退回占用的全部名额，用于请求没有成功时。只能代替 done 调用。
+func (t *ticket) undo() {
+	if len(t.qs) == 0 {
+		return
+	}
+	t.once.Do(func() {
+		t.l.mu.Lock()
+		defer t.l.mu.Unlock()
+		t.l.charge(t.qs, t.take, t.minute, -1)
+		t.l.hurry()
 	})
 }
 
@@ -371,7 +397,7 @@ func (l *limiter) report(s *pb.GatewayStats) bool {
 	for k, c := range l.counters {
 		c.roll(minute)
 		if c.dirty || l.full {
-			s.Limits = append(s.Limits, &pb.LimitCount{Subject: k, Minute: minute, Requests: c.own.requests, Tokens: c.own.tokens, Sessions: c.own.sessions, Inflight: c.own.inflight})
+			s.Limits = append(s.Limits, &pb.LimitCount{Subject: k, Minute: minute, Requests: c.own.requests, Tokens: c.own.tokens, Sessions: c.own.sessions, Inflight: c.own.inflight, Images: c.own.images})
 			c.dirty = false
 		} else if c.own == (counts{}) && c.elsewhere() == (counts{}) {
 			delete(l.counters, k)
@@ -396,14 +422,14 @@ func (l *limiter) receive(m *pb.LimitShare) {
 	minute := l.now().Unix() / 60
 	for _, x := range m.Others {
 		c := l.get(x.Subject, minute)
-		c.others, c.othersMinute = counts{x.Requests, x.Tokens, x.Sessions, x.Inflight}, x.Minute
+		c.others, c.othersMinute = counts{x.Requests, x.Tokens, x.Sessions, x.Inflight, x.Images}, x.Minute
 	}
 	if l.sent != nil && m.Seq == l.seq {
 		for _, x := range l.sent {
 			c := l.get(x.Subject, minute)
 			c.acked.sessions, c.acked.inflight = x.Sessions, x.Inflight
 			if x.Minute == minute {
-				c.acked.requests, c.acked.tokens = x.Requests, x.Tokens
+				c.acked.requests, c.acked.tokens, c.acked.images = x.Requests, x.Tokens, x.Images
 			}
 		}
 		l.sent, l.online, l.acked = nil, true, m.Seq

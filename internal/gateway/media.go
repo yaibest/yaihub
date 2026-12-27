@@ -18,7 +18,7 @@ import (
 // 除了下面这些已知的，任何以网址开头的值都要检查。漏列只会误拦，不会漏放。
 
 // plainKeys 的值是文字，引擎不会当成地址去访问。值是对象或数组里的对象时，里面照样检查。
-var plainKeys = set("text", "content", "input", "prompt", "suffix", "query", "documents", "texts", "instructions", "instruct", "instruction",
+var plainKeys = set("text", "content", "input", "prompt", "negative_prompt", "suffix", "query", "documents", "texts", "instructions", "instruct", "instruction",
 	"system", "ref_text", "reasoning", "reasoning_content", "thinking", "arguments", "output", "transcript", "refusal", "description", "name", "title",
 	"stop", "stop_sequences", "user", "guided_choice", "guided_regex", "guided_grammar", "model")
 
@@ -39,6 +39,22 @@ func (c *config) checkMedia(b []byte) *apiError {
 	m := &mediaCheck{b: b, allowed: c.media}
 	m.walk(0, "")
 	return m.bad
+}
+
+// checkField 检查表单的一个字段。值可以是地址，也可以是内嵌的 JSON。
+func (c *config) checkField(name string, v []byte) error {
+	if plainKeys[name] || opaqueKeys[name] {
+		return nil
+	}
+	if s := string(v); remote(s) && !allowedMedia(s, c.media) {
+		return mediaError(name, s)
+	}
+	if json.Valid(v) {
+		if e := c.checkMedia(v); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 type mediaCheck struct {

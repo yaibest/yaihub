@@ -34,7 +34,7 @@ const (
 	engineKey   = "ek"
 )
 
-var allPaths = []string{"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/rerank", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/realtime"}
+var allPaths = []string{"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/rerank", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/realtime", "/v1/images/generations", "/v1/images/edits"}
 
 // rig 是一个网关加若干假副本。
 type rig struct {

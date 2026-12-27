@@ -69,7 +69,7 @@ export function timeMarks(start: number, end: number, count: number): { at: numb
 export const shortHash = (text: string): string => (/^[0-9a-f]{12,}$/i.test(text) ? text.slice(0, 10) : text)
 
 const KINDS: Record<string, string> = {
-  chat: '对话', embedding: '向量', rerank: '重排', asr: '语音识别', tts: '语音合成',
+  chat: '对话', embedding: '向量', rerank: '重排', asr: '语音识别', tts: '语音合成', image: '图片生成',
 }
 export const kindLabel = (kind: string | undefined): string => (kind ? (KINDS[kind] ?? kind) : '未识别')
 

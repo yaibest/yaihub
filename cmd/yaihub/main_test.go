@@ -162,7 +162,7 @@ targets: [{ deployment: demo, weight: 100 }]
 	if !strings.HasPrefix(key, "sk-") && len(key) < 20 {
 		t.Fatalf("没有返回密钥：%q", key)
 	}
-	must(t, "", "project", "create", "asr", "--quota", "2", "--rpm", "60")
+	must(t, "", "project", "create", "asr", "--quota", "2", "--rpm", "60", "--ipm", "30")
 	must(t, "", "project", "set", "asr", "--description", "语音组")
 	wait("0 / 2", "project", "ls")
 	if out := must(t, "", "project", "ls"); !strings.Contains(out, "语音组") {

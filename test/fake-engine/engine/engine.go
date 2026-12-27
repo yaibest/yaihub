@@ -128,6 +128,8 @@ type request struct {
 	Voice         string          `json:"voice"`
 	Previous      string          `json:"previous_response_id"`
 	Store         *bool           `json:"store"`
+	N             int             `json:"n"`
+	Size          string          `json:"size"`
 }
 
 type streamOptions struct {
@@ -188,7 +190,12 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.cfg.OnRequest(r, body)
 	}
 	var q request
-	if r.URL.Path == "/v1/audio/transcriptions" {
+	if r.URL.Path == pathEdits {
+		if q, err = readEdit(r, body); err != nil {
+			fail(w, http.StatusUnprocessableEntity, "Unprocessable Entity", "", err.Error())
+			return
+		}
+	} else if r.URL.Path == "/v1/audio/transcriptions" {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			fail(w, http.StatusBadRequest, "BadRequestError", "", err.Error())
@@ -341,6 +348,8 @@ func (e *Engine) infer(w http.ResponseWriter, r *http.Request, q *request) {
 		reply(w, http.StatusOK, object{"text": "这是假引擎的识别结果。", "usage": object{"type": "duration", "seconds": 1}})
 	case "/v1/audio/speech":
 		e.speech(w, ctx)
+	case pathGenerations, pathEdits:
+		drawImages(w, q, now)
 	case "/v1/responses":
 		e.respond(w, ctx, q, id, now, in)
 	case "/v1/messages":

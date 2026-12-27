@@ -57,8 +57,8 @@ func (c *hubCache) put(key string, p api.HubPage) {
 
 // 平台的模型类型对应各上游的任务名，只取最常用的。能看图的对话模型在上游单独归一类。
 var hubTasks = map[api.ModelSource]map[string][]string{
-	api.SourceHuggingFace: {"chat": {"text-generation", "image-text-to-text"}, "embedding": {"feature-extraction"}, "rerank": {"text-ranking"}, "asr": {"automatic-speech-recognition"}, "tts": {"text-to-speech"}},
-	api.SourceModelScope:  {"chat": {"text-generation", "image-text-to-text"}, "embedding": {"feature-extraction"}, "rerank": {"text-ranking"}, "asr": {"auto-speech-recognition"}, "tts": {"text-to-speech"}},
+	api.SourceHuggingFace: {"chat": {"text-generation", "image-text-to-text"}, "embedding": {"feature-extraction"}, "rerank": {"text-ranking"}, "asr": {"automatic-speech-recognition"}, "tts": {"text-to-speech"}, "image": {"text-to-image", "image-to-image"}},
+	api.SourceModelScope:  {"chat": {"text-generation", "image-text-to-text"}, "embedding": {"feature-extraction"}, "rerank": {"text-ranking"}, "asr": {"auto-speech-recognition"}, "tts": {"text-to-speech"}, "image": {"text-to-image-synthesis", "image-to-image"}},
 }
 
 // visionTask 是上游给看图对话模型标的任务名。
@@ -89,7 +89,7 @@ func (s *Server) searchHub(ctx context.Context, q api.SearchHubParams) (api.HubP
 	case q.Source != api.SourceHuggingFace && q.Source != api.SourceModelScope:
 		return api.HubPage{}, invalid("source 应为 huggingface 或 modelscope")
 	case q.Type != "" && hubTasks[q.Source][q.Type] == nil:
-		return api.HubPage{}, invalid("type 应为 chat、embedding、rerank、asr 或 tts")
+		return api.HubPage{}, invalid("type 应为 chat、embedding、rerank、asr、tts 或 image")
 	case q.Page > hubMaxPage:
 		return api.HubPage{}, invalid("最多翻到第 %d 页，请换个更具体的词", hubMaxPage)
 	}
@@ -224,7 +224,7 @@ func (s *Server) searchMS(ctx context.Context, src source, q api.SearchHubParams
 	}
 	out := api.HubPage{Items: []api.HubModel{}, Total: d.Data.Total, More: int64(q.Page*size) < d.Data.Total && q.Page < hubMaxPage}
 	for _, m := range d.Data.Models {
-		gguf := false
+		gguf, pipeline := false, false
 		x := api.HubModel{Source: q.Source, Id: m.ID, Title: m.DisplayName, Description: m.Description, Downloads: m.Downloads, Likes: m.Likes, License: m.License, UpdatedAt: m.Modified, SizeBytes: m.Size, Params: m.Params, Gated: m.Gated}
 		for _, t := range m.Tasks {
 			if x.Type == "" {
@@ -235,6 +235,10 @@ func (s *Server) searchMS(ctx context.Context, src source, q api.SearchHubParams
 		for _, t := range m.Tags {
 			x.Safetensors = x.Safetensors || t == "library:safetensors"
 			gguf = gguf || t == "library:gguf"
+			pipeline = pipeline || t == "library:diffusers"
+		}
+		if x.Type == "image" && !pipeline {
+			x.Notice = notPipeline
 		}
 		if gguf && !x.Safetensors {
 			x.Fit = ggufFit
@@ -293,6 +297,9 @@ func (s *Server) searchHF(ctx context.Context, src source, q api.SearchHubParams
 	for _, m := range d[from:to] {
 		x := api.HubModel{Source: q.Source, Id: m.ID, Type: string(taskTypes[m.Pipeline]), Vision: m.Pipeline == visionTask, Downloads: m.Downloads, Likes: m.Likes, UpdatedAt: m.Modified, SizeBytes: m.Safetensors.Size, Params: m.Safetensors.Total, Safetensors: m.Safetensors.Total > 0}
 		x.Gated = m.Gated != nil && m.Gated != false
+		if x.Type == "image" && !slices.Contains(m.Tags, "diffusers") {
+			x.Notice = notPipeline
+		}
 		for _, t := range m.Tags {
 			if l, ok := strings.CutPrefix(t, "license:"); ok {
 				x.License = l
@@ -315,6 +322,9 @@ func hubFit(m *api.HubModel, cards []card) api.HubFit {
 	if m.Fit.State != "" {
 		return m.Fit
 	}
+	if m.Type == "image" {
+		return imageFit(m.SizeBytes, cards)
+	}
 	f := fit(m.SizeBytes, m.Vision, cards)
 	if least := m.Params * 2; f.State == api.FitNone && least > 0 && least < m.SizeBytes && fit(least, m.Vision, cards).State != api.FitNone {
 		return api.HubFit{State: api.FitUnknown, Text: "仓库里可能有几份重复的权重，点开后按权重细算"}
@@ -328,7 +338,7 @@ func (s *Server) fitAll(w *World, items []api.HubModel) {
 	for i := range items {
 		m := &items[i]
 		m.Fit = hubFit(m, cards)
-		if m.Type == "" || m.Type == "chat" {
+		if m.Type == "" || m.Type == "chat" || m.Type == "image" {
 			if r := catalog.MatchRecipe(s.recipes, m.Id, ""); r != nil {
 				m.Recipe = r.Title
 			}

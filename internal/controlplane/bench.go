@@ -428,6 +428,9 @@ func (s *Server) benchService(ctx context.Context, w *World, in *api.BenchmarkIn
 
 // fillBenchmark 补上默认值并校验。
 func fillBenchmark(in *api.BenchmarkInput, kind string) error {
+	if kind == "image" {
+		return invalid("图片生成模型还不能压测和自动调优。可以在体验页看单张用时")
+	}
 	speech := kind == "asr" || kind == "tts"
 	switch in.Mode {
 	case api.BenchAuto:

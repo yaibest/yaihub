@@ -17,7 +17,7 @@ import { WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
 const LIMITS = [
-  ['rpm', '每分钟请求数'], ['tpm', '每分钟 token 数'], ['maxInflight', '在途请求数'], ['maxSessions', '实时会话数'],
+  ['rpm', '每分钟请求数'], ['tpm', '每分钟 token 数'], ['ipm', '每分钟图片张数'], ['maxInflight', '在途请求数'], ['maxSessions', '实时会话数'],
 ] as const satisfies readonly (readonly [keyof Limits, string])[]
 
 export const limitsText = (limits: Limits | undefined): string =>

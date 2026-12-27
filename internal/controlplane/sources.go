@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -101,8 +102,15 @@ type modelInfo struct {
 	Revision string
 	Task     string
 	Arch     string
+	weights
+}
+
+// weights 是由文件列表看出来的权重情况。
+type weights struct {
 	Size     int64
-	GGUF     bool // 只有 GGUF 权重
+	Denoiser int64 // 组件式仓库里反复计算的生成部分
+	GGUF     bool  // 只有 GGUF 权重
+	Pipeline bool  // 由几个组件组成，见 wire.PipelineIndex
 }
 
 func escapeRepo(id string) string {
@@ -144,7 +152,7 @@ func (s *Server) lookup(ctx context.Context, src source, ref api.ModelRef) (mode
 	for _, f := range d.Siblings {
 		files[f.Name] = f.Size
 	}
-	out.Size, out.GGUF = weightSize(files)
+	out.weights = weightSize(files)
 	return out, nil
 }
 
@@ -207,41 +215,47 @@ func (s *Server) lookupMS(ctx context.Context, src source, ref api.ModelRef) (mo
 		for _, f := range l.Data.Files {
 			files[f.Path] = f.Size
 		}
-		if size, gguf := weightSize(files); size > 0 || gguf {
-			out.Size, out.GGUF = size, gguf
+		if x := weightSize(files); x.Size > 0 || x.GGUF {
+			out.weights = x
 		}
 	}
 	return out, nil
 }
 
-// 同一份权重的其他精度，例如 model.fp32-00001-of-00002.safetensors。
-var variantRe = regexp.MustCompile(`\.(fp16|bf16|fp32)[-.]`)
-
 // weightSize 估算权重大小：有 safetensors 时只算它，避免把重复的格式和精度算两遍。
 // 子目录里自带 config.json 的是模型的另一个组件，例如语音合成的 speech_tokenizer/，要一起加载。
 // 下载时跳过的目录不算，例如 gpt-oss 的 original/ 也带 config.json，里面是同一份权重。
 // 只有 GGUF 时大小是 0：里面通常是多种量化，加起来没有意义。
-func weightSize(files map[string]int64) (size int64, gguf bool) {
+func weightSize(files map[string]int64) (w weights) {
 	var st, variant, other int64
+	twice := wire.PipelineDuplicates(slices.Collect(maps.Keys(files)))
+	w.Pipeline = twice != nil
 	for n, sz := range files {
+		if twice[n] {
+			continue
+		}
 		if top, _, nested := strings.Cut(n, "/"); nested && slices.Contains(wire.DuplicateWeightDirs, top) {
 			continue
 		}
 		switch {
 		case strings.HasSuffix(n, ".safetensors") && (path.Dir(n) == "." || files[path.Dir(n)+"/config.json"] > 0):
-			if variantRe.MatchString(n) {
+			if wire.VariantRe.MatchString(n) {
 				variant += sz
 			} else {
 				st += sz
 			}
+			if d := path.Dir(n); w.Pipeline && (strings.HasPrefix(d, "transformer") || strings.HasPrefix(d, "unet")) {
+				w.Denoiser += sz
+			}
 		case strings.HasSuffix(n, ".safetensors"), strings.HasSuffix(n, ".bin"), strings.HasSuffix(n, ".pt"), strings.HasSuffix(n, ".pth"):
 			other += sz
 		case strings.HasSuffix(n, ".gguf"):
-			gguf = true
+			w.GGUF = true
 		}
 	}
-	size = cmp.Or(st, variant, other)
-	return size, gguf && size == 0
+	w.Size = cmp.Or(st, variant, other)
+	w.GGUF = w.GGUF && w.Size == 0
+	return w
 }
 
 // pinModel 固定模型版本。已经是提交哈希时不需要联网。
@@ -411,12 +425,16 @@ func (s *Server) imageDigest(ctx context.Context, image string, env api.EnvSetti
 
 // ---------- 模型识别 ----------
 
+// notPipeline 用在搜索结果和部署前的提示里。
+const notPipeline = "多半是给 ComfyUI 等工具用的单个文件，或只是 LoRA，可能不能直接部署"
+
 var taskTypes = map[string]api.ModelHintsType{
 	"text-generation": "chat", "image-text-to-text": "chat", "any-to-any": "chat", "audio-text-to-text": "chat", "video-text-to-text": "chat",
 	"feature-extraction": "embedding", "sentence-similarity": "embedding", "sentence-embedding": "embedding",
 	"text-ranking": "rerank", "text-classification": "rerank",
 	"automatic-speech-recognition": "asr", "auto-speech-recognition": "asr",
 	"text-to-speech": "tts", "text-to-audio": "tts",
+	"text-to-image": "image", "text-to-image-synthesis": "image", "image-to-image": "image", "image-text-to-image": "image",
 }
 
 // identify 读取模型元数据。只用于提示和预填，任何一步失败都不影响部署。
@@ -428,6 +446,7 @@ func (s *Server) identify(ctx context.Context, ref api.ModelRef, env api.EnvSett
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	file := ""
 	if ref.Source != api.SourceLocal && ref.Source != api.SourceImported {
 		src, err := s.modelSource(ctx, ref, env)
 		if err != nil {
@@ -437,27 +456,35 @@ func (s *Server) identify(ctx context.Context, ref api.ModelRef, env api.EnvSett
 		if err != nil {
 			return fail(explainSource(ref, src, err))
 		}
-		h.Revision, h.Architecture, h.SizeBytes, h.Type = info.Revision, info.Arch, info.Size, taskTypes[info.Task]
+		h.Revision, h.Architecture, h.SizeBytes, h.DenoiserBytes, h.Type = info.Revision, info.Arch, info.Size, info.Denoiser, taskTypes[info.Task]
+		file = "config.json"
+		if info.Pipeline {
+			file = wire.PipelineIndex
+		} else if h.Type == "image" {
+			h.Warnings = append(h.Warnings, "仓库里没有 "+wire.PipelineIndex+"："+notPipeline)
+		}
 		if info.GGUF {
 			h.Warnings = append(h.Warnings, "这个仓库只有 GGUF 权重，通常放着多种量化，算不出要用多少显存。建议换成 safetensors 权重的仓库")
 		}
 		ref.Revision = info.Revision
 	}
-	raw, err := s.modelConfig(ctx, ref, env, node)
+	raw, err := s.modelConfig(ctx, ref, file, env, node)
 	switch {
 	case err == nil:
+	case h.Type == "image" && file != wire.PipelineIndex:
+		return h // 上面已经说明了
 	case ref.Source == api.SourceLocal, ref.Source == api.SourceImported:
 		return fail(err)
 	default:
-		h.Warnings = append(h.Warnings, "读不到 config.json，无法核对架构和注意力头数。仍可以继续部署")
+		h.Warnings = append(h.Warnings, "读不到 "+file+"，无法核对架构和注意力头数。仍可以继续部署")
 		return h
 	}
 	readConfig(raw, &h)
 	return h
 }
 
-// modelConfig 读模型的 config.json。上游仓库的 ref 要写明版本。
-func (s *Server) modelConfig(ctx context.Context, ref api.ModelRef, env api.EnvSettings, node string) (json.RawMessage, error) {
+// modelConfig 读模型的配置文件。上游仓库的 ref 要写明版本；本地和导入的模型不看 file，由节点挑。
+func (s *Server) modelConfig(ctx context.Context, ref api.ModelRef, file string, env api.EnvSettings, node string) (json.RawMessage, error) {
 	if ref.Source == api.SourceLocal || ref.Source == api.SourceImported {
 		return s.nodes.readModelMeta(ctx, ref, node)
 	}
@@ -465,7 +492,7 @@ func (s *Server) modelConfig(ctx context.Context, ref api.ModelRef, env api.EnvS
 	if err != nil {
 		return nil, err
 	}
-	p := "/" + escapeRepo(ref.Id) + "/resolve/" + url.PathEscape(ref.Revision) + "/config.json"
+	p := "/" + escapeRepo(ref.Id) + "/resolve/" + url.PathEscape(ref.Revision) + "/" + file
 	if ref.Source == api.SourceModelScope {
 		p = "/models" + p
 	}
@@ -478,7 +505,7 @@ func (s *Server) modelConfig(ctx context.Context, ref api.ModelRef, env api.EnvS
 func (s *Server) seesImages(ctx context.Context, ref api.ModelRef, env api.EnvSettings) *bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	raw, err := s.modelConfig(ctx, ref, env, "")
+	raw, err := s.modelConfig(ctx, ref, "config.json", env, "")
 	if err != nil {
 		return nil
 	}
@@ -546,9 +573,17 @@ func readConfig(raw []byte, h *api.ModelHints) {
 		Dtype      string         `json:"dtype"`
 		TorchDtype string         `json:"torch_dtype"` // 旧名字
 		Auto       map[string]any `json:"auto_map"`    // 指向仓库里的 .py 文件
+		Pipeline   string         `json:"_class_name"` // 组件式仓库的 model_index.json 才有
 	}
 	if json.Unmarshal(raw, &c) != nil {
 		h.Warnings = append(h.Warnings, "config.json 不是合法的 JSON")
+		return
+	}
+	if c.Pipeline != "" {
+		h.Architecture = c.Pipeline
+		if h.Type == "" && strings.Contains(strings.ToLower(c.Pipeline), "image") {
+			h.Type = "image"
+		}
 		return
 	}
 	h.Dtype = cmp.Or(c.Dtype, c.TorchDtype)
@@ -586,9 +621,10 @@ func readConfig(raw []byte, h *api.ModelHints) {
 	}
 }
 
-// suggestDevices 按权重大小和现有的卡估算每副本需要几张卡，取 2 的幂。
-func suggestDevices(size int64, w *World) int {
-	if size <= 0 {
+// suggestDevices 按权重大小和现有的卡估算每副本需要几张卡，取 2 的幂。图片模型不拆到几张卡上，不估。
+func suggestDevices(h *api.ModelHints, w *World) int {
+	size := h.SizeBytes
+	if size <= 0 || h.Type == "image" {
 		return 0
 	}
 	count := map[int64]int{}
@@ -626,7 +662,7 @@ func modelHints(h api.ModelHints, ev *api.EngineVersionSpec, l catalog.Layout, w
 	if h.AttentionHeads > 0 && h.AttentionHeads%l.TP != 0 {
 		out = append(out, api.Hint{Level: api.LevelWarn, Message: fmt.Sprintf("模型有 %d 个注意力头，不能被张量并行度 %d 整除，大概率启动失败", h.AttentionHeads, l.TP)})
 	}
-	if n := suggestDevices(h.SizeBytes, w); n > l.Devices() {
+	if n := suggestDevices(&h, w); n > l.Devices() {
 		out = append(out, api.Hint{Level: api.LevelWarn, Message: fmt.Sprintf("模型权重约 %.0f GB，按现有加速卡估算每副本需要 %d 张，当前配置是 %d 张，可能显存不足", float64(h.SizeBytes)/1e9, n, l.Devices())})
 	}
 	return out

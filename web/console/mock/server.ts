@@ -38,6 +38,9 @@ const csv = (rows: readonly object[]) => {
 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** 一张简单的渐变图，代替引擎画的图。 */
+const picture = (i: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><defs><linearGradient id="g"><stop stop-color="hsl(${200 + i * 50} 70% 60%)"/><stop offset="1" stop-color="hsl(${260 + i * 50} 70% 35%)"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/><circle cx="${170 + i * 50}" cy="200" r="70" fill="white" opacity=".8"/></svg>`
+
 function wavTone(): Uint8Array<ArrayBuffer> {
   const rate = 16000
   const samples = rate * 2
@@ -173,14 +176,14 @@ export function createMock(options: { delay?: number } = {}): Mock {
   function usage(query: URLSearchParams): UsageRow[] {
     const size = query.get('step') === 'day' ? 86400_000 : 3600_000
     const since = Date.parse(query.get('since') ?? '') || Date.now() - 86400_000
-    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200]] as const
+    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k1', '客服系统', 'image', 12]] as const
     const rows: UsageRow[] = []
     for (let t = Math.ceil(since / size) * size; t < Date.now(); t += size) {
       for (const [key, keyName, service, base] of pairs) {
         const project = service === 'asr' ? 'speech' : 'default'
         if ((query.get('key') ?? key) !== key || (query.get('service') ?? service) !== service || (query.get('project') ?? project) !== project) continue
         const requests = Math.round((base * (size / 3600_000)) * (0.6 + 0.4 * Math.sin((t / 86400_000) * 2 * Math.PI - 1)))
-        rows.push({ project, time: new Date(t).toISOString(), key, keyName, service, requests, inputTokens: requests * 1840, outputTokens: service === 'embed' ? 0 : requests * 310, errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400 })
+        rows.push({ project, time: new Date(t).toISOString(), key, keyName, service, requests, ...(service === 'image' ? { inputTokens: 0, outputTokens: 0, images: requests * 2 } : { inputTokens: requests * 1840, outputTokens: service === 'embed' ? 0 : requests * 310 }), errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400 })
       }
     }
     return rows
@@ -206,7 +209,8 @@ export function createMock(options: { delay?: number } = {}): Mock {
 
   async function playground(path: string, req: Request): Promise<Response> {
     const isForm = req.headers.get('Content-Type')?.startsWith('multipart/')
-    const model = isForm ? String((await req.formData()).get('model')) : ((await req.clone().json()) as { model: string }).model
+    const input = (isForm ? Object.fromEntries((await req.formData()).entries()) : await req.clone().json()) as { model: string; n?: number | string; size?: string }
+    const { model } = input
     const s = find(state.services, (x) => x.name === model, `服务 ${model}`)
     const target = s.spec.targets[0]?.deployment ?? ''
     const replica = state.replicas.find((r) => r.deployment === target && r.state === 'running')
@@ -214,6 +218,10 @@ export function createMock(options: { delay?: number } = {}): Mock {
     const headers = { 'X-Yaihub-Replica': `${target}/${replica.index}` }
     if (path === 'v1/audio/transcriptions') return json({ text: '各位同事下午好，今天我们主要讨论下季度的推理集群扩容计划。' }, 200, headers)
     if (path === 'v1/audio/speech') return new Response(wavTone(), { headers: { 'Content-Type': 'audio/wav', ...headers } })
+    if (path === 'v1/images/generations' || path === 'v1/images/edits') {
+      await sleep(options.delay ? 1500 : 0)
+      return json({ created: 0, data: Array.from({ length: Number(input.n ?? 1) }, (_, i) => ({ b64_json: btoa(picture(i)), url: null })), output_format: 'svg+xml', size: input.size ?? '1024x1024' }, 200, headers)
+    }
     if (path !== 'v1/chat/completions') throw new Fail(404, 'not_found', '这个接口没有开放。')
     const answer = '长城是中国古代修建的大型军事防御工程，东起山海关，西至嘉峪关。\n它最早的部分始建于春秋战国时期，明代进行了大规模修筑。\n如今它是世界文化遗产。'
     const stream = new ReadableStream<Uint8Array>({
