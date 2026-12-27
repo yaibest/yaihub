@@ -141,11 +141,15 @@ func (m *member) attempt(ctx context.Context, existing string, skip map[int]bool
 		return stopped
 	}
 	defer unlock()
+	release := func() {}
+	defer func() { release() }()
 	var id string
 	if f := m.inPhase(ctx, api.PhaseCreate, catalog.SourceContainer, phaseTimeout[api.PhaseCreate], func(c context.Context) (err error) {
 		if err = m.fitFree(c, &in); err != nil {
 			return err
 		}
+		in.Member = m.desired()
+		release = sync.OnceFunc(m.useEngineCache(&in))
 		id, err = m.create(c, &in, skip)
 		return err
 	}); f != nil {
@@ -155,9 +159,11 @@ func (m *member) attempt(ctx context.Context, existing string, skip map[int]bool
 		return stopped
 	}
 	if f := m.waitReady(ctx, id, time.Now()); f != nil || ctx.Err() != nil {
+		m.dropCache = f != nil && len(in.CacheMounts) > 0
 		return orStopped(f)
 	}
 	unlock()
+	release()
 	return m.serve(ctx, id, began)
 }
 

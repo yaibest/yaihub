@@ -46,7 +46,7 @@ func testAgent(t *testing.T) *Agent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Agent{opt: Options{NoFirewall: true}, d: d, st: st, models: m, fw: &firewall{disable: true}, wakeCh: make(chan struct{}, 1), statusCh: make(chan struct{}, 1), members: map[memberKey]*member{}, starting: map[string]memberKey{}, ownAddr: "127.0.0.1"}
+	return &Agent{opt: Options{NoFirewall: true}, d: d, st: st, models: m, fw: &firewall{disable: true}, wakeCh: make(chan struct{}, 1), statusCh: make(chan struct{}, 1), members: map[memberKey]*member{}, starting: map[string]memberKey{}, caching: map[string]bool{}, ownAddr: "127.0.0.1"}
 }
 
 func TestCommConfig(t *testing.T) {

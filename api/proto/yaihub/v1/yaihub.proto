@@ -208,6 +208,7 @@ message DesiredMember {
   string master_address = 14;
   int32 dist_port = 15;           // 多成员时由控制面统一指定；0 表示由节点代理分配
   repeated string peers = 16;     // 其他成员的数据面地址，分布式端口只对它们放行
+  string project = 17;            // 编译缓存按项目分开
 }
 message ModelTask {
   string model_id = 1;

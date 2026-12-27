@@ -58,6 +58,8 @@ type member struct {
 	stall     stallWatch
 	held      []string // 正在使用的模型和适配器缓存
 
+	dropCache bool // 上次带着编译缓存启动失败，下次先清空它；只由启动流程读写
+
 	// unlock 释放同一张卡的启动锁；接管还没就绪的容器时，由调和循环提前加锁。
 	unlock func()
 }

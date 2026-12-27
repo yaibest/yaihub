@@ -530,7 +530,7 @@ func (s *Server) buildManifests(ctx context.Context, w *World, models *modelPlan
 				m.Members = append(m.Members, &pb.DesiredMember{
 					Deployment: r.Deployment, Revision: int32(r.Revision), ReplicaId: r.ID, ReplicaIndex: int32(r.Index), Rank: int32(x.Rank), Size: int32(len(r.Members)), //nolint:gosec // 都是很小的编号
 					Generation: int32(r.Generation), Devices: x.Devices, SpecJson: store.JSON(rev.Spec), EngineJson: store.JSON(rev.Engine), //nolint:gosec // 同上
-					Image: rev.Image, SettingsJson: store.JSON(denv), Start: mayStart(r, x), MasterAddress: master, DistPort: int32(r.DistPort), Peers: peers}) //nolint:gosec // 端口号
+					Image: rev.Image, SettingsJson: store.JSON(denv), Start: mayStart(r, x), MasterAddress: master, DistPort: int32(r.DistPort), Peers: peers, Project: d.Project}) //nolint:gosec // 端口号
 			}
 			refs = append(append(refs, specSecrets(&rev.Spec)...), secretRefs(denv)...)
 		}

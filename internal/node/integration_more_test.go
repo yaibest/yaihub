@@ -803,6 +803,12 @@ func TestIntegrationDownload(t *testing.T) {
 	d.SpecJson = toJSON(api.DeploymentSpec{Engine: "fake/v1", Model: ref})
 	same := n.desired("r2", 1, nil)
 	same.SettingsJson, same.SpecJson = d.SettingsJson, d.SpecJson
+	var ev api.EngineVersionSpec
+	if err := json.Unmarshal(d.EngineJson, &ev); err != nil {
+		t.Fatal(err)
+	}
+	ev.CacheDirs = []string{"/root/.cache/x"}
+	d.EngineJson = toJSON(ev)
 	n.cp.apply(members(d, same))
 	progress := func() float64 {
 		m := n.cp.member("r1")
@@ -838,6 +844,27 @@ func TestIntegrationDownload(t *testing.T) {
 		defer n.cp.mu.Unlock()
 		return len(n.cp.caches) == 1 && n.cp.caches[0].State == api.CacheComplete
 	})
+	// 编译缓存：引擎换新后挂的还是同一个目录，里面的东西还在。
+	const source = `{{range .Mounts}}{{if eq .Destination "/root/.cache/x"}}{{.Source}} {{.RW}}{{end}}{{end}}`
+	old := n.only("r1")
+	dir := n.inspect(old, source)
+	if other := n.inspect(n.only("r2"), source); dir == "" {
+		dir = other
+	} else if other != "" {
+		t.Errorf("两个副本同时启动，只能有一个用缓存：%q、%q", dir, other)
+	}
+	if !strings.HasPrefix(dir, "/var/lib/yaihub/engine-cache/"+wire.ModelID(ref)+"/") || !strings.HasSuffix(dir, " true") {
+		t.Fatalf("没有挂上可写的编译缓存：%q", dir)
+	}
+	n.sh("touch " + strings.TrimSuffix(dir, " true") + "/kept")
+	d.Generation++
+	n.cp.apply(members(d, same))
+	eventually(t, 60*time.Second, "换成新容器", func() bool { c := n.containers("r1"); return len(c) == 1 && c[0] != old })
+	n.waitState("r1", wire.MemberRunning, 60*time.Second)
+	if again := n.inspect(n.only("r1"), source); again != dir {
+		t.Errorf("换新后没有用同一个目录：%q，原来是 %q", again, dir)
+	}
+	n.sh("test -e " + strings.TrimSuffix(dir, " true") + "/kept")
 }
 
 // 从真实的 Hugging Face 和 ModelScope 各下载一个小模型。需要外网和完整镜像，默认跳过。

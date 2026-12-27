@@ -1924,6 +1924,7 @@ type DesiredMember struct {
 	MasterAddress string                 `protobuf:"bytes,14,opt,name=master_address,json=masterAddress,proto3" json:"master_address,omitempty"`
 	DistPort      int32                  `protobuf:"varint,15,opt,name=dist_port,json=distPort,proto3" json:"dist_port,omitempty"` // 多成员时由控制面统一指定；0 表示由节点代理分配
 	Peers         []string               `protobuf:"bytes,16,rep,name=peers,proto3" json:"peers,omitempty"`                        // 其他成员的数据面地址，分布式端口只对它们放行
+	Project       string                 `protobuf:"bytes,17,opt,name=project,proto3" json:"project,omitempty"`                    // 编译缓存按项目分开
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2068,6 +2069,13 @@ func (x *DesiredMember) GetPeers() []string {
 		return x.Peers
 	}
 	return nil
+}
+
+func (x *DesiredMember) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
 }
 
 type ModelTask struct {
@@ -4351,7 +4359,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1a\n" +
 	"\bregistry\x18\x03 \x01(\tR\bregistry\x12\x1a\n" +
-	"\busername\x18\x04 \x01(\tR\busername\"\xda\x03\n" +
+	"\busername\x18\x04 \x01(\tR\busername\"\xf4\x03\n" +
 	"\rDesiredMember\x12\x1e\n" +
 	"\n" +
 	"deployment\x18\x01 \x01(\tR\n" +
@@ -4375,7 +4383,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x05start\x18\r \x01(\bR\x05start\x12%\n" +
 	"\x0emaster_address\x18\x0e \x01(\tR\rmasterAddress\x12\x1b\n" +
 	"\tdist_port\x18\x0f \x01(\x05R\bdistPort\x12\x14\n" +
-	"\x05peers\x18\x10 \x03(\tR\x05peers\"z\n" +
+	"\x05peers\x18\x10 \x03(\tR\x05peers\x12\x18\n" +
+	"\aproject\x18\x11 \x01(\tR\aproject\"z\n" +
 	"\tModelTask\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x1d\n" +
 	"\n" +

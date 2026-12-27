@@ -542,13 +542,16 @@ func (c *configFields) kvBytes() int64 {
 func readConfig(raw []byte, h *api.ModelHints) {
 	var c struct {
 		configFields
-		Text configFields   `json:"text_config"`
-		Auto map[string]any `json:"auto_map"` // 指向仓库里的 .py 文件
+		Text       configFields   `json:"text_config"`
+		Dtype      string         `json:"dtype"`
+		TorchDtype string         `json:"torch_dtype"` // 旧名字
+		Auto       map[string]any `json:"auto_map"`    // 指向仓库里的 .py 文件
 	}
 	if json.Unmarshal(raw, &c) != nil {
 		h.Warnings = append(h.Warnings, "config.json 不是合法的 JSON")
 		return
 	}
+	h.Dtype = cmp.Or(c.Dtype, c.TorchDtype)
 	vision := hasVision(raw, 2)
 	h.Vision = &vision
 	if h.RemoteCode = len(c.Auto) > 0; h.RemoteCode {

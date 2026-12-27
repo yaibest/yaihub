@@ -99,6 +99,7 @@ memory_budget_args:
 env:
   VLLM_DP_MASTER_PORT: "{{dist_port}}"
   VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"   # 网关只检查请求里写的域名，不让引擎再跳转到别处
+cache_dirs: [/root/.cache/vllm/torch_compile_cache]   # torch.compile 的结果；读到坏的会自己重新编译
 shm_size: 16Gi
 progress_markers:
   loading_weights: "Loading (safetensors|pt) checkpoint shards|Starting to load model"
