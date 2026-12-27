@@ -8,7 +8,9 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -198,6 +200,15 @@ func ParseEngineVersion(data []byte) (*api.EngineVersionSpec, error) {
 		}
 		if v.Form[VoiceName] == "" || v.Form[VoiceAudio] == "" {
 			return nil, bad("voices", "form 里 name 和 audio 必填")
+		}
+	}
+	for i, d := range ev.CacheDirs {
+		// 挂载点会盖住镜像里原有的内容，所以不能是根目录或平台自己用的目录。
+		if !path.IsAbs(d) || path.Clean(d) != d || strings.Count(d, "/") < 2 || strings.HasPrefix(d, "/adapters/") || strings.HasPrefix(d, "/model/") {
+			return nil, bad("cache_dirs", "应为容器里的绝对路径，至少两层，例如 /root/.cache/vllm：%q", d)
+		}
+		if slices.Contains(ev.CacheDirs[:i], d) {
+			return nil, bad("cache_dirs", "%q 写了两遍", d)
 		}
 	}
 	if ev.ShmSize != "" {

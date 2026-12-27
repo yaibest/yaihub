@@ -1951,15 +1951,18 @@ type EngineVersionSpec struct {
 	Aliases  map[string][]string `json:"aliases,omitempty,omitzero"`
 
 	// Architectures 已知支持的模型架构，只用于提示
-	Architectures []string          `json:"architectures,omitempty,omitzero"`
-	Args          []string          `json:"args,omitempty,omitzero"`
-	Command       []string          `json:"command,omitempty,omitzero"`
-	Description   string            `json:"description,omitempty,omitzero"`
-	Devices       []string          `json:"devices,omitempty,omitzero"`
-	Endpoints     []string          `json:"endpoints,omitempty,omitzero"`
-	Engine        string            `json:"engine"`
-	Env           map[string]string `json:"env,omitempty,omitzero"`
-	Image         string            `json:"image"`
+	Architectures []string `json:"architectures,omitempty,omitzero"`
+	Args          []string `json:"args,omitempty,omitzero"`
+
+	// CacheDirs 容器里存放编译结果的目录，重启时保留
+	CacheDirs   []string          `json:"cache_dirs,omitempty,omitzero"`
+	Command     []string          `json:"command,omitempty,omitzero"`
+	Description string            `json:"description,omitempty,omitzero"`
+	Devices     []string          `json:"devices,omitempty,omitzero"`
+	Endpoints   []string          `json:"endpoints,omitempty,omitzero"`
+	Engine      string            `json:"engine"`
+	Env         map[string]string `json:"env,omitempty,omitzero"`
+	Image       string            `json:"image"`
 
 	// Import 怎样认出这个引擎的启动命令，用来从命令导入；不写时只能按镜像名认
 	Import           *EngineImport     `json:"import,omitempty"`
@@ -2467,6 +2470,9 @@ type ModelHints struct {
 	Architecture   string `json:"architecture,omitempty,omitzero"`
 	AttentionHeads int    `json:"attentionHeads,omitempty,omitzero"`
 	ContextLength  int    `json:"contextLength,omitempty,omitzero"`
+
+	// Dtype config.json 写的权重精度，例如 float32
+	Dtype string `json:"dtype,omitempty,omitzero"`
 
 	// KvBytesPerToken 每个 token 占多少 KV 缓存；结构特殊、算不准时没有
 	KvBytesPerToken int64 `json:"kvBytesPerToken,omitempty,omitzero"`

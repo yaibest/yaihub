@@ -44,14 +44,15 @@ type Input struct {
 	Settings *api.EnvSettings
 	Secrets  map[string]*pb.SecretValue
 
-	Image     string            // 实际使用的镜像：已改写，或是派生镜像
-	Base      string            // 派生镜像的基础镜像，只用于说明
-	ModelPath string            // 主机上的模型目录
-	Adapters  map[string]string // LoRA 适配器名 → 主机上的目录
-	Address   string            // 数据面地址
-	Port      int
-	DistPort  int
-	EngineKey string
+	Image       string            // 实际使用的镜像：已改写，或是派生镜像
+	Base        string            // 派生镜像的基础镜像，只用于说明
+	ModelPath   string            // 主机上的模型目录
+	Adapters    map[string]string // LoRA 适配器名 → 主机上的目录
+	CacheMounts []CacheMount      // 编译缓存，可写
+	Address     string            // 数据面地址
+	Port        int
+	DistPort    int
+	EngineKey   string
 
 	Allocation *plugin.Allocation
 	UseCDI     bool   // Docker 能识别 Allocation 里的 CDI 名字
@@ -64,6 +65,19 @@ type Input struct {
 	CAFile             string // 主机上的证书包，空表示没有配置
 	Memory             int64  // 部署没有指定内存上限时的默认值，0 表示不限
 	Epoch              uint64
+}
+
+// CacheMount 是一个可写的编译缓存目录。
+type CacheMount struct{ Host, Container string }
+
+// CacheKey 决定哪些成员能共用编译缓存：同一个项目、同一个镜像、同样的加速卡和驱动。
+// 缓存里是引擎会直接加载的程序，所以不跨项目。旧控制面不下发项目，这时按部署分开。
+func CacheKey(m *pb.DesiredMember, image, devices string) string {
+	scope := "project\n" + m.Project
+	if m.Project == "" {
+		scope = "deployment\n" + m.Deployment
+	}
+	return wire.HashKey(scope + "\n" + image + "\n" + devices)[:16]
 }
 
 // Container 是容器的创建参数，以及哪些值不能显示。
@@ -184,6 +198,9 @@ func Build(in Input) (*Container, error) {
 			return nil, fmt.Errorf("LoRA 适配器 %s 还没有准备好", x.Name)
 		}
 		bind(dir, catalog.AdapterMount(x.Name))
+	}
+	for _, x := range in.CacheMounts {
+		h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeBind, Source: x.Host, Target: x.Container})
 	}
 	if in.CAFile != "" {
 		bind(in.CAFile, CAMount)
@@ -367,7 +384,7 @@ func quote(s string) string {
 
 // Preview 生成部署预览用的等价命令和派生镜像的构建文件。
 // member 与下发给节点代理的相同；settings 是该节点对这个部署生效的配置。
-// 端口、引擎密钥和加速卡的注入方式要到启动时才确定，这里用示例值：端口取区间的第一个，加速卡直接写 UUID。
+// 端口、引擎密钥和加速卡的注入方式要到启动时才确定，这里用示例值：端口取区间的第一个，加速卡直接写 UUID，编译缓存的目录名也是示例。
 // 共享一张卡时要给出这张卡的显存 deviceMemory，才能换算出显存参数。
 func Preview(member *pb.DesiredMember, spec *api.DeploymentSpec, engine *api.EngineVersionSpec, settings *api.EnvSettings, address string, deviceMemory ...int64) (command, dockerfile string, err error) {
 	image, err := RewriteImage(member.Image, settings.ImageRewrites)
@@ -412,6 +429,11 @@ func Preview(member *pb.DesiredMember, spec *api.DeploymentSpec, engine *api.Eng
 	in.ModelPath, in.Adapters = dir(spec.Model), map[string]string{}
 	for _, a := range spec.Adapters {
 		in.Adapters[a.Name] = dir(a.Model)
+	}
+	if id := wire.ModelID(spec.Model); id != "" {
+		for i, to := range engine.CacheDirs {
+			in.CacheMounts = append(in.CacheMounts, CacheMount{path.Join("/var/lib/yaihub/engine-cache", id, CacheKey(member, in.Image, ""), strconv.Itoa(i)), to})
+		}
 	}
 	if len(member.Devices) > 0 {
 		in.Allocation = &plugin.Allocation{CDI: member.Devices}

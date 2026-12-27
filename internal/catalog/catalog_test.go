@@ -28,15 +28,17 @@ devices: [nvidia]
 
 func TestParseErrorsNameTheLine(t *testing.T) {
 	cases := map[string]struct{ from, to, want string }{
-		"未知字段":  {"image: a/b:1", "image: a/b:1\nimagee: x", "第 5 行，imagee：未知字段"},
-		"未知占位符": {"{{port}}", "{{prot}}", "第 5 行，args[2]：未知的占位符 {{prot}}"},
-		"类型错误":  {"devices: [nvidia]", "devices: nvidia", "第 12 行，devices：应为列表"},
-		"未知布局":  {"{ pp:", "{ xx: a, pp:", "第 6 行，layout_args：只支持"},
-		"缺少镜像":  {"image: a/b:1\n", "", "image：必填"},
-		"就绪地址":  {"http: /health", "http: health", "第 11 行，ready"},
-		"未知接口":  {"devices: [nvidia]", "devices: [nvidia]\nendpoints: [chta]", "第 13 行，endpoints：未知的接口"},
-		"未知指标":  {"devices: [nvidia]", "devices: [nvidia]\nmetrics: { path: /m, map: { foo: bar } }", "第 13 行，metrics：未知的统一指标"},
-		"字段重复":  {"name: v1", "name: v1\nname: v2", "字段重复"},
+		"未知字段":   {"image: a/b:1", "image: a/b:1\nimagee: x", "第 5 行，imagee：未知字段"},
+		"未知占位符":  {"{{port}}", "{{prot}}", "第 5 行，args[2]：未知的占位符 {{prot}}"},
+		"类型错误":   {"devices: [nvidia]", "devices: nvidia", "第 12 行，devices：应为列表"},
+		"未知布局":   {"{ pp:", "{ xx: a, pp:", "第 6 行，layout_args：只支持"},
+		"缺少镜像":   {"image: a/b:1\n", "", "image：必填"},
+		"就绪地址":   {"http: /health", "http: health", "第 11 行，ready"},
+		"未知接口":   {"devices: [nvidia]", "devices: [nvidia]\nendpoints: [chta]", "第 13 行，endpoints：未知的接口"},
+		"未知指标":   {"devices: [nvidia]", "devices: [nvidia]\nmetrics: { path: /m, map: { foo: bar } }", "第 13 行，metrics：未知的统一指标"},
+		"缓存目录太浅": {"devices: [nvidia]", "devices: [nvidia]\ncache_dirs: [/root]", "第 13 行，cache_dirs：应为容器里的绝对路径"},
+		"缓存目录重复": {"devices: [nvidia]", "devices: [nvidia]\ncache_dirs: [/root/.cache/x, /root/.cache/x]", "写了两遍"},
+		"字段重复":   {"name: v1", "name: v1\nname: v2", "字段重复"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

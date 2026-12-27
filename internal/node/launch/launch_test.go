@@ -33,8 +33,9 @@ func input() Input {
 		Settings: &api.EnvSettings{Offline: true},
 		Secrets:  map[string]*pb.SecretValue{"hf": {Value: "hf_topsecret"}, "pin": {Value: "123"}},
 		Image:    "e@sha256:" + strings.Repeat("0", 64), ModelPath: "/var/lib/yaihub/models/x", Address: "10.0.0.5", Port: 20003, DistPort: 25016, EngineKey: "ek-0123456789",
-		Allocation: &plugin.Allocation{CDI: []string{"v.com/gpu=GPU-a", "v.com/gpu=GPU-b"}, Env: map[string]string{"V": "1"}, Devices: []plugin.DeviceFile{{Host: "/dev/x"}}, Mounts: []plugin.Mount{{Host: "/usr/lib/v.so", Container: "/usr/lib/v.so"}}},
-		UseCDI:     true, Cpuset: "0-15", CAFile: "/var/lib/yaihub/state/ca.crt", Epoch: 9,
+		Allocation:  &plugin.Allocation{CDI: []string{"v.com/gpu=GPU-a", "v.com/gpu=GPU-b"}, Env: map[string]string{"V": "1"}, Devices: []plugin.DeviceFile{{Host: "/dev/x"}}, Mounts: []plugin.Mount{{Host: "/usr/lib/v.so", Container: "/usr/lib/v.so"}}},
+		CacheMounts: []CacheMount{{"/var/lib/yaihub/engine-cache/x/y/0", "/root/.cache/e"}},
+		UseCDI:      true, Cpuset: "0-15", CAFile: "/var/lib/yaihub/state/ca.crt", Epoch: 9,
 	}
 }
 
@@ -171,11 +172,12 @@ func TestPreview(t *testing.T) {
 	in.Member.Image = "docker.io/e/x:v1"
 	in.Spec.Extras = api.Extras{Pip: []string{"einops==0.8.1"}}
 	in.Settings.ImageRewrites = []api.ImageRewrite{{From: "docker.io/e", To: "harbor.corp/e"}}
+	in.Engine.CacheDirs = []string{"/root/.cache/e"}
 	cmd, df, err := Preview(in.Member, in.Spec, in.Engine, in.Settings, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"yaihub/derived:", "harbor.corp/e/x:v1", "--key=$ENGINE_KEY", "TOKEN=$TOKEN", "/var/lib/yaihub/models/huggingface/o/m/r"} {
+	for _, s := range []string{"yaihub/derived:", "harbor.corp/e/x:v1", "--key=$ENGINE_KEY", "TOKEN=$TOKEN", "/var/lib/yaihub/models/huggingface/o/m/r", "source=/var/lib/yaihub/engine-cache/", "/0,target=/root/.cache/e"} {
 		if !strings.Contains(cmd, s) {
 			t.Errorf("缺少 %q：\n%s", s, cmd)
 		}

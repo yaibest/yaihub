@@ -142,10 +142,10 @@ func TestRecommendTiers(t *testing.T) { // 2-H6
 		want    string // 各档：放法/上下文
 		problem string
 	}{
-		"空卡放得下":     {hints: qwen8, cards: 1, memory: 80 * gb, want: "lean=20.5Gi/8192 balanced=37.5Gi/32768 performance=1卡/32768"},
-		"过六成就给整卡":   {hints: qwen8, cards: 1, memory: 48 * gb, want: "lean=19.5Gi/8192 balanced=1卡/32768"},
-		"剩余少就减配置":   {hints: qwen8, cards: 1, memory: 24 * gb, want: "lean=19Gi/8192 balanced=1卡/32768"},
-		"小模型共享":     {hints: small, cards: 1, memory: 24 * gb, edit: other(16 * gb), want: "lean=4.5Gi/8192 balanced=5.5Gi/16384"},
+		"空卡放得下":     {hints: qwen8, cards: 1, memory: 80 * gb, want: "lean=19.5Gi/8192 balanced=36.5Gi/32768 performance=1卡/32768"},
+		"过六成就给整卡":   {hints: qwen8, cards: 1, memory: 48 * gb, want: "lean=19Gi/8192 balanced=1卡/32768"},
+		"剩余少就减配置":   {hints: qwen8, cards: 1, memory: 24 * gb, want: "lean=18.5Gi/8192 balanced=1卡/32768"},
+		"小模型共享":     {hints: small, cards: 1, memory: 24 * gb, edit: other(16 * gb), want: "lean=4.5Gi/8192 balanced=6.7Gi/32768"},
 		"两张卡才放得下":   {hints: qwen8, cards: 2, memory: 12 * gb, want: "balanced=2卡/16384"},
 		"放不下说出还差多少": {hints: qwen8, cards: 1, memory: 16 * gb, edit: other(10 * gb), problem: "平台外的程序占着 10"},
 		"没有可用的卡":    {hints: qwen8, cards: 1, memory: 80 * gb, edit: func(s *sim) { s.w.Nodes["n1"].State = api.NodeLost }, problem: "没有能用的加速卡"},
@@ -153,7 +153,7 @@ func TestRecommendTiers(t *testing.T) { // 2-H6
 		// 真机上量过：Qwen3-VL-2B-FP8 用 8K 上下文，权重和 KV 以外要 3 GiB，见设计 16。
 		// 真机上量过：24 GiB 的 3090 上，Qwen3-VL-8B 用 16K 上下文差 0.2 GiB 起不来，8K 可以。
 		"预算换成比例有损失": {hints: vl8, cards: 1, memory: 24 * gb, want: "balanced=1卡/8192"},
-		"能看图的多留":    {hints: vl2, cards: 1, memory: 24 * gb, edit: other(14 * gb), want: "lean=8.5Gi/8192"},
+		"能看图的多留":    {hints: vl2, cards: 1, memory: 24 * gb, edit: other(14 * gb), want: "lean=8Gi/8192"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSim(t, c.cards)
@@ -174,6 +174,42 @@ func TestRecommendTiers(t *testing.T) { // 2-H6
 				}
 			}
 		})
+	}
+}
+
+// 向量、重排：按真机上量过的三个模型写，见 docs/plan/verification.md#常用模型逐个。
+func TestRecommendPooling(t *testing.T) {
+	t.Parallel()
+	qwen := api.ModelHints{Type: "embedding", Architecture: "Qwen3ForCausalLM", Dtype: "bfloat16", SizeBytes: 1_192_000_000, KvBytesPerToken: 114688, ContextLength: 32768, AttentionHeads: 16}
+	bge := api.ModelHints{Type: "rerank", Architecture: "XLMRobertaForSequenceClassification", Dtype: "float32", SizeBytes: 2_271_000_000, KvBytesPerToken: 98304, ContextLength: 8194, AttentionHeads: 16}
+	half := bge
+	half.Dtype = "float16"
+	for name, c := range map[string]struct {
+		hints api.ModelHints
+		other int64
+		want  string
+		args  int
+		why   string
+	}{
+		"给最长的请求留 KV 缓存": {qwen, 0, "lean=6.5Gi/0 performance=1卡/0", 0, "占用最少"},
+		"放不下就减上下文":      {qwen, 17 * gb, "balanced=5Gi/16384", 1, "从 32K 减到 16K"},
+		"编码器不留，32 位减半":  {bge, 0, "lean=2.1Gi/0 performance=1卡/0", 0, "占用最少"},
+		"16 位的不减半":      {half, 0, "lean=3.2Gi/0 performance=1卡/0", 0, "占用最少"},
+	} {
+		s := newSim(t, 1)
+		setMemory(s.w.Nodes["n1"], 24*gb)
+		if c.other > 0 {
+			other(c.other)(s)
+		}
+		r := estimate(t, s.w, c.hints, defaultPreset, "vllm")
+		if got := tiers(r); got != c.want {
+			t.Errorf("%s：得到 %q（%s），应为 %q", name, got, r.Problem, c.want)
+			continue
+		}
+		o := r.Options[0]
+		if len(o.Input.Spec.Args) != c.args || o.Concurrency != 0 || !strings.Contains(strings.Join(o.Reasons, " "), c.why) {
+			t.Errorf("%s：参数 %v，并发 %v，原因 %v", name, o.Input.Spec.Args, o.Concurrency, o.Reasons)
+		}
 	}
 }
 

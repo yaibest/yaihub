@@ -20,14 +20,15 @@ import (
 
 // 估算用的常数，见 docs/design/15-easy-deploy.md#怎么算。
 const (
-	baseOverhead   = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
-	visionExtra    = 2 << 30   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
-	minPool        = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
-	leanContext    = 8192
-	defaultContext = 32768
-	wholeUse       = 0.9 // 整卡副本，引擎默认大约用掉整张卡的九成
-	budgetStep     = 512 << 20
-	defaultPreset  = "general"
+	baseOverhead    = 3 << 29   // 每张卡的额外显存：CUDA 上下文、图捕获、激活值，至少 1.5 GiB
+	visionExtra     = 2 << 30   // 能看图的模型每张卡再加这么多：引擎启动时按最大的图片预留
+	encoderOverhead = 3 << 28   // 编码器结构的向量、重排模型每张卡的额外显存：没有 KV 缓存，激活值也小
+	minPool         = 512 << 20 // KV 缓存至少留这么多，否则引擎起不来
+	leanContext     = 8192
+	defaultContext  = 32768
+	wholeUse        = 0.9 // 整卡副本，引擎默认大约用掉整张卡的九成
+	budgetStep      = 512 << 20
+	defaultPreset   = "general"
 )
 
 // card 是一张能用的卡和它现在剩多少显存。
@@ -92,12 +93,13 @@ func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memo
 	return 0, 0
 }
 
-// slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到百分之一，引擎能用的总量又比驱动报的少约百分之二，都要补上。
-func (c card) slack() int64 {
+// slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到整张卡的百分之一；
+// 引擎能用的总量又比驱动报的少约百分之二，预算也按比例少拿到这么多。
+func (c card) slack(need int64) int64 {
 	if c.Device == nil {
 		return 0
 	}
-	return c.Info.MemoryBytes * 3 / 100
+	return c.Info.MemoryBytes/100 + need/50
 }
 
 func maxFree(cards []card) (best card) {
@@ -127,7 +129,7 @@ func fit(size int64, vision bool, cards []card) api.HubFit {
 	}
 	need := func(n int) int64 { return size/int64(n) + overheadOf(vision) + minPool }
 	best := maxFree(cards)
-	if best.free >= need(1)+best.slack() {
+	if best.free >= need(1)+best.slack(need(1)) {
 		return api.HubFit{State: api.FitCard, Text: "一张卡放得下"}
 	}
 	if n, _ := wholeGroup(cards, 0, need); n == 1 {
@@ -135,7 +137,7 @@ func fit(size int64, vision bool, cards []card) api.HubFit {
 	} else if n > 1 {
 		return api.HubFit{State: api.FitCards, Text: fmt.Sprintf("要 %d 张空闲的卡", n)}
 	}
-	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s，单张卡最多剩 %s", gibUp(need(1)+best.slack()), gibDown(best.free))}
+	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s，单张卡最多剩 %s", gibUp(need(1)+best.slack(need(1))), gibDown(best.free))}
 }
 
 // 说明放不下时，需要的往上取、剩下的往下取，免得四舍五入后看起来放得下。
@@ -242,8 +244,11 @@ type estimator struct {
 	project string
 
 	cards    []card
+	size     int64 // 权重载入后占的显存
 	overhead int64
 	kv       int64 // 每个 token 的 KV；0 表示不知道，或这类模型不需要
+	pooled   bool  // 向量、重排
+	encoder  bool  // 编码器结构，没有 KV 缓存
 	chat     bool
 	name     string
 	args     []string
@@ -264,14 +269,17 @@ type plan struct {
 
 // pool 是放下 n 个用满上下文的请求要多少 KV 缓存；不知道结构时按权重的三成留。
 func (e *estimator) pool(context int, n float64) int64 {
+	if e.encoder {
+		return 0
+	}
 	if e.kv == 0 {
-		return max(e.hints.SizeBytes*3/10, minPool)
+		return max(e.size*3/10, minPool)
 	}
 	return max(int64(float64(e.kv)*float64(context)*n), minPool)
 }
 
 func (e *estimator) need(devices, context int, n float64) int64 {
-	return (e.hints.SizeBytes+e.pool(context, n))/int64(devices) + e.overhead
+	return (e.size+e.pool(context, n))/int64(devices) + e.overhead
 }
 
 // holds 反过来算：每张卡给 memory 时，能放下几个用满上下文的请求。
@@ -279,7 +287,7 @@ func (e *estimator) holds(devices, context int, memory int64) float64 {
 	if e.kv == 0 || context == 0 {
 		return 0
 	}
-	left := (memory-e.overhead)*int64(devices) - e.hints.SizeBytes
+	left := (memory-e.overhead)*int64(devices) - e.size
 	return math.Floor(float64(left)/float64(e.kv*int64(context))*10) / 10
 }
 
@@ -292,10 +300,22 @@ func (e *estimator) run(out *api.Recommendation) error {
 	}
 	e.cards = e.world.cards(req)
 	e.chat = h.Type == "" || h.Type == "chat"
+	e.pooled = h.Type == "embedding" || h.Type == "rerank"
+	e.size = h.SizeBytes
 	vision := h.Vision != nil && *h.Vision
 	e.overhead = overheadOf(vision)
 	if vision {
 		out.Notes = append(out.Notes, fmt.Sprintf("模型能看图，每张卡多留了 %s 处理图片", gib(visionExtra)))
+	}
+	if e.pooled {
+		// 32 位的权重，引擎默认转成 16 位再加载。
+		if h.Dtype == "float32" {
+			e.size /= 2
+			out.Notes = append(out.Notes, "仓库里是 32 位权重，引擎按 16 位加载，显存按文件大小的一半算")
+		}
+		if e.encoder = strings.Contains(strings.ToLower(h.Architecture), "bert"); e.encoder {
+			e.overhead = encoderOverhead
+		}
 	}
 	if e.ev.MemoryOverhead != "" {
 		if x, err := catalog.ParseSize(e.ev.MemoryOverhead); err == nil {
@@ -303,6 +323,10 @@ func (e *estimator) run(out *api.Recommendation) error {
 		}
 	}
 	limit := 0
+	if e.pooled && !e.encoder && h.ContextLength > 0 {
+		// 引擎启动时要求 KV 缓存放得下一个最长的请求。
+		e.kv, limit = h.KvBytesPerToken, h.ContextLength
+	}
 	if e.chat {
 		e.kv = h.KvBytesPerToken
 		if limit, _ = strconv.Atoi(e.preset.Values[catalog.ParamContext]); limit <= 0 {
@@ -362,7 +386,8 @@ func (e *estimator) run(out *api.Recommendation) error {
 
 func (e *estimator) shortage() string {
 	best := maxFree(e.cards)
-	need := e.need(1, min(leanContext, cmp.Or(e.hints.ContextLength, leanContext)), 1) + best.slack()
+	need := e.need(1, min(leanContext, cmp.Or(e.hints.ContextLength, leanContext)), 1)
+	need += best.slack(need)
 	msg := fmt.Sprintf("放不下：至少要约 %s 显存，现在单张卡最多剩 %s（%s 的卡 %d）", gibUp(need), gibDown(best.free), best.Node, best.Index)
 	if best.other > 0 {
 		msg += fmt.Sprintf("，平台外的程序占着 %s", gib(best.other))
@@ -381,9 +406,16 @@ func (e *estimator) plans(limit int) []plan {
 	if len(e.ev.MemoryBudgetArgs) > 0 && best.Device != nil {
 		free = min(best.free, int64(float64(best.Info.MemoryBytes)*wholeUse)) // 共享给的不会比整张卡能用的还多
 	}
-	round := func(n int64) int64 { return min((n+budgetStep-1)/budgetStep*budgetStep, free/(100<<20)*(100<<20)) }
+	round := func(n int64) int64 {
+		step := int64(budgetStep)
+		if n < 4<<30 {
+			step = 100 << 20 // 小模型按半 GiB 取整会多占很多
+		}
+		return min((n+step-1)/step*step, free/(100<<20)*(100<<20))
+	}
 	share := func(tier api.RecommendOptionTier, title string, context int, n float64) (plan, bool) {
-		need := e.need(1, context, n) + best.slack()
+		need := e.need(1, context, n)
+		need += best.slack(need)
 		if need > free {
 			return plan{}, false
 		}
@@ -391,7 +423,11 @@ func (e *estimator) plans(limit int) []plan {
 		return plan{tier: tier, title: title, budget: b, memory: b, context: context, concurrency: e.holds(1, context, b)}, true
 	}
 
-	lean, hasLean := share(api.TierLean, "省资源", min(leanContext, limit), 1)
+	low := min(leanContext, limit)
+	if e.pooled {
+		low = limit // 默认不缩短模型支持的长度
+	}
+	lean, hasLean := share(api.TierLean, "省资源", low, 1)
 	if hasLean {
 		lean.reasons = []string{"占用最少，能跑起来，适合试用"}
 		out = append(out, lean)
@@ -399,6 +435,9 @@ func (e *estimator) plans(limit int) []plan {
 
 	// 均衡：先按预设的目标；放不下时先减并发，再减上下文。
 	target := e.preset.Concurrency
+	if e.pooled {
+		target = 1
+	}
 	context, n := limit, target
 	try := func() (plan, bool) {
 		p, ok := share(api.TierBalanced, "均衡", context, n)
@@ -416,8 +455,11 @@ func (e *estimator) plans(limit int) []plan {
 		} else {
 			context = max(context/2, leanContext)
 		}
-		if balanced, ok = try(); ok && e.chat {
+		if balanced, ok = try(); ok && (e.chat || e.pooled && context < limit) {
 			why := fmt.Sprintf("显存不够“%s”的目标", e.preset.Title)
+			if e.pooled {
+				why = "显存放不下一个最长的请求"
+			}
 			if context < limit {
 				why += fmt.Sprintf("，上下文从 %s 减到 %s", kilo(limit), kilo(context))
 			} else {
@@ -470,6 +512,12 @@ func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 	values := map[string]string{}
 	for k, v := range e.values {
 		values[k] = v
+	}
+	if e.pooled && p.context >= e.hints.ContextLength {
+		p.context = 0 // 没有缩短时不写，用模型自己的长度
+	}
+	if e.pooled {
+		p.concurrency = 0 // 实际请求远比最大长度短，按最长的算没有意义
 	}
 	if p.context > 0 {
 		values[catalog.ParamContext] = strconv.Itoa(p.context)

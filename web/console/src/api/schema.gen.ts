@@ -1839,6 +1839,8 @@ export interface components {
             attentionHeads?: number;
             layers?: number;
             contextLength?: number;
+            /** @description config.json 写的权重精度，例如 float32 */
+            dtype?: string;
             /**
              * Format: int64
              * @description 每个 token 占多少 KV 缓存；结构特殊、算不准时没有
@@ -1906,6 +1908,8 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            /** @description 容器里存放编译结果的目录，重启时保留 */
+            cache_dirs?: string[];
             shm_size?: string;
             progress_markers?: {
                 [key: string]: string;

@@ -56,6 +56,7 @@ memory_budget_args:                # 共享设备时追加的参数（可选）�
   - --gpu-memory-utilization={{memory_fraction}}
 memory_overhead: 2Gi               # 额外显存（可选）：上面的参数管不到的部分，换算前先从预算里减掉；部署可以改
 
+cache_dirs: [/root/.cache/vllm/torch_compile_cache]  # 存放编译结果的目录（可选），重启时保留，见 13“编译缓存”
 env: {}
 shm_size: 16Gi
 

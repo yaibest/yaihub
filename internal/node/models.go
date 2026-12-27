@@ -70,11 +70,12 @@ type cacheEntry struct {
 
 // models 管理本节点的模型缓存。
 type models struct {
-	dir     string
-	usedLog string
-	h       *helpers
-	event   func(level api.Level, object, reason, msg string)
-	changed func()
+	dir      string
+	compiled string // 编译缓存的目录，删除模型时一起删
+	usedLog  string
+	h        *helpers
+	event    func(level api.Level, object, reason, msg string)
+	changed  func()
 	// mounted 返回引擎容器正在挂载的主机目录，作为“使用中”的第二道确认。
 	mounted func(ctx context.Context) (map[string]bool, error)
 	// shared 在共享目录里找一个模型，返回目录和清单；没有时返回空。
@@ -96,7 +97,7 @@ type models struct {
 }
 
 func newModels(d dirs, h *helpers) (*models, error) {
-	m := &models{dir: d.models(), usedLog: d.state("cache-used.json"), h: h, entries: map[string]*cacheEntry{}, slots: make(chan struct{}, 2), gate: map[string]bool{}, wanted: map[string]bool{}, event: func(api.Level, string, string, string) {}, changed: func() {}, mounted: func(context.Context) (map[string]bool, error) { return nil, nil }, shared: func(context.Context, []string, string, api.ModelRef) (string, *modelManifest) { return "", nil }, reported: map[string]bool{}}
+	m := &models{dir: d.models(), compiled: d.engineCache(), usedLog: d.state("cache-used.json"), h: h, entries: map[string]*cacheEntry{}, slots: make(chan struct{}, 2), gate: map[string]bool{}, wanted: map[string]bool{}, event: func(api.Level, string, string, string) {}, changed: func() {}, mounted: func(context.Context) (map[string]bool, error) { return nil, nil }, shared: func(context.Context, []string, string, api.ModelRef) (string, *modelManifest) { return "", nil }, reported: map[string]bool{}}
 	return m, m.scan()
 }
 
@@ -649,6 +650,7 @@ func (m *models) remove(ctx context.Context, id string, force bool) error {
 	if task != nil {
 		<-task
 	}
+	removeEngineCache(m.compiled, id)
 	if e.shared {
 		m.mu.Lock()
 		delete(m.entries, id)

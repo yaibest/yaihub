@@ -538,6 +538,7 @@ components:
         attentionHeads: { type: integer }
         layers: { type: integer }
         contextLength: { type: integer }
+        dtype: { type: string, description: config.json 写的权重精度，例如 float32 }
         kvBytesPerToken: { type: integer, format: int64, description: 每个 token 占多少 KV 缓存；结构特殊、算不准时没有 }
         recipe: { $ref: '#/components/schemas/Recipe' }
         suggestedDevices: { type: integer }
@@ -578,6 +579,7 @@ components:
         memory_budget_args: { type: array, items: { type: string } }
         memory_overhead: { type: string, description: 额外显存：显存参数管不到的部分，换算前先从预算里减掉，例如 2Gi }
         env: { type: object, additionalProperties: { type: string } }
+        cache_dirs: { type: array, items: { type: string }, description: 容器里存放编译结果的目录，重启时保留 }
         shm_size: { type: string }
         progress_markers: { type: object, additionalProperties: { type: string } }
         ready: { type: object, additionalProperties: false, x-go-type-name: EngineReady, properties: { http: { type: string }, timeout: { type: string } } }

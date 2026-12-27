@@ -97,6 +97,7 @@ type Agent struct {
 
 	portMu   sync.Mutex
 	starting map[string]memberKey // 共享的卡 → 正在上面启动的成员，由 portMu 保护
+	caching  map[string]bool      // 正被启动中的成员使用的编译缓存，由 portMu 保护
 	testing  []string             // 正在做的多机通信测试的其他节点，由 mu 保护
 	inv      inventoryState
 	mx       metricsState
@@ -134,7 +135,7 @@ func New(o Options) (*Agent, error) {
 	}
 	a := &Agent{opt: o, d: d, st: st, dk: dk, plug: plugin.NewRunner(bin), fw: &firewall{disable: o.NoFirewall}, rules: rules, self: selfID(),
 		started: time.Now(), wakeCh: make(chan struct{}, 1), statusCh: make(chan struct{}, 1),
-		members: map[memberKey]*member{}, orphans: map[string]string{}, starting: map[string]memberKey{}, dockerOK: true, quit: func(error) {}}
+		members: map[memberKey]*member{}, orphans: map[string]string{}, starting: map[string]memberKey{}, caching: map[string]bool{}, dockerOK: true, quit: func(error) {}}
 	a.beat.Store(time.Now().UnixNano())
 	h := &helpers{python: o.HelperPython, dir: o.HelperDir, proxy: px, xetCache: filepath.Join(d.models(), helperHome), caFile: a.ca, maxMemory: helperMemory}
 	if err := os.MkdirAll(h.xetCache, 0o700); err != nil {
