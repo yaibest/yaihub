@@ -53,6 +53,7 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 企业账号登录 | `/auth/methods`、`/auth/oidc/login`、`/auth/oidc/callback`、`/auth/oidc/exchange` | OIDC 授权码加 PKCE；LDAP 账号直接用 `/login`。见 [登录](#企业账号登录第-2-阶段) |
 | 登录 | `/login`、`/me` | 安装时生成 `admin` 的初始密码，在日志里只打印一次，首次登录必须修改；登录后得到 24 小时有效的会话令牌，控制台和命令行通用；连续输错 5 次锁 1 分钟；忘记密码时在控制节点上运行 `yaihub reset-password` |
 | 用户与角色 | `/users` | 管理员、运维、只读（1b），见下表 |
+| 服务账号 | `/service-accounts` | 增删改查；`/service-accounts/{name}/tokens` 建令牌（明文只返回一次）、吊销。只有管理员能用（第 2 阶段）。见 [19](19-observability.md#5-服务账号) |
 | 项目 | `/projects` | 增删改查、成员、卡数配额、限额、可用的资源池；`/projects/{name}/move` 把对象移进来（第 2 阶段）。见 [项目](#项目第-2-阶段) |
 | 审计日志 | `/audit-logs` | 查询、导出（1b）。用 `limit` 和 `offset` 分页，符合条件的总数在响应头 `X-Total-Count` 里 |
 | 资源池 | `/pools` | 增删改查、节点归属、池级配置（第 2 阶段） |
@@ -65,7 +66,7 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 用量 | `/usage` | 按密钥、服务、时间汇总与导出 |
 | 请求记录 | `/requests` | 失败的和慢的请求，按编号、服务、部署、密钥、时间查；没记下来的条数在 `omittedFailed`、`omittedSlow` 里。见 [19](19-observability.md#3-请求记录访问日志追踪)（第 2 阶段） |
 
-还要增加的接口，实现时并入上表：[官方配方](15-easy-deploy.md#接口)、[密钥自助、额度和外部来源](17-distribution.md#8-接口和页面)、[服务账号](19-observability.md#5-服务账号)。
+还要增加的接口，实现时并入上表：[官方配方](15-easy-deploy.md#接口)、[密钥自助、额度和外部来源](17-distribution.md#8-接口和页面)。
 
 角色能做什么（“使用者”和“项目管理员”见 [17](17-distribution.md#2-两种新的权限)，还没实现）：
 

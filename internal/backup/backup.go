@@ -30,7 +30,7 @@ import (
 const format = 1
 
 // Tables 是要备份的表，按外键依赖排序。
-var Tables = []string{"cluster", "users", "projects", "project_members", "pools", "node_tokens", "nodes", "devices", "models", "cache_entries", "cache_wants", "engines", "engine_versions", "catalog_state",
+var Tables = []string{"cluster", "users", "projects", "project_members", "service_tokens", "pools", "node_tokens", "nodes", "devices", "models", "cache_entries", "cache_wants", "engines", "engine_versions", "catalog_state",
 	"deployments", "revisions", "replicas", "members", "gateways", "services", "api_keys", "secrets", "events", "audit_logs", "ship_cursors", "usage_minutes",
 	"voices", "voice_trash", "voice_usage", "node_upgrades", "benchmarks", "capacity_profiles", "presets", "tunings"}
 

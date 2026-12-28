@@ -2,7 +2,7 @@
 // 开发和测试用的假数据：正常、失败、失联、滚动更新、等待资源都有。
 import type {
   ApiKey, AuditLog, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
-  PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, User, Voice,
+  PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, ServiceAccount, User, Voice,
   CatalogStatus, Preset, Tuning, UpstreamRecipes,
 } from '../src/api/types.ts'
 import { PARAMS } from './deploy.ts'
@@ -21,6 +21,7 @@ const sha = (seed: string, length = 64): string => {
 
 export interface MockState {
   users: (User & { password: string })[]
+  accounts: ServiceAccount[]
   nodes: Node[]
   deployments: Deployment[]
   replicas: Replica[]
@@ -261,6 +262,11 @@ export function createState(now = Date.now()): MockState {
       { name: 'viewer', role: 'viewer', projects: ['default'], password: 'yaihub123', createdAt: at(86400 * 10), lastLoginAt: at(86400) },
       { name: 'newcomer', role: 'operator', projects: ['default'], password: 'yaihub123', mustChangePassword: true, createdAt: at(3600) },
       { name: 'wang', role: 'viewer', source: 'ldap', projects: ['speech'], password: 'yaihub123', disabled: true, createdAt: at(86400 * 35), lastLoginAt: at(86400 * 15) },
+    ],
+    accounts: [
+      { name: 'release-pipeline', description: 'GitLab 发布流水线，找张工', role: 'operator', projects: ['default', 'speech'], createdAt: at(86400 * 85), tokens: [{ id: 'st1', createdAt: at(86400 * 85), expiresAt: at(-86400 * 5.5), lastUsedAt: at(1500) }, { id: 'st2', createdAt: at(3600), expiresAt: at(-86400 * 89.9) }] },
+      { name: 'cost-report', role: 'viewer', allProjects: true, createdAt: at(86400 * 120), tokens: [{ id: 'st3', createdAt: at(86400 * 120), expiresAt: at(86400 * 3), lastUsedAt: at(86400 * 3) }] },
+      { name: 'old-script', role: 'viewer', projects: ['speech'], disabled: true, createdAt: at(86400 * 200), tokens: [] },
     ],
     nodes, deployments, replicas, revisions, models, engines, versions,
     services: [

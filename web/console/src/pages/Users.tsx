@@ -14,9 +14,10 @@ import { DISABLED, ENABLED, Status } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 import { MIN_LENGTH } from './Login.tsx'
 import { IdentityTab } from './SettingsIdentity.tsx'
+import { ServiceAccountsTab } from './ServiceAccounts.tsx'
 import { GlobalSettingsForm } from './settingsTab.tsx'
 
-const SOURCE_LABEL: Record<NonNullable<User['source']>, string> = { local: '本地', oidc: '单点登录', ldap: 'LDAP' }
+const SOURCE_LABEL: Record<NonNullable<User['source']>, string> = { local: '本地', oidc: '单点登录', ldap: 'LDAP', service: '服务账号' }
 
 const ROLES: readonly (readonly [Role, string])[] = [
   ['admin', '全部操作和全部项目。'],
@@ -30,17 +31,18 @@ const ABILITIES: readonly (readonly [string, Role])[] = [
   ['管理模型和引擎，使用体验页', 'operator'],
   ['封锁、排空、维护节点', 'operator'],
   ['添加、设置、移除节点', 'admin'],
-  ['管理用户、项目、资源池', 'admin'],
+  ['管理用户、服务账号、项目、资源池', 'admin'],
   ['管理 API 密钥、凭据、全局设置', 'admin'],
   ['查看全部项目和审计日志', 'admin'],
 ]
-const TABS = [['users', '用户'], ['roles', '角色'], ['identity', '企业账号登录']] as const
+const TABS = [['users', '用户'], ['services', '服务账号'], ['roles', '角色'], ['identity', '企业账号登录']] as const
 
 export function UsersPage({ tab }: { tab: string }) {
   const allowed = useCan('user.manage')
   const me = useUser()
   const query = useQuery(allowed ? 'users' : null, () => api('get', '/users'))
   const [editing, setEditing] = useState<User | 'new'>()
+  const [adding, setAdding] = useState(false)
   const match = useSearch()
   if (!allowed) return <PageHead title="没有权限" sub="管理用户需要管理员角色。" />
   const remove = async (u: User) => {
@@ -51,7 +53,9 @@ export function UsersPage({ tab }: { tab: string }) {
     <>
       <PageHead title="用户与角色" sub="谁能登录，能看到哪些项目，能做什么。所有管理操作都会记进审计日志。" tabs={<Tabs current={tab} items={TABS.map(([key, text]) => [key, text, href('users', key)])} />}>
         {tab === 'users' && <Btn kind="primary" icon={Plus} onClick={() => setEditing('new')}>新建用户</Btn>}
+        {tab === 'services' && <Btn kind="primary" icon={Plus} onClick={() => setAdding(true)}>新建服务账号</Btn>}
       </PageHead>
+      {tab === 'services' && <ServiceAccountsTab creating={adding} onCreated={() => setAdding(false)} />}
       {tab === 'roles' && <Roles />}
       {tab === 'identity' && <GlobalSettingsForm view={IdentityTab} />}
       {tab === 'users' && <>

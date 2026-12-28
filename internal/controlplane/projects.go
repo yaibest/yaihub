@@ -290,7 +290,7 @@ func (s *Server) scopeKeys(ctx context.Context, w *World, snap *pb.GatewaySnapsh
 		Projects []string `db:"projects"`
 	}
 	scopes, err := store.Many[scope](ctx, s.db, `SELECT DISTINCT projects FROM (SELECT array_agg(DISTINCT m.project ORDER BY m.project) AS projects FROM users u JOIN project_members m ON m.user_name=u.name
-		WHERE u.role='operator' AND NOT u.disabled GROUP BY u.name) x ORDER BY projects`)
+		WHERE u.role='operator' AND u.source<>'service' AND NOT u.disabled GROUP BY u.name) x ORDER BY projects`)
 	if err != nil {
 		return err
 	}
@@ -347,7 +347,7 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 		Group   bool     `db:"from_group"`
 	}
 	ms, err := store.Many[member](ctx, s.db, `SELECT m.project, m.user_name, u.role, bool_and(m.source='directory') AS from_group FROM project_members m JOIN users u ON u.name=m.user_name
-		WHERE $1='' OR m.project=$1 GROUP BY m.project, m.user_name, u.role ORDER BY m.user_name`, name)
+		WHERE ($1='' OR m.project=$1) AND m.source<>'service' GROUP BY m.project, m.user_name, u.role ORDER BY m.user_name`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -421,6 +421,13 @@ func setMembers(ctx context.Context, tx pgx.Tx, project string, users []string) 
 	}
 	if err := checkNames(ctx, tx, "用户", "users", users); err != nil {
 		return err
+	}
+	var bad []string
+	if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM users WHERE name=ANY($1) AND source='service'`, users).Scan(&bad); err != nil {
+		return err
+	}
+	if len(bad) > 0 {
+		return invalid("%s 是服务账号。它能管哪些项目，请在“用户与角色 → 服务账号”里改", bad[0])
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE project=$1 AND source='manual'`, project); err != nil {
 		return err

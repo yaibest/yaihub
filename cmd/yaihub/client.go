@@ -66,7 +66,7 @@ func loadSession() (*session, error) {
 	}
 	s.Server, s.Token, s.Fingerprint = env("YAIHUB_SERVER", s.Server), env("YAIHUB_TOKEN", s.Token), env("YAIHUB_CA_SHA256", s.Fingerprint)
 	if s.Server == "" || s.Token == "" {
-		return nil, errors.New("还没有登录，请先运行 yaihub login https://控制面地址:8080")
+		return nil, errors.New("还没有登录，请先运行 yaihub login https://控制面地址:8080。在流水线里不用登录，设好环境变量 YAIHUB_SERVER 和 YAIHUB_TOKEN（服务账号的令牌）")
 	}
 	return s, nil
 }

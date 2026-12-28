@@ -101,6 +101,16 @@ func newCluster(t testing.TB, edit func(*Config)) *cluster {
 	return c
 }
 
+// program 给服务账号建一个令牌，返回用这个令牌的客户端。
+func (c *cluster) program(name string) *client {
+	c.t.Helper()
+	var k api.ServiceTokenCreated
+	c.admin.ok("POST", "/service-accounts/"+name+"/tokens", api.ServiceTokenInput{Days: 30}, &k)
+	x := *c.admin
+	x.token = k.Token
+	return &x
+}
+
 // login 登录，并完成首次修改密码。
 func (c *cluster) login(name, password string) *client {
 	c.t.Helper()
@@ -604,10 +614,20 @@ func TestPermissions(t *testing.T) {
 		t.Fatalf("只解析出 %d 个接口", len(ops))
 	}
 	c := newCluster(t, nil)
-	users := map[api.Role]*client{api.RoleAdmin: c.admin}
+	type caller struct {
+		*client
+		who  string
+		role api.Role
+	}
+	users := []caller{{c.admin, "管理员", api.RoleAdmin}}
 	for _, r := range []api.Role{api.RoleOperator, api.RoleViewer} {
 		c.admin.ok("POST", "/users", api.UserInput{Name: string(r), Role: r, Password: "initial-password"}, nil)
-		users[r] = c.login(string(r), "initial-password")
+		users = append(users, caller{c.login(string(r), "initial-password"), string(r), r})
+		for scope, in := range map[string]api.ServiceAccountInput{"一个项目": {Projects: []string{defaultProject}}, "全部项目": {AllProjects: true}} { // 2-K5
+			in.Name, in.Role = fmt.Sprintf("ci-%s-%t", r, in.AllProjects), r
+			c.admin.ok("POST", "/service-accounts", in, nil)
+			users = append(users, caller{c.program(in.Name), "服务账号 " + string(r) + " " + scope, r})
+		}
 	}
 	anon := *c.admin
 	anon.token = ""
@@ -627,10 +647,10 @@ func TestPermissions(t *testing.T) {
 		if code, _ := anon.do(method, p, map[string]any{}); code != 401 {
 			t.Errorf("%s：没登录得到 %d", op, code)
 		}
-		for r, x := range users {
+		for _, x := range users {
 			code, b := x.do(method, p, map[string]any{})
-			if denied := code == 403 && strings.Contains(string(b), "角色"); denied == allowed(r, need) {
-				t.Errorf("%s：%s 得到 %d %s，需要的角色是 %s", op, r, code, b, need)
+			if denied := code == 403 && strings.Contains(string(b), "需要“"); denied == allowed(x.role, need) {
+				t.Errorf("%s：%s 得到 %d %s，需要的角色是 %s", op, x.who, code, b, need)
 			}
 			if code >= 500 {
 				t.Errorf("%s：空请求导致 %d %s", op, code, b)
