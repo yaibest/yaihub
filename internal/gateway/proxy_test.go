@@ -99,15 +99,8 @@ func (g *rig) engine(dep string, c engine.Config) *engine.Engine {
 	return e
 }
 
-func dead(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().String()
-}
+// dead 是一个连不上的地址。不能借一个空闲端口再放掉：可能被后面起的假引擎拿走，反而连得上。
+const dead = "127.0.0.1:1"
 
 type opt func(*http.Request)
 
@@ -380,7 +373,7 @@ func TestEjectAndRetry(t *testing.T) {
 				bad = g.engine("dep", engine.Config{})
 				bad.SetBusy(true)
 			} else {
-				g.replica("dep", dead(t))
+				g.replica("dep", dead)
 			}
 			g.engine("dep", engine.Config{})
 			for range 20 {
@@ -440,7 +433,7 @@ func TestRetryLimits(t *testing.T) {
 	}
 	g := newRig(t)
 	for range 5 {
-		g.replica("dep", dead(t))
+		g.replica("dep", dead)
 	}
 	if c, b := g.chat(); c != 502 || code(b) != "replica_unreachable" {
 		t.Errorf("%d %s", c, b)
@@ -457,7 +450,7 @@ func TestRetryLimits(t *testing.T) {
 // 主部署不可用时，重试能落到同一服务的另一个部署上，模型名随之改变。
 func TestRetryOtherDeployment(t *testing.T) {
 	g := newRig(t)
-	g.replica("dep", dead(t))
+	g.replica("dep", dead)
 	g.engine("dep2", engine.Config{})
 	g.snap.Services[0].Targets = []*pb.GwTarget{{Deployment: "dep", Weight: 99}, {Deployment: "dep2", Weight: 1}}
 	g.p.Apply(g.snap)
@@ -665,7 +658,7 @@ func (g *rig) ws(query string, opts ...opt) (*websocket.Conn, *http.Response, er
 
 func TestWebSocket(t *testing.T) {
 	g := newRig(t)
-	g.replica("dep", dead(t)) // 建连时也会换副本
+	g.replica("dep", dead) // 建连时也会换副本
 	e := g.engine("dep", engine.Config{})
 	c, _, err := g.ws("?model=svc")
 	if err != nil {

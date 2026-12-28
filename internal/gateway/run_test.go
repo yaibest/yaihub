@@ -192,7 +192,7 @@ func TestRunWithControlPlane(t *testing.T) {
 			}
 		}
 	}()
-	for i, a := range []string{ln.Addr().String(), ln.Addr().String(), dead(t)} {
+	for i, a := range []string{ln.Addr().String(), ln.Addr().String(), dead} {
 		c.send <- &pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Probe{Probe: &pb.ProbeRequest{Id: "p", Address: a}}}
 		wait(t, "测试结果", c.get(func() bool { return len(c.probes) == i+1 }))
 	}
