@@ -19,7 +19,7 @@ func TestMetricsExist(t *testing.T) { // 2-K4
 	defined := map[string]bool{"process_resident_memory_bytes": true, "go_goroutines": true} // Prometheus 客户端库自带的
 	literal := regexp.MustCompile(`"(yaihub_[a-z_]+)"`)
 	for _, root := range []string{"../../internal/gateway", "../../internal/controlplane", "../../internal/node"} {
-		if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
 			if err != nil || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 				return err
 			}

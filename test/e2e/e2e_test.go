@@ -172,13 +172,13 @@ func TestE2EMonitoring(t *testing.T) { // 2-K4
 		t.Fatal(err)
 	}
 	for name, b := range map[string][]byte{"prometheus.yml": []byte(config), "alerts.yaml": rules} {
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil { //nolint:gosec // 容器里的 Prometheus 用别的用户读
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil { // 容器里的 Prometheus 用别的用户读
 			t.Fatal(err)
 		}
 	}
 	for from, to := range map[string]string{"metrics.token": "metrics.token", "gateway/ca.crt": "ca.crt"} {
 		compose(t, "cp", "server:/var/lib/yaihub-server/"+from, filepath.Join(dir, to))
-		if err := os.Chmod(filepath.Join(dir, to), 0o644); err != nil { //nolint:gosec // 同上
+		if err := os.Chmod(filepath.Join(dir, to), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
