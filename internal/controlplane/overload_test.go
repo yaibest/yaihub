@@ -12,6 +12,7 @@ import (
 	"time"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/test/fake-engine/engine"
 	"github.com/yaibest/yaihub/test/simnode"
 )
@@ -114,6 +115,43 @@ func TestOverloadSettings(t *testing.T) { // 2-M1、2-M2
 	}
 	if slices.Sort(levels); !slices.Equal(levels, []int32{-1, -1, 0}) {
 		t.Error(levels)
+	}
+}
+
+// 选副本的方式交给网关；服务上能看到最近 1 小时的缓存命中率。
+func TestRoutingSettings(t *testing.T) { // 2-M3
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.fakeEngine()
+	a := c.admin
+	c.deploy("demo", 1)
+	var s api.Service
+	for _, how := range []string{"least_load", "prefix"} {
+		a.ok("POST", "/apply", api.ApplyInput{Yaml: "kind: Service\nname: svc\ntargets: [{deployment: demo, weight: 1}]\nrouting: " + how + "\n"}, nil)
+		w, err := c.s.loadWorld(t.Context(), c.s.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := c.s.buildSnapshot(t.Context(), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.ok("GET", "/services/svc", nil, &s)
+		if i := slices.IndexFunc(snap.Services, func(g *pb.GwService) bool { return g.Name == "svc" }); snap.Services[i].Routing != how || s.Spec.Routing != how || s.Balancing == "" || s.CacheHitRate != nil {
+			t.Errorf("%s：%+v %+v", how, snap.Services[i], s)
+		}
+	}
+	if code, b := a.do("PUT", "/services/svc", api.ServiceInput{Name: "svc", Version: s.Version, Spec: api.ServiceSpec{Targets: s.Spec.Targets, Routing: "random"}}); code < 400 || !strings.Contains(string(b), "prefix") {
+		t.Error(code, string(b))
+	}
+	at := func(ago time.Duration, in, cached int64) {
+		c.s.metrics.record(&pb.RequestRecord{UnixMs: time.Now().Add(-ago).UnixMilli(), Service: "svc", Status: 200, InputTokens: in, CachedTokens: cached})
+	}
+	at(65*time.Minute, 1000, 0) // 1 小时以前的不算
+	at(30*time.Minute, 1000, 200)
+	at(0, 1000, 800)
+	if a.ok("GET", "/services/svc", nil, &s); s.CacheHitRate == nil || *s.CacheHitRate != 0.5 {
+		t.Errorf("%v", s.CacheHitRate)
 	}
 }
 

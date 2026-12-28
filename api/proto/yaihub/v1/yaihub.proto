@@ -475,7 +475,7 @@ message GwService {
   int64 stream_idle_ms = 3;
   int64 request_timeout_ms = 4;
   int64 created_unix = 5;
-  string routing = 6;             // 空或 least_inflight、least_load
+  string routing = 6;             // 空或 least_inflight、least_load、prefix
   string project = 7;
   GwPrice price = 8;              // 没填单价时为空
   repeated GwTarget fallback = 9; // 备用目标：targets 都用不了时依次试，weight 不用

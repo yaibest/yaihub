@@ -131,6 +131,16 @@ targets: [{ deployment: demo, weight: 100 }]
 	if out := must(t, "", "deploy", "limit", "demo", "32"); !strings.Contains(out, "同时处理 32 个") {
 		t.Error(out)
 	}
+	if out := must(t, "", "service", "routing", "qwen"); !strings.Contains(out, "最少在途请求") || !strings.Contains(out, "没有命中缓存") {
+		t.Error(out)
+	}
+	if out := must(t, "", "service", "routing", "qwen", "prefix"); !strings.Contains(out, "按前缀") {
+		t.Error(out)
+	}
+	if _, err := cli(t, "", "service", "routing", "qwen", "random"); err == nil {
+		t.Error("不认识的方式应当报错")
+	}
+	must(t, "", "service", "routing", "qwen", "least_inflight")
 	if out := must(t, "", "service", "queue", "qwen"); !strings.Contains(out, "一样多") || !strings.Contains(out, "10s") {
 		t.Error(out)
 	}

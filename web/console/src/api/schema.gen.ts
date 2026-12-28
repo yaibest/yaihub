@@ -3321,10 +3321,10 @@ export interface components {
             /** @description 默认 30m */
             requestTimeout?: string;
             /**
-             * @description 选副本的方式，默认 least_inflight
+             * @description 选副本的方式：最少在途请求（默认）、按排队数和待处理 token 数、开头相同的请求去同一个副本
              * @enum {string}
              */
-            routing?: "least_inflight" | "least_load";
+            routing?: "least_inflight" | "least_load" | "prefix";
             /** @description 不写就不算成本 */
             price?: components["schemas"]["ServicePrice"];
             /** @description 备用目标，targets 都用不了时按顺序试 */
@@ -3366,6 +3366,11 @@ export interface components {
             requestsPerMinute?: number;
             /** Format: double */
             ttftP95?: number;
+            /**
+             * Format: double
+             * @description 最近 1 小时输入 token 里命中缓存的比例，0 到 1；引擎没有报告命中数时不返回
+             */
+            cacheHitRate?: number | null;
             /** @description 当前的实时会话数 */
             sessions?: number;
             /** @description 正在用备用目标时才有 */
