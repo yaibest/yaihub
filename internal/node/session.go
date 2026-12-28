@@ -26,7 +26,7 @@ const (
 	statusEvery    = 15 * time.Second
 	inventoryEvery = time.Minute
 	reconnectMin   = 500 * time.Millisecond
-	reconnectMax   = 15 * time.Second
+	reconnectMax   = 5 * time.Second // 加上抖动最长 7.5 秒，控制面恢复后很快就能连上
 	// silentLimit：发送堵住这么久就放弃连接。控制面 30 秒收不到消息会断开。
 	silentLimit   = 20 * time.Second
 	stableConn    = 5 * time.Second // 连上过这么久再断开，立即去试其他实例

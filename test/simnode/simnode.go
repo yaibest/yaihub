@@ -41,6 +41,7 @@ type Config struct {
 	Download                time.Duration
 	Start                   time.Duration
 	Status                  time.Duration // 状态上报间隔，默认 100 毫秒
+	Heartbeat               time.Duration // 心跳间隔，默认 3 秒
 	Metrics                 bool
 	OtherMemory             map[int]int64 // 卡的编号 → 平台外占用；随指标上报
 	ReplicaPorts, DistPorts string        // 加入时指定的端口区间
@@ -93,6 +94,9 @@ func Join(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	if cfg.Status == 0 {
 		cfg.Status = 100 * time.Millisecond
+	}
+	if cfg.Heartbeat == 0 {
+		cfg.Heartbeat = 3 * time.Second
 	}
 	if cfg.Disk == 0 {
 		cfg.Disk = 4 << 40
@@ -333,7 +337,7 @@ func (n *Node) session(ctx context.Context, server string) error {
 				return err
 			}
 		}
-		if time.Since(beat) > 3*time.Second {
+		if time.Since(beat) > n.cfg.Heartbeat {
 			beat = time.Now()
 			if err := send(&pb.NodeMessage{Kind: &pb.NodeMessage_Heartbeat{Heartbeat: &pb.Heartbeat{UnixMs: beat.UnixMilli()}}}); err != nil {
 				return err

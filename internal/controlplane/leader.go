@@ -52,7 +52,7 @@ func (s *Server) term() *leadership {
 	return t
 }
 
-// startedAt 是本实例开始担任主实例的时间。在这之前的心跳记录可能不完整，不能用来判断失联。
+// startedAt 是本实例开始担任主实例的时间。
 func (s *Server) startedAt() time.Time {
 	if t := s.lead.Load(); t != nil {
 		return t.since
@@ -178,6 +178,7 @@ func (s *Server) takeOver(ctx context.Context) (*leadership, error) {
 	s.settings = settings
 	s.settingsMu.Unlock()
 	t := &leadership{fencing: uint64(fencing), since: time.Now()} //nolint:gosec // 由时间和自增得到，不会是负数
+	s.watch.begin(t.since)
 	t.ctx, t.cancel = context.WithCancel(ctx)
 	s.lead.Store(t)
 	return t, nil

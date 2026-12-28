@@ -33,6 +33,7 @@ type PlanEvent struct {
 type Planner struct {
 	W         *World
 	LostAfter time.Duration
+	Settling  bool // 控制面刚启动、停住过或者自己断网，先不判断节点失联
 	Events    []PlanEvent
 }
 
@@ -81,7 +82,7 @@ func (p *Planner) nodes() {
 		n := p.W.Nodes[name]
 		fresh := n.LastSeen != nil && p.W.Now.Sub(*n.LastSeen) <= p.LostAfter
 		switch {
-		case !fresh && n.State != api.NodeLost:
+		case !fresh && n.State != api.NodeLost && !p.Settling:
 			now := p.W.Now
 			at := now.Add(wait)
 			n.State, n.LostAt, n.MigrateAfter, n.dirty = api.NodeLost, &now, &at, true
