@@ -100,6 +100,12 @@ func estimate(t *testing.T, w *World, h api.ModelHints, preset string, engine st
 			e.preset = p
 		}
 	}
+	e.launch = newLaunchPlan(e.ev, e.in.Model.Id)
+	for _, r := range h.Recipe.Engines {
+		if r.Engine == engine {
+			e.launch.useBuiltin(&h.Recipe, r.Args)
+		}
+	}
 	var out api.Recommendation
 	if err := e.run(&out); err != nil {
 		t.Fatal(err)

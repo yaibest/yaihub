@@ -136,6 +136,16 @@ func ParseEngineVersion(data []byte) (*api.EngineVersionSpec, error) {
 	}); err != nil {
 		return nil, err
 	}
+	if _, ok := parseVersion(ev.Version); ev.Version != "" && !ok {
+		return nil, bad("version", "应为 0.35.0 这样的版本号；只有两段时要加引号")
+	}
+	if m := ev.Import; m != nil {
+		for _, a := range slices.Concat(m.CodeArgs, m.IgnoreArgs, m.OtherModels) {
+			if !strings.HasPrefix(a, "-") {
+				return nil, bad("import", "参数名应以 - 开头：%q", a)
+			}
+		}
+	}
 	for k := range ev.LayoutArgs {
 		if k != "tp" && k != "pp" && k != "dp" && k != "ep" {
 			return nil, bad("layout_args", "只支持 tp、pp、dp、ep，不支持 %q", k)
@@ -413,8 +423,8 @@ func adapterArgs(ev *api.EngineVersionSpec, dep *api.DeploymentSpec, v Vars) ([]
 	return out, nil
 }
 
-// flagName 返回参数名；不是参数时返回空。负数不算参数。
-func flagName(s string) string {
+// FlagName 返回参数名；不是参数时返回空。负数不算参数。
+func FlagName(s string) string {
 	if len(s) < 2 || s[0] != '-' {
 		return ""
 	}
@@ -426,7 +436,7 @@ func flagName(s string) string {
 }
 
 // Canon 返回把别名统一后的参数名映射函数。
-func canon(aliases map[string][]string) func(string) string {
+func Canon(aliases map[string][]string) func(string) string {
 	norm := func(s string) string { return strings.ReplaceAll(s, "_", "-") }
 	m := map[string]string{}
 	for k, vs := range aliases {
@@ -445,17 +455,17 @@ func canon(aliases map[string][]string) func(string) string {
 
 // MergeArgs 去掉 base 中被 extra 覆盖的参数，再原样追加 extra。
 func MergeArgs(base, extra []string, aliases map[string][]string) []string {
-	c := canon(aliases)
+	c := Canon(aliases)
 	over := map[string]bool{}
 	for _, s := range extra {
-		if n := flagName(s); n != "" {
+		if n := FlagName(s); n != "" {
 			over[c(n)] = true
 		}
 	}
 	out := make([]string, 0, len(base)+len(extra))
 	drop := false
 	for _, s := range base {
-		if n := flagName(s); n != "" {
+		if n := FlagName(s); n != "" {
 			drop = over[c(n)]
 		}
 		if !drop {
@@ -467,16 +477,16 @@ func MergeArgs(base, extra []string, aliases map[string][]string) []string {
 
 // OverriddenFlags 列出 extra 覆盖了哪些由平台生成的参数，用于提示。
 func OverriddenFlags(base, extra []string, aliases map[string][]string) []string {
-	c := canon(aliases)
+	c := Canon(aliases)
 	have := map[string]bool{}
 	for _, s := range base {
-		if n := flagName(s); n != "" {
+		if n := FlagName(s); n != "" {
 			have[c(n)] = true
 		}
 	}
 	var out []string
 	for _, s := range extra {
-		if n := flagName(s); n != "" && have[c(n)] {
+		if n := FlagName(s); n != "" && have[c(n)] {
 			out = append(out, n)
 		}
 	}

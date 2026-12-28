@@ -309,6 +309,9 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if in.CatalogUrl != "" && in.CatalogPublicKey == "" {
 			return in, invalid("设置远程引擎目录时必须同时设置签名公钥")
 		}
+		if in.RecipesUrl = strings.TrimRight(in.RecipesUrl, "/"); in.RecipesUrl != "" && !httpURL(in.RecipesUrl) {
+			return in, invalid("官方配方的镜像地址应以 http:// 或 https:// 开头")
+		}
 		if err := checkEnv(ctx, s.db, in.Env); err != nil {
 			return in, err
 		}

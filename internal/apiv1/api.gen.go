@@ -531,6 +531,54 @@ func (e IdentityDefaultRole) Valid() bool {
 	}
 }
 
+// Defines values for LaunchChangeKind.
+const (
+	ChangeAdded      LaunchChangeKind = "added"
+	ChangeKept       LaunchChangeKind = "kept"
+	ChangeRecomputed LaunchChangeKind = "recomputed"
+	ChangeRemoved    LaunchChangeKind = "removed"
+)
+
+// Valid indicates whether the value is a known member of the LaunchChangeKind enum.
+func (e LaunchChangeKind) Valid() bool {
+	switch e {
+	case ChangeAdded:
+		return true
+	case ChangeKept:
+		return true
+	case ChangeRecomputed:
+		return true
+	case ChangeRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LaunchSourceKind.
+const (
+	LaunchBuiltin  LaunchSourceKind = "builtin"
+	LaunchCommand  LaunchSourceKind = "command"
+	LaunchNone     LaunchSourceKind = "none"
+	LaunchOfficial LaunchSourceKind = "official"
+)
+
+// Valid indicates whether the value is a known member of the LaunchSourceKind enum.
+func (e LaunchSourceKind) Valid() bool {
+	switch e {
+	case LaunchBuiltin:
+		return true
+	case LaunchCommand:
+		return true
+	case LaunchNone:
+		return true
+	case LaunchOfficial:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Level.
 const (
 	LevelCritical Level = "critical"
@@ -826,6 +874,7 @@ func (e Phase) Valid() bool {
 const (
 	TierBalanced    RecommendOptionTier = "balanced"
 	TierLean        RecommendOptionTier = "lean"
+	TierOfficial    RecommendOptionTier = "official"
 	TierPerformance RecommendOptionTier = "performance"
 )
 
@@ -835,6 +884,8 @@ func (e RecommendOptionTier) Valid() bool {
 	case TierBalanced:
 		return true
 	case TierLean:
+		return true
+	case TierOfficial:
 		return true
 	case TierPerformance:
 		return true
@@ -1897,10 +1948,13 @@ type EngineParam struct {
 	Options []EngineParamOption `json:"options,omitempty,omitzero"`
 
 	// Portable 换引擎时带不带过去，默认带
-	Portable *bool           `json:"portable,omitzero"`
-	Suggest  []string        `json:"suggest,omitempty,omitzero"`
-	Title    string          `json:"title"`
-	Type     EngineParamType `json:"type"`
+	Portable *bool `json:"portable,omitzero"`
+
+	// Sized 取值由卡决定；用官方命令部署时由平台重新算
+	Sized   bool            `json:"sized,omitempty,omitzero"`
+	Suggest []string        `json:"suggest,omitempty,omitzero"`
+	Title   string          `json:"title"`
+	Type    EngineParamType `json:"type"`
 }
 
 // EngineParamType defines model for EngineParam.Type.
@@ -1994,6 +2048,9 @@ type EngineVersionSpec struct {
 	ShmSize        string          `json:"shm_size,omitempty,omitzero"`
 	Title          string          `json:"title,omitempty,omitzero"`
 
+	// Version 引擎的版本号，例如 0.35.0；只用来判断够不够新
+	Version string `json:"version,omitempty,omitzero"`
+
 	// Voices 引擎的音色接口；不写表示不支持
 	Voices *EngineVoices `json:"voices,omitempty"`
 	Warmup *EngineWarmup `json:"warmup,omitempty"`
@@ -2013,14 +2070,26 @@ type EngineAdapters struct {
 
 // EngineImport 怎样认出这个引擎的启动命令，用来从命令导入；不写时只能按镜像名认
 type EngineImport struct {
+	// CodeArgs 会加载别的代码的参数，从命令或官方配方带来时要用户勾选信任
+	CodeArgs []string `json:"code_args,omitempty,omitzero"`
+
 	// Commands 启动命令，例如 vllm serve；python -m 只写模块名
 	Commands []string `json:"commands,omitempty,omitzero"`
+
+	// IgnoreArgs 命令和官方配方里要去掉的参数
+	IgnoreArgs []string `json:"ignore_args,omitempty,omitzero"`
+
+	// IgnoreEnv 命令和官方配方里要去掉的环境变量
+	IgnoreEnv []string `json:"ignore_env,omitempty,omitzero"`
 
 	// Model 除了 args 里的，还有哪些参数能写模型
 	Model []string `json:"model,omitempty,omitzero"`
 
 	// ModelscopeEnv 设为 true 时从 ModelScope 下载的环境变量
 	ModelscopeEnv []string `json:"modelscope_env,omitempty,omitzero"`
+
+	// OtherModels 取值是另一个模型仓库的参数；取值是 JSON 时写成 参数名.字段名
+	OtherModels []string `json:"other_models,omitempty,omitzero"`
 
 	// Revision 写模型版本的参数
 	Revision []string `json:"revision,omitempty,omitzero"`
@@ -2189,6 +2258,12 @@ type GlobalSettings struct {
 	// MigrateAfterSeconds 失联多久后迁移，默认 120
 	MigrateAfterSeconds int `json:"migrateAfterSeconds,omitempty,omitzero"`
 
+	// RecipesOff 不联网更新引擎官方配方，只用现有的
+	RecipesOff bool `json:"recipesOff,omitempty,omitzero"`
+
+	// RecipesUrl 引擎官方配方的镜像地址；空表示官网
+	RecipesUrl string `json:"recipesUrl,omitempty,omitzero"`
+
 	// ReservationMinutes 等待中的副本最多为自己预留加速卡多久，默认 30
 	ReservationMinutes int `json:"reservationMinutes,omitempty,omitzero"`
 
@@ -2325,6 +2400,59 @@ type Inventory struct {
 	Os             string       `json:"os,omitempty,omitzero"`
 	ToolkitVersion string       `json:"toolkitVersion,omitempty,omitzero"`
 }
+
+// LaunchChange defines model for LaunchChange.
+type LaunchChange struct {
+	// Env 是环境变量
+	Env bool `json:"env,omitempty,omitzero"`
+
+	// From 原来的取值
+	From string           `json:"from,omitempty,omitzero"`
+	Kind LaunchChangeKind `json:"kind"`
+
+	// Name 参数或环境变量的名字
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+
+	// To 现在的取值
+	To string `json:"to,omitempty,omitzero"`
+}
+
+// LaunchChangeKind defines model for LaunchChange.Kind.
+type LaunchChangeKind string
+
+// LaunchFeature defines model for LaunchFeature.
+type LaunchFeature struct {
+	// Default 官方默认开不开
+	Default     bool   `json:"default"`
+	Description string `json:"description,omitempty,omitzero"`
+	Name        string `json:"name"`
+	On          bool   `json:"on"`
+
+	// Problem 不能打开的原因
+	Problem string `json:"problem,omitempty,omitzero"`
+	Title   string `json:"title"`
+}
+
+// LaunchSource 启动方式从哪里来
+type LaunchSource struct {
+	// Command 官方那条命令，或粘贴的命令
+	Command string           `json:"command,omitempty,omitzero"`
+	Kind    LaunchSourceKind `json:"kind"`
+
+	// Problem 平台拼出来的和官方那条命令对不上时的原因；这时只当参考
+	Problem string `json:"problem,omitempty,omitzero"`
+	Title   string `json:"title"`
+
+	// Updated 官方最后改这份配方的日期
+	Updated string `json:"updated,omitempty,omitzero"`
+
+	// Url 官方配方的网页
+	Url string `json:"url,omitempty,omitzero"`
+}
+
+// LaunchSourceKind defines model for LaunchSource.Kind.
+type LaunchSourceKind string
 
 // Layout defines model for Layout.
 type Layout struct {
@@ -2949,6 +3077,9 @@ type Recipe struct {
 	Engines       []RecipeArgs `json:"engines"`
 	Name          string       `json:"name"`
 
+	// Override 排在引擎官方配方前面；只用于实测发现官方写错的
+	Override bool `json:"override,omitempty,omitzero"`
+
 	// Repositories 仓库名的正则表达式，不区分大小写
 	Repositories []string `json:"repositories,omitempty,omitzero"`
 
@@ -2964,13 +3095,19 @@ type RecipeArgs struct {
 	Note   string   `json:"note,omitempty,omitzero"`
 }
 
-// RecommendInput defines model for RecommendInput.
+// RecommendInput model 和 command 写一个
 type RecommendInput struct {
+	// Command 引擎的启动命令，或官方配方的网页地址；平台不会去访问这个地址
+	Command string `json:"command,omitempty,omitzero"`
+
 	// Engine 不填按模型类型选
-	Engine        string   `json:"engine,omitempty,omitzero"`
-	EngineVersion string   `json:"engineVersion,omitempty,omitzero"`
-	Model         ModelRef `json:"model"`
-	Name          string   `json:"name,omitempty,omitzero"`
+	Engine        string `json:"engine,omitempty,omitzero"`
+	EngineVersion string `json:"engineVersion,omitempty,omitzero"`
+
+	// Features 官方配方里和默认不同的功能，名字见 Recommendation.features
+	Features map[string]bool `json:"features,omitempty,omitzero"`
+	Model    ModelRef        `json:"model,omitempty,omitzero"`
+	Name     string          `json:"name,omitempty,omitzero"`
 
 	// Preset 不填用 general
 	Preset  string `json:"preset,omitempty,omitzero"`
@@ -2979,6 +3116,9 @@ type RecommendInput struct {
 
 // RecommendOption defines model for RecommendOption.
 type RecommendOption struct {
+	// Changes 和官方命令（或粘贴的命令）逐项对照
+	Changes []LaunchChange `json:"changes,omitempty,omitzero"`
+
 	// Concurrency 估算能同时放下几个用满上下文的请求；算不准时没有
 	Concurrency   float64         `json:"concurrency,omitempty,omitzero"`
 	ContextLength int             `json:"contextLength,omitempty,omitzero"`
@@ -2998,16 +3138,25 @@ type RecommendOptionTier string
 // Recommendation defines model for Recommendation.
 type Recommendation struct {
 	// Alternatives 放不下时，同系列里放得下的
-	Alternatives  []HubModel        `json:"alternatives"`
-	Engine        string            `json:"engine"`
-	EngineVersion string            `json:"engineVersion"`
-	Model         ModelHints        `json:"model"`
-	Notes         []string          `json:"notes"`
-	Options       []RecommendOption `json:"options"`
-	Preset        string            `json:"preset"`
+	Alternatives  []HubModel `json:"alternatives"`
+	Engine        string     `json:"engine"`
+	EngineVersion string     `json:"engineVersion"`
+
+	// Features 官方配方里可以开关的功能
+	Features []LaunchFeature `json:"features,omitempty,omitzero"`
+
+	// Launch 启动方式从哪里来
+	Launch  LaunchSource      `json:"launch,omitempty,omitzero"`
+	Model   ModelHints        `json:"model"`
+	Notes   []string          `json:"notes"`
+	Options []RecommendOption `json:"options"`
+	Preset  string            `json:"preset"`
 
 	// Problem 给不出推荐的原因，例如放不下、差多少
 	Problem string `json:"problem,omitempty,omitzero"`
+
+	// Trust 部署前要用户勾选信任的原因；空表示不用
+	Trust []string `json:"trust,omitempty,omitzero"`
 }
 
 // Replica defines model for Replica.
@@ -3324,6 +3473,32 @@ type UpgradeNode struct {
 
 // UpgradeNodeState defines model for UpgradeNode.State.
 type UpgradeNodeState string
+
+// UpstreamRecipes defines model for UpstreamRecipes.
+type UpstreamRecipes struct {
+	// Changed 最近一次更新里新的或改过的
+	Changed int `json:"changed,omitempty,omitzero"`
+
+	// CheckedAt 最近一次尝试的时间
+	CheckedAt time.Time `json:"checkedAt,omitempty,omitzero"`
+
+	// Count 现在有几份
+	Count int `json:"count"`
+
+	// Enabled 每天从 source 更新
+	Enabled bool `json:"enabled"`
+
+	// Problem 最近一次为什么没有更新成，或哪些没更新成；这时继续用上一次的
+	Problem    string `json:"problem,omitempty,omitzero"`
+	Refreshing bool   `json:"refreshing"`
+
+	// Snapshot 还没有联网更新过，用的是安装包里的快照
+	Snapshot bool   `json:"snapshot,omitempty,omitzero"`
+	Source   string `json:"source"`
+
+	// UpdatedAt 最近一次成功更新的时间
+	UpdatedAt time.Time `json:"updatedAt,omitempty,omitzero"`
+}
 
 // UsageRow defines model for UsageRow.
 type UsageRow struct {
@@ -3966,6 +4141,12 @@ type ServerInterface interface {
 	// ListRecipes 内置模型配方
 	// (GET /recipes)
 	ListRecipes(w http.ResponseWriter, r *http.Request)
+	// GetUpstreamRecipes 引擎官方配方的更新情况
+	// (GET /recipes/upstream)
+	GetUpstreamRecipes(w http.ResponseWriter, r *http.Request)
+	// RefreshUpstreamRecipes 立即更新官方配方；在后台进行，进度用 GET 查
+	// (POST /recipes/upstream/refresh)
+	RefreshUpstreamRecipes(w http.ResponseWriter, r *http.Request)
 
 	// (GET /secrets)
 	ListSecrets(w http.ResponseWriter, r *http.Request)
@@ -6305,6 +6486,34 @@ func (siw *ServerInterfaceWrapper) ListRecipes(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetUpstreamRecipes operation middleware
+func (siw *ServerInterfaceWrapper) GetUpstreamRecipes(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUpstreamRecipes(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshUpstreamRecipes operation middleware
+func (siw *ServerInterfaceWrapper) RefreshUpstreamRecipes(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshUpstreamRecipes(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSecrets operation middleware
 func (siw *ServerInterfaceWrapper) ListSecrets(w http.ResponseWriter, r *http.Request) {
 
@@ -7186,6 +7395,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/deployments/recommend", wrapper.RecommendDeployment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/deployments/import-command", wrapper.ImportCommand)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/recipes", wrapper.ListRecipes)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/recipes/upstream", wrapper.GetUpstreamRecipes)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/recipes/upstream/refresh", wrapper.RefreshUpstreamRecipes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/services", wrapper.ListServices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/services", wrapper.CreateService)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/services/{name}", wrapper.DeleteService)

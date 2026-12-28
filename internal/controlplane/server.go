@@ -73,9 +73,13 @@ type Server struct {
 	recipes  []catalog.Recipe
 	presets  []api.Preset
 	hubPages hubCache
-	bench    benchManager
-	tune     tuneManager
-	started  time.Time
+	// 立即更新官方配方的信号，和是不是正在更新。
+	recipesKick chan struct{}
+	recipesBusy atomic.Bool
+	recipesFast float64
+	bench       benchManager
+	tune        tuneManager
+	started     time.Time
 
 	nodes    *nodeHub
 	gateways *gatewayHub
@@ -120,7 +124,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1), blocked: map[string]string{}, hub: cfg.Hub}
+	s := &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1), recipesKick: make(chan struct{}, 1), recipesFast: recipesFast, blocked: map[string]string{}, hub: cfg.Hub}
 	if err := s.init(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -324,7 +328,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tc *tls.Config) err
 		BaseContext: func(net.Listener) context.Context { return ctx }, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug)}
 	var wg sync.WaitGroup
 	// 调和、清理、告警、指标都由主实例做。
-	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop}
+	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop}
 	wg.Go(func() { s.leaderLoop(ctx, jobs) })
 	wg.Go(func() { s.presenceLoop(ctx) })
 	go func() {

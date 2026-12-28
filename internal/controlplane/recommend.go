@@ -15,6 +15,7 @@ import (
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/catalog"
+	"github.com/yaibest/yaihub/internal/recipes"
 	"github.com/yaibest/yaihub/internal/store"
 )
 
@@ -211,6 +212,13 @@ func (s *Server) RecommendDeployment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput) (api.Recommendation, error) {
 	out := api.Recommendation{Options: []api.RecommendOption{}, Notes: []string{}, Alternatives: []api.HubModel{}}
 	in.Preset = cmp.Or(in.Preset, defaultPreset)
+	pasted, err := s.readCommand(ctx, &in)
+	if err != nil {
+		return out, err
+	}
+	if in.Model.Id == "" {
+		return out, invalid("model 和 command 要写一个")
+	}
 	if err := checkSecret(ctx, s.db, in.Model.TokenSecret, api.SecretToken); err != nil {
 		return out, err
 	}
@@ -227,7 +235,19 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	}
 	env, _ := s.effective(nil, nil)
 	h := s.identify(ctx, in.Model, env, "")
-	s.recommend(&h, in.Model)
+	official, profiles, err := s.officialRecipe(ctx, in.Model.Id)
+	if err != nil {
+		return out, err
+	}
+	builtin := s.builtinRecipe(&h, in.Model)
+	if official != nil && (in.Engine == "" || in.Engine == officialEngine) && (builtin == nil || !builtin.Override) {
+		h.Recipe = api.Recipe{Name: official.ID, Title: modelTitle(official), Source: "vLLM 官方配方", Engines: []api.RecipeArgs{{Engine: officialEngine, Args: []string{}}}}
+	} else {
+		official = nil
+		if builtin != nil {
+			h.Recipe = *builtin
+		}
+	}
 	if in.Model.Source == api.SourceImported && h.SizeBytes == 0 {
 		if err := s.db.QueryRow(ctx, `SELECT coalesce(max(size_bytes), 0) FROM models WHERE source=$1 AND name=$2 AND revision=$3`, in.Model.Source, in.Model.Id, in.Model.Revision).Scan(&h.SizeBytes); err != nil {
 			return out, err
@@ -243,7 +263,28 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	}
 	h.SuggestedDevices = suggestDevices(&h, world)
 	out.Model, out.Engine, out.EngineVersion, out.Preset = h, ev.Engine, ev.Name, in.Preset
-	e := &estimator{world: world, ev: &ev.Spec, hints: &h, preset: preset, in: in, project: project}
+	plan := newLaunchPlan(&ev.Spec, in.Model.Id)
+	switch {
+	case pasted != nil:
+		if ev.Engine != officialEngine {
+			official = nil
+		}
+		plan.usePasted(pasted, in.Command, official, profiles)
+		out.Notes = append(out.Notes, pasted.General...)
+		if official == nil {
+			out.Notes = append(out.Notes, "官方配方里没有这个模型，分不清命令里哪些参数只适合某些卡。命令可能是给别的卡写的，起不来时先看这些参数")
+		}
+	case official != nil && ev.Engine == officialEngine:
+		plan.useOfficial(official, profiles, s.recipesURL(), in.Features)
+	default:
+		if i := slices.IndexFunc(h.Recipe.Engines, func(r api.RecipeArgs) bool { return r.Engine == ev.Engine }); i >= 0 {
+			plan.useBuiltin(&h.Recipe, h.Recipe.Engines[i].Args)
+			if n := h.Recipe.Engines[i].Note; n != "" {
+				out.Notes = append(out.Notes, n)
+			}
+		}
+	}
+	e := &estimator{world: world, ev: &ev.Spec, hints: &h, preset: preset, in: in, project: project, launch: plan}
 	if err := e.run(&out); err != nil {
 		return out, err
 	}
@@ -271,7 +312,7 @@ type estimator struct {
 	chat     bool
 	image    bool
 	name     string
-	args     []string
+	launch   *launchPlan
 	values   map[string]string
 }
 
@@ -284,7 +325,9 @@ type plan struct {
 	memory      int64 // 每张卡预计占用
 	context     int
 	concurrency float64
-	offload     bool // 把生成部分逐层放到内存
+	offload     bool            // 把生成部分逐层放到内存
+	model       string          // 只用这种型号的卡
+	layout      *catalog.Layout // 不为空时照它，否则用 devices 张卡做张量并行
 	reasons     []string
 }
 
@@ -363,12 +406,6 @@ func (e *estimator) run(out *api.Recommendation) error {
 		}
 	}
 	e.name = e.world.freeName(e.in.Name, e.in.Model.Id)
-	if i := slices.IndexFunc(h.Recipe.Engines, func(r api.RecipeArgs) bool { return r.Engine == e.ev.Engine }); i >= 0 {
-		e.args = h.Recipe.Engines[i].Args
-		if n := h.Recipe.Engines[i].Note; n != "" {
-			out.Notes = append(out.Notes, n)
-		}
-	}
 	e.values = map[string]string{}
 	if e.chat {
 		for k, v := range e.preset.Values {
@@ -378,6 +415,7 @@ func (e *estimator) run(out *api.Recommendation) error {
 			out.Notes = append(out.Notes, fmt.Sprintf("%s 没有这个预设里的 %s，已跳过", cmp.Or(e.ev.Title, e.ev.Engine), paramTitles(skipped)))
 		}
 	}
+	e.describe(out)
 	switch {
 	case h.SizeBytes <= 0:
 		out.Problem = "读不到模型大小，算不出推荐配置。可以自定义部署，由引擎判断能不能运行"
@@ -386,7 +424,11 @@ func (e *estimator) run(out *api.Recommendation) error {
 		out.Problem = "现在没有能用的加速卡：节点不在线、已封锁，或和引擎要求的驱动、型号不匹配"
 		return nil
 	}
-	for _, p := range e.plans(limit) {
+	plans := e.plans(limit)
+	if p, ok := e.official(); ok {
+		plans = append([]plan{p}, plans...)
+	}
+	for _, p := range plans {
 		o, wait, err := e.place(p)
 		if err != nil {
 			return err
@@ -580,17 +622,77 @@ func (e *estimator) whole(tier api.RecommendOptionTier, title string, devices in
 	return p
 }
 
+// describe 填好启动方式的来历，和还没选卡时就能确定的内容。
+func (e *estimator) describe(out *api.Recommendation) {
+	var c recipes.Card
+	if best := maxFree(e.cards); best.Device != nil {
+		c = cardOf(best.Device)
+	}
+	hw := recipes.HardwareOf(e.launch.profiles, c, 1)
+	f := e.launch.fit(hw, false)
+	if r := e.launch.recipe; r != nil && c.Model != "" && !r.Listed(e.launch.variant, hw) {
+		out.Notes = append(out.Notes, fmt.Sprintf("官方配方没有写明这个仓库能用在 %s 上，不保证能启动", c.Model))
+	}
+	out.Launch, out.Features, out.Trust = e.launch.source, e.launch.view(f.options), f.trust
+}
+
+// official 是照官方原样的一档：卡的型号和张数正好和官方写的一样时才有。
+func (e *estimator) official() (plan, bool) {
+	rc := e.launch.theirs.exact
+	if rc == nil || rc.Nodes > 1 || len(rc.Argv) == 0 {
+		return plan{}, false
+	}
+	x := e.launch.official()
+	n := x.Devices()
+	var same []card
+	for _, c := range e.cards {
+		if rc.Profile.Is(cardOf(c.Device)) {
+			same = append(same, c)
+		}
+	}
+	count := map[string]int{}
+	for _, c := range same {
+		if c.whole {
+			count[c.Node]++
+		}
+	}
+	if !slices.ContainsFunc(same, func(c card) bool { return count[c.Node] >= n }) {
+		return plan{}, false
+	}
+	p := e.whole(api.TierOfficial, "官方", n, same[0].Info.MemoryBytes, 0)
+	p.model, p.layout = same[0].Info.Model, &x
+	p.context = e.hints.ContextLength
+	if args, _ := catalog.ParamArgs(e.ev, map[string]string{catalog.ParamContext: "1"}); len(args) > 0 {
+		_, gs := catalog.SplitArgs(rc.Argv)
+		for _, g := range gs {
+			if v, err := strconv.Atoi(strings.Join(g.Vals, "")); err == nil && strings.HasPrefix(args[0], g.Flag+"=") {
+				p.context = v
+			}
+		}
+	}
+	p.concurrency = e.holds(n, p.context, p.memory)
+	p.reasons = []string{fmt.Sprintf("和官方写的一样：%d 张 %s，数值全部照官方的", n, rc.Profile.Name)}
+	return p, true
+}
+
 // place 用真正的调度规则放一遍，放不下的不推荐。
 func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 	spec := api.DeploymentSpec{Model: e.in.Model, Engine: e.ev.Engine, EngineVersion: e.ev.Name}
-	if p.budget > 0 {
+	switch {
+	case p.budget > 0:
 		spec.Resources = api.Resources{Layout: api.Layout{Tp: 1}, MemoryBudget: strconv.FormatFloat(math.Floor(float64(p.budget)/(1<<30)*10)/10, 'f', -1, 64) + "Gi"}
-	} else {
+	case p.layout != nil:
+		spec.Resources.Layout = api.Layout{Tp: p.layout.TP, Pp: p.layout.PP, Dp: p.layout.DP, Ep: p.layout.EP}
+	default:
 		spec.Resources.Layout.Tp = p.devices
 	}
+	spec.Resources.DeviceModel = p.model
 	values := map[string]string{}
+	exact := p.tier == api.TierOfficial
 	for k, v := range e.values {
-		values[k] = v
+		if !exact {
+			values[k] = v
+		}
 	}
 	if e.pooled && p.context >= e.hints.ContextLength {
 		p.context = 0 // 没有缩短时不写，用模型自己的长度
@@ -598,30 +700,46 @@ func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 	if e.pooled {
 		p.concurrency = 0 // 实际请求远比最大长度短，按最长的算没有意义
 	}
-	if p.context > 0 {
+	if p.context > 0 && !exact {
 		values[catalog.ParamContext] = strconv.Itoa(p.context)
 	}
 	if p.offload {
 		values[catalog.ParamOffload] = catalog.OffloadLayer
 	}
 	params, _ := catalog.ParamArgs(e.ev, values)
-	spec.Args = append(append([]string{}, params...), e.args...)
-	rev := &Revision{Deployment: e.name, Spec: spec, Engine: *e.ev, Project: e.world.Projects[e.project]}
-	req, err := NewRequest(rev)
-	if err != nil {
-		return nil, "", err
+	at, wait, err := e.put(&spec)
+	if at == nil || err != nil {
+		return nil, wait, err
 	}
-	at, wait := Place(e.world, req)
-	if at == nil {
-		return nil, wait, nil
+	// 放在哪种卡上定下来以后，才知道官方写给这种卡的参数用不用得上。
+	d := at.Members[0].Devices[0]
+	f := e.launch.fit(recipes.HardwareOf(e.launch.profiles, cardOf(d), len(at.Members[0].Devices)), exact)
+	spec.Args = catalog.MergeArgs(params, f.args, e.ev.Aliases)
+	if len(f.env) > 0 {
+		spec.Env = f.env
+	}
+	if f.pinned && slices.ContainsFunc(e.cards, func(c card) bool { return c.Info.Model != d.Info.Model }) {
+		spec.Resources.DeviceModel = d.Info.Model
+		if at, wait, err = e.put(&spec); at == nil || err != nil {
+			return nil, wait, err
+		}
 	}
 	view, _ := at.view()
 	one := 1
 	return &api.RecommendOption{
 		Tier: p.tier, Title: p.title, Placement: view, MemoryBytes: p.memory, ContextLength: p.context, Concurrency: max(p.concurrency, 0),
 		Input:   api.DeploymentInput{Project: e.project, Name: e.name, Replicas: &one, Spec: spec},
-		Reasons: append([]string{}, p.reasons...),
+		Reasons: append([]string{}, p.reasons...), Changes: e.launch.changes(&spec, f, d.Info.Model),
 	}, "", nil
+}
+
+func (e *estimator) put(spec *api.DeploymentSpec) (*Placement, string, error) {
+	req, err := NewRequest(&Revision{Deployment: e.name, Spec: *spec, Engine: *e.ev, Project: e.world.Projects[e.project]})
+	if err != nil {
+		return nil, "", err
+	}
+	at, wait := Place(e.world, req)
+	return at, wait, nil
 }
 
 var notName = regexp.MustCompile(`[^a-z0-9.-]+`)

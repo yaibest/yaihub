@@ -34,7 +34,7 @@ func checkParams(ps []api.EngineParam) error {
 			return errors.New("每一项都要有 key 和 title")
 		case seen[p.Key]:
 			return fmt.Errorf("key %q 重复", p.Key)
-		case flagName(p.Flag) == "" || strings.ContainsAny(p.Flag, "= \t"):
+		case FlagName(p.Flag) == "" || strings.ContainsAny(p.Flag, "= \t"):
 			return fmt.Errorf("%s 的 flag 应为以 - 开头的参数名", p.Key)
 		case !p.Type.Valid():
 			return fmt.Errorf("%s 的 type %q 不支持", p.Key, p.Type)

@@ -3,6 +3,7 @@
 kind: EngineVersion
 engine: sglang
 name: v1.0.1
+version: 1.0.1
 title: SGLang
 description: 大语言模型，长上下文表现好
 image: lmsysorg/sglang:v1.0.1
@@ -36,6 +37,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     flag: --context-length
     type: tokens
     suggest: ["8192", "32768", "131072"]
+    sized: true
   - key: max_concurrency
     title: 最大并发请求
     help: 最多同时处理几个请求。调大提高吞吐，单个请求会变慢。
@@ -43,6 +45,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     type: int
     min: 1
     suggest: ["16", "64", "256"]
+    sized: true
   - key: memory_fraction
     title: 显存占比
     help: 权重和 KV 缓存占启动前空闲显存的多少，0 到 1。共享一张卡时由显存预算换算，不用填。
@@ -51,6 +54,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     min: 0.1
     max: 0.98
     portable: false
+    sized: true
   - key: batch_tokens
     title: 单批 token 数
     help: 一批里最多处理多少输入 token。调大提高吞吐，但会拖慢正在输出的请求。
@@ -58,6 +62,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     type: tokens
     suggest: ["8192", "16384", "65536"]
     portable: false
+    sized: true
   - key: quantization
     title: 量化方式
     help: 一般不用填，引擎会从模型里读出来。
@@ -81,6 +86,11 @@ import:                 # 从命令导入时怎样认出它
   model: [--model]
   revision: [--revision]
   modelscope_env: [SGLANG_USE_MODELSCOPE]
+  # 对照过 v1.0.1 的 srt/arg_groups/fields。
+  code_args: [--custom-weight-loader, --forward-hooks, --enable-custom-logit-processor, --hicache-storage-backend-extra-config, --tool-server]
+  ignore_args: [--allowed-local-media-paths, --allow-local-media-files, --allow-private-media-hosts, --allowed-media-domains, --admin-api-key,
+    --ssl-keyfile, --ssl-certfile, --ssl-ca-certs, --ssl-keyfile-password, --grpc-mode, --grpc-port, --download-dir, --config]
+  other_models: [--speculative-draft-model-path, --tokenizer-path]
 adapters:
   args: [--enable-lora, --lora-paths]
   each: ["{{adapter_name}}={{adapter_path}}"]

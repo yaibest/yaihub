@@ -3,6 +3,7 @@
 kind: EngineVersion
 engine: vllm-omni
 name: v0.34.0
+version: 0.34.0
 title: vLLM-Omni
 description: 语音合成与全模态模型
 image: vllm/vllm-omni:v0.34.0

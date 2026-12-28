@@ -218,6 +218,10 @@ paths:
     post: { operationId: importCommand, tags: [deployments], summary: 把 vllm serve、docker run 这类命令解析成部署配置，不创建部署, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CommandInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ImportedCommand' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /recipes:
     get: { operationId: listRecipes, tags: [models], summary: 内置模型配方, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Recipe' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /recipes/upstream:
+    get: { operationId: getUpstreamRecipes, tags: [models], summary: 引擎官方配方的更新情况, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/UpstreamRecipes' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /recipes/upstream/refresh:
+    post: { operationId: refreshUpstreamRecipes, tags: [models], summary: 立即更新官方配方；在后台进行，进度用 GET 查, responses: { '202': { description: 已经开始, content: { application/json: { schema: { $ref: '#/components/schemas/UpstreamRecipes' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /services:
     get: { operationId: listServices, tags: [services], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Service' } } } } }, default: { $ref: '#/components/responses/Error' } } }
     post: { operationId: createService, tags: [services], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Service' } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -566,6 +570,7 @@ components:
         kind: { type: string }
         engine: { type: string }
         name: { type: string }
+        version: { type: string, description: 引擎的版本号，例如 0.35.0；只用来判断够不够新 }
         title: { type: string }
         description: { type: string }
         image: { type: string }
@@ -601,6 +606,10 @@ components:
             model: { type: array, items: { type: string }, description: 除了 args 里的，还有哪些参数能写模型 }
             revision: { type: array, items: { type: string }, description: 写模型版本的参数 }
             modelscope_env: { type: array, items: { type: string }, description: 设为 true 时从 ModelScope 下载的环境变量 }
+            code_args: { type: array, items: { type: string }, description: 会加载别的代码的参数，从命令或官方配方带来时要用户勾选信任 }
+            ignore_args: { type: array, items: { type: string }, description: 命令和官方配方里要去掉的参数 }
+            ignore_env: { type: array, items: { type: string }, description: 命令和官方配方里要去掉的环境变量 }
+            other_models: { type: array, items: { type: string }, description: '取值是另一个模型仓库的参数；取值是 JSON 时写成 参数名.字段名' }
     EngineParam:
       type: object
       required: [key, title, flag, type]
@@ -617,6 +626,7 @@ components:
         max: { type: number, format: double, nullable: true, x-go-type: '*float64' }
         inverted: { type: boolean, description: 参数的含义和 key 相反 }
         portable: { type: boolean, nullable: true, x-go-type: '*bool', description: 换引擎时带不带过去，默认带 }
+        sized: { type: boolean, description: 取值由卡决定；用官方命令部署时由平台重新算 }
     EngineParamOption: { type: object, required: [key, title], additionalProperties: false, properties: { key: { type: string, description: 各引擎通用的名字 }, value: { type: string, description: 真实的取值；不写就是 key }, title: { type: string } } }
     Preset:
       type: object
@@ -667,20 +677,22 @@ components:
     HubPage: { type: object, required: [items, total], properties: { items: { type: array, items: { $ref: '#/components/schemas/HubModel' } }, total: { type: integer, format: int64, description: 上游没有给出总数时是 -1 }, more: { type: boolean } } }
     RecommendInput:
       type: object
-      required: [model]
       additionalProperties: false
+      description: model 和 command 写一个
       properties:
         model: { $ref: '#/components/schemas/ModelRef' }
+        command: { type: string, description: 引擎的启动命令，或官方配方的网页地址；平台不会去访问这个地址 }
         engine: { type: string, description: 不填按模型类型选 }
         engineVersion: { type: string }
         preset: { type: string, description: 不填用 general }
         project: { type: string }
         name: { type: string }
+        features: { type: object, additionalProperties: { type: boolean }, description: 官方配方里和默认不同的功能，名字见 Recommendation.features }
     RecommendOption:
       type: object
       required: [tier, title, input, placement, reasons]
       properties:
-        tier: { type: string, enum: [lean, balanced, performance], x-enum-varnames: [TierLean, TierBalanced, TierPerformance] }
+        tier: { type: string, enum: [official, lean, balanced, performance], x-enum-varnames: [TierOfficial, TierLean, TierBalanced, TierPerformance] }
         title: { type: string }
         input: { $ref: '#/components/schemas/DeploymentInput' }
         placement: { $ref: '#/components/schemas/PlacementPreview' }
@@ -688,6 +700,7 @@ components:
         contextLength: { type: integer }
         concurrency: { type: number, format: double, description: 估算能同时放下几个用满上下文的请求；算不准时没有 }
         reasons: { type: array, items: { type: string } }
+        changes: { type: array, items: { $ref: '#/components/schemas/LaunchChange' }, description: 和官方命令（或粘贴的命令）逐项对照 }
     Recommendation:
       type: object
       required: [model, engine, engineVersion, preset, options, notes, alternatives]
@@ -700,6 +713,53 @@ components:
         problem: { type: string, description: 给不出推荐的原因，例如放不下、差多少 }
         notes: { type: array, items: { type: string } }
         alternatives: { type: array, items: { $ref: '#/components/schemas/HubModel' }, description: 放不下时，同系列里放得下的 }
+        launch: { $ref: '#/components/schemas/LaunchSource' }
+        features: { type: array, items: { $ref: '#/components/schemas/LaunchFeature' }, description: 官方配方里可以开关的功能 }
+        trust: { type: array, items: { type: string }, description: 部署前要用户勾选信任的原因；空表示不用 }
+    LaunchSource:
+      type: object
+      required: [kind, title]
+      description: 启动方式从哪里来
+      properties:
+        kind: { type: string, enum: [command, official, builtin, none], x-enum-varnames: [LaunchCommand, LaunchOfficial, LaunchBuiltin, LaunchNone] }
+        title: { type: string }
+        url: { type: string, description: 官方配方的网页 }
+        updated: { type: string, description: 官方最后改这份配方的日期 }
+        problem: { type: string, description: 平台拼出来的和官方那条命令对不上时的原因；这时只当参考 }
+        command: { type: string, description: 官方那条命令，或粘贴的命令 }
+    LaunchFeature:
+      type: object
+      required: [name, title, on, default]
+      properties:
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        on: { type: boolean }
+        default: { type: boolean, description: 官方默认开不开 }
+        problem: { type: string, description: 不能打开的原因 }
+    LaunchChange:
+      type: object
+      required: [name, kind, reason]
+      properties:
+        name: { type: string, description: 参数或环境变量的名字 }
+        env: { type: boolean, description: 是环境变量 }
+        from: { type: string, description: 原来的取值 }
+        to: { type: string, description: 现在的取值 }
+        kind: { type: string, enum: [kept, recomputed, removed, added], x-enum-varnames: [ChangeKept, ChangeRecomputed, ChangeRemoved, ChangeAdded] }
+        reason: { type: string }
+    UpstreamRecipes:
+      type: object
+      required: [enabled, source, count, refreshing]
+      properties:
+        enabled: { type: boolean, description: 每天从 source 更新 }
+        source: { type: string }
+        count: { type: integer, description: 现在有几份 }
+        snapshot: { type: boolean, description: 还没有联网更新过，用的是安装包里的快照 }
+        updatedAt: { type: string, format: date-time, description: 最近一次成功更新的时间 }
+        checkedAt: { type: string, format: date-time, description: 最近一次尝试的时间 }
+        changed: { type: integer, description: 最近一次更新里新的或改过的 }
+        problem: { type: string, description: 最近一次为什么没有更新成，或哪些没更新成；这时继续用上一次的 }
+        refreshing: { type: boolean }
     CommandInput: { type: object, required: [command], additionalProperties: false, properties: { command: { type: string }, project: { type: string } } }
     ImportedCommand:
       type: object
@@ -937,6 +997,8 @@ components:
         identity: { $ref: '#/components/schemas/Identity' }
         catalogUrl: { type: string, description: 远程引擎目录；空表示关闭 }
         catalogPublicKey: { type: string, description: Ed25519 公钥，base64 }
+        recipesOff: { type: boolean, description: 不联网更新引擎官方配方，只用现有的 }
+        recipesUrl: { type: string, description: 引擎官方配方的镜像地址；空表示官网 }
     ChannelType: { type: string, enum: [webhook, wecom, dingtalk, feishu, email], x-enum-varnames: [ChannelWebhook, ChannelWecom, ChannelDingtalk, ChannelFeishu, ChannelEmail] }
     Channel:
       type: object
@@ -1201,6 +1263,7 @@ components:
         repositories: { type: array, items: { type: string }, description: 仓库名的正则表达式，不区分大小写 }
         engines: { type: array, items: { $ref: '#/components/schemas/RecipeArgs' } }
         source: { type: string, description: 依据 }
+        override: { type: boolean, description: 排在引擎官方配方前面；只用于实测发现官方写错的 }
     ApplyInput: { type: object, required: [yaml], properties: { yaml: { type: string }, dryRun: { type: boolean }, allowDowntime: { type: boolean } } }
     ApplyResult: { type: object, required: [items, applied], properties: { applied: { type: boolean }, items: { type: array, items: { $ref: '#/components/schemas/ApplyItem' } } } }
     ApplyItem: { type: object, required: [kind, name, action], properties: { kind: { type: string }, name: { type: string }, action: { type: string, enum: [create, update, unchanged] }, changes: { type: array, items: { $ref: '#/components/schemas/FieldChange' } }, rollsOut: { type: boolean }, warnings: { type: array, items: { type: string } } } }
