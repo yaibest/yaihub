@@ -31,12 +31,13 @@ type deploymentDoc struct {
 
 // applyStep 是一份文档对应的动作。
 type applyStep struct {
-	item   api.ApplyItem
-	change *change
-	svc    *api.ServiceInput
-	engine *api.EngineVersionSpec
-	preset *api.PresetInput
-	text   string
+	item    api.ApplyItem
+	change  *change
+	svc     *api.ServiceInput
+	engine  *api.EngineVersionSpec
+	preset  *api.PresetInput
+	outside *api.ExternalProviderInput
+	text    string
 }
 
 // Apply 提交声明式 YAML：先算差异，dryRun 时到此为止；否则在一个事务里全部生效。
@@ -98,6 +99,11 @@ func (s *Server) Apply(w http.ResponseWriter, r *http.Request) {
 					if _, err := s.saveService(ctx, tx, *st.svc, st.item.Action == "create"); err != nil {
 						return err
 					}
+				case st.outside != nil:
+					var err error
+					if st.text, err = s.saveExternal(ctx, tx, st.outside, st.item.Action == "create"); err != nil {
+						return err
+					}
 				case st.preset != nil:
 					if _, err := s.savePreset(ctx, tx, *st.preset, st.item.Action == "create"); err != nil {
 						return err
@@ -121,6 +127,8 @@ func (s *Server) Apply(w http.ResponseWriter, r *http.Request) {
 				out.Items[i].Warnings = append(out.Items[i].Warnings, st.change.warnings...)
 			case st.svc != nil:
 				s.emitService(ctx, st.svc.Name, st.svc.Spec, st.item.Action == "create")
+			case st.outside != nil:
+				s.emitExternal(ctx, st.outside.Name, st.text, st.item.Action == "create")
 			case st.preset != nil:
 				s.emitPreset(ctx, st.preset.Name, st.item.Action == "create")
 			case st.engine != nil:
@@ -139,6 +147,7 @@ func (s *Server) planApply(ctx context.Context, docs []*yaml.Node, in api.ApplyI
 	engines := map[string]*engineVersion{}
 	var deps []string
 	projects := map[string]string{} // 这次提交的部署在哪个项目
+	externals := map[string]*externalProvider{}
 	seen := map[string]bool{}
 	for _, n := range docs {
 		kind := ""
@@ -217,7 +226,7 @@ func (s *Server) planApply(ctx context.Context, docs []*yaml.Node, in api.ApplyI
 			if v.Project, err = resolveProject(ctx, s.db, v.Project, old.Project); err != nil {
 				return nil, err
 			}
-			if err := checkTargetsProject(ctx, s.db, v.Project, &sp, projects); err != nil {
+			if err := checkTargetsProject(ctx, s.db, v.Project, &sp, &old.Spec, projects, externals); err != nil {
 				return nil, err
 			}
 			if err := checkService(ctx, s.db, v.Name, &sp, deps...); err != nil {
@@ -260,8 +269,34 @@ func (s *Server) planApply(ctx context.Context, docs []*yaml.Node, in api.ApplyI
 					st.item.Action = "unchanged"
 				}
 			}
+		case "ExternalProvider":
+			if u := auditOf(ctx).user; u != nil && u.Role != api.RoleAdmin {
+				return nil, forbidden("只有管理员能改外部来源")
+			}
+			v := api.ExternalProviderInput{}
+			if err := yamlx.DecodeNode(n, &v.Spec, "kind", "name"); err != nil {
+				return nil, invalid("%v", err)
+			}
+			if x := yamlx.Find(n, "name"); x != nil {
+				v.Name = x.Value
+			}
+			if err := checkExternal(ctx, s.db, v.Name, &v.Spec); err != nil {
+				return nil, err
+			}
+			old, err := store.One[externalProvider](ctx, s.db, `SELECT * FROM external_providers WHERE name=$1`, v.Name)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			st.outside, externals[v.Name] = &v, &externalProvider{Name: v.Name, Spec: v.Spec}
+			st.item = api.ApplyItem{Kind: kind, Name: v.Name, Action: "create"}
+			if old.Name != "" {
+				st.item.Action = "update"
+				if st.item.Changes = diffFields(old.Spec, v.Spec); len(st.item.Changes) == 0 {
+					st.item.Action = "unchanged"
+				}
+			}
 		default:
-			return nil, invalid("%v", yamlx.Errorf(n, "kind", "应为 Deployment、Service、Preset 或 EngineVersion"))
+			return nil, invalid("%v", yamlx.Errorf(n, "kind", "应为 Deployment、Service、Preset、EngineVersion 或 ExternalProvider"))
 		}
 		id := st.item.Kind + "/" + st.item.Name
 		if seen[id] {

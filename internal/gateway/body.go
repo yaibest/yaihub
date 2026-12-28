@@ -39,6 +39,8 @@ type payload struct {
 	// open 按 names 改写后生成请求体。
 	open  func(names) (body io.Reader, size int64)
 	close func()
+	// outside 生成发给外部来源的请求体，见 external.go。responses 表示是 Responses 接口。
+	outside func(n names, responses bool) (body io.Reader, size int64)
 }
 
 // names 是转发时要换掉的名字。voice 和 previous 为空表示不改。
@@ -128,6 +130,8 @@ func members(b []byte) ([]member, error) {
 	}
 }
 
+const wantUsageOption = `{"include_usage":true}`
+
 // parseJSON 找出模型名并准备改写。除了模型名和用量选项，其他内容一个字节都不动。
 // 字段重复时引擎以最后一个为准，这里也一样，并且每一处都改写。
 func parseJSON(b []byte, wantUsage bool) (*payload, error) {
@@ -198,13 +202,12 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 	}
 	if wantUsage && p.stream && !include {
 		p.addedUsage = true
-		const on = `{"include_usage":true}`
 		for _, m := range options {
-			edits = append(edits, edit{at: m.value, text: on})
+			edits = append(edits, edit{at: m.value, text: wantUsageOption})
 		}
 		if len(options) == 0 {
 			i := skipSpace(b, 0) + 1
-			edits = append(edits, edit{at: span{i, i}, text: `"stream_options":` + on + `,`})
+			edits = append(edits, edit{at: span{i, i}, text: `"stream_options":` + wantUsageOption + `,`})
 		}
 	}
 	for i := 1; i < len(edits); i++ { // 数量很少，插入排序即可
@@ -213,24 +216,54 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 		}
 	}
 	p.estimate = estimateTokens(b)
+	text := func(e edit, n names) string {
+		if e.kind == "" {
+			return e.text
+		}
+		if to := map[string]string{"model": n.model, "voice": n.voice, "previous_response_id": n.previous}[e.kind]; to != "" {
+			q, _ := json.Marshal(to)
+			return string(q)
+		}
+		return string(b[e.at.from:e.at.to])
+	}
 	p.open = func(n names) (io.Reader, int64) {
 		out := make([]byte, 0, len(b)+len(edits)*(len(n.model)+len(n.voice)+len(n.previous)+48))
 		last := 0
 		for _, e := range edits {
-			out = append(out, b[last:e.at.from]...)
-			text := e.text
-			if e.kind != "" {
-				to := map[string]string{"model": n.model, "voice": n.voice, "previous_response_id": n.previous}[e.kind]
-				text = string(b[e.at.from:e.at.to])
-				if to != "" {
-					q, _ := json.Marshal(to)
-					text = string(q)
-				}
-			}
-			out = append(out, text...)
+			out = append(append(out, b[last:e.at.from]...), text(e, n)...)
 			last = e.at.to
 		}
 		out = append(out, b[last:]...)
+		return bytes.NewReader(out), int64(len(out))
+	}
+	p.outside = func(n names, responses bool) (io.Reader, int64) {
+		out := append(make([]byte, 0, len(b)+len(n.model)+len(n.previous)+64), '{')
+		put := func(key, value string) { out = append(append(append(append(out, key...), ':'), value...), ',') }
+		stored := false
+		for _, m := range ms {
+			if isWithheld(m.name) {
+				continue
+			}
+			value := string(b[m.value.from:m.value.to])
+			for _, e := range edits {
+				if e.at == m.value {
+					value = text(e, n)
+				}
+			}
+			if m.name == "store" && responses {
+				if stored = true; value == "null" { // 等于没写
+					value = "false"
+				}
+			}
+			put(string(b[m.key.from:m.key.to]), value)
+		}
+		if responses && !stored { // 不写的话，对方默认会保存对话
+			put(`"store"`, "false")
+		}
+		if p.addedUsage && len(options) == 0 {
+			put(`"stream_options"`, wantUsageOption)
+		}
+		out[len(out)-1] = '}' // 一定有 model，所以最后是逗号
 		return bytes.NewReader(out), int64(len(out))
 	}
 	return p, nil
@@ -364,7 +397,7 @@ func parseForm(r io.Reader, boundary, dir string, check func(name string, v []by
 	if err := out.SetBoundary(boundary); err != nil {
 		return nil, fmt.Errorf("表单分隔符不合法：%w", err)
 	}
-	p := &payload{close: s.close, images: 1}
+	p := &payload{close: s.close, images: 1, outside: noOutside}
 	at := int64(-1)
 	for {
 		part, err := in.NextRawPart()

@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,13 +33,16 @@ import (
 
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/pki"
+	"github.com/yaibest/yaihub/internal/sealed"
 	"github.com/yaibest/yaihub/internal/version"
 	"github.com/yaibest/yaihub/internal/wire"
 )
 
 const (
-	// SnapshotFile 是数据目录里的快照文件，内容是 pb.GatewaySnapshot。
-	SnapshotFile   = "snapshot.pb"
+	// SnapshotFile 是数据目录里的快照文件，内容是加密的 pb.GatewaySnapshot：里面有引擎密钥和外部来源的凭据。
+	SnapshotFile = "snapshot.pb"
+	// sealedMark 是加密的快照的开头，也用来认出升级前的明文。
+	sealedMark     = "yaihub sealed snapshot 1\n"
 	termFile       = "control.json"
 	connectTimeout = 3 * time.Second
 	firstMessage   = 10 * time.Second // 有其他地址可试时，等第一份快照的最长时间
@@ -190,22 +194,55 @@ func (l *link) load() {
 			slog.Error("本地的主控制面记录读不出来，重新开始记", "error", err)
 		}
 	}
-	b, err := os.ReadFile(l.snapshotPath())
+	s, plain, err := l.readSnapshot()
 	if errors.Is(err, os.ErrNotExist) {
 		return
-	}
-	var s pb.GatewaySnapshot
-	if err == nil {
-		err = proto.Unmarshal(b, &s)
 	}
 	if err != nil {
 		slog.Error("本地快照读不出来，等待控制面重新下发", "error", err)
 		return
 	}
+	if plain { // 升级前留下的，马上换成加密的
+		l.save(s)
+	}
 	l.servers = s.Servers
 	l.built.Store(s.BuiltUnixMs)
-	l.apply(&s)
+	l.apply(s)
 	slog.Info("已加载本地快照", "version", s.Version, "services", len(s.Services), "keys", len(s.Keys))
+}
+
+// box 用网关令牌推出的密钥加解密。令牌文件不在数据目录里，只拿到数据目录的人解不开。
+func (l *link) box() (*sealed.Box, error) {
+	token, err := os.ReadFile(l.cfg.TokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("读取网关令牌失败：%w", err)
+	}
+	if token = bytes.TrimSpace(token); len(token) == 0 {
+		return nil, fmt.Errorf("网关令牌 %s 是空的", l.cfg.TokenFile)
+	}
+	return sealed.From(token, SnapshotFile)
+}
+
+// readSnapshot 读出磁盘上的快照。plain 表示它没有加密，是升级前的网关存的。
+func (l *link) readSnapshot() (s *pb.GatewaySnapshot, plain bool, err error) {
+	b, err := os.ReadFile(l.snapshotPath())
+	if err != nil {
+		return nil, false, err
+	}
+	s = &pb.GatewaySnapshot{}
+	data, ok := bytes.CutPrefix(b, []byte(sealedMark))
+	if !ok {
+		return s, true, proto.Unmarshal(b, s)
+	}
+	box, err := l.box()
+	if err != nil {
+		return nil, false, err
+	}
+	text, err := box.Open(SnapshotFile, data)
+	if err != nil {
+		return nil, false, errors.New("解不开，网关令牌可能换过")
+	}
+	return s, false, proto.Unmarshal([]byte(text), s)
 }
 
 func (l *link) apply(s *pb.GatewaySnapshot) {
@@ -405,9 +442,13 @@ func (l *link) session(ctx context.Context, server string, others bool) error {
 }
 
 func (l *link) save(s *pb.GatewaySnapshot) {
-	b, err := proto.Marshal(s)
+	box, err := l.box()
+	var b []byte
 	if err == nil {
-		err = writeAtomic(l.snapshotPath(), b)
+		b, err = proto.Marshal(s)
+	}
+	if err == nil {
+		err = writeAtomic(l.snapshotPath(), append([]byte(sealedMark), box.Seal(SnapshotFile, string(b))...))
 	}
 	if err != nil {
 		slog.Error("保存快照失败，网关重启后会用旧的配置；请检查数据目录", "error", err)

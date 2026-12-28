@@ -127,7 +127,7 @@ func (x *exchange) log() {
 		r.Model = clean(x.model)
 	}
 	if x.lease != nil {
-		r.Deployment, r.ReplicaId, r.ReplicaIndex = x.lease.deployment, x.lease.replicaID, x.lease.index
+		r.Deployment, r.ReplicaId, r.ReplicaIndex = x.lease.deployment, x.lease.recorded(), x.lease.index
 	}
 	x.p.log(r)
 }

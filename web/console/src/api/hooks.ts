@@ -12,6 +12,7 @@ export const useModels = () => useQuery(useCan('platform.read') ? 'models' : nul
 export const useEngines = () => useQuery('engines', () => api('get', '/engines'), 0)
 export const usePresets = () => useQuery('presets', () => api('get', '/presets'), 0)
 export const useSecrets = () => useQuery('secrets', () => api('get', '/secrets'), 0)
+export const useExternals = () => useQuery(useCan('platform.read') ? 'external-providers' : null, () => api('get', '/external-providers'))
 export const useSettings = () => useQuery('settings', () => api('get', '/settings'), 0)
 /** 成本后面写的货币。平台不换算，只是一个标签。 */
 export const useCurrency = (): string => useSettings().data?.currency || '元'

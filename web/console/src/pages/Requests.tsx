@@ -8,6 +8,7 @@ import { dateTime, num } from '../lib/format.ts'
 import { useCan } from '../lib/permissions.ts'
 import { advice, reason, span, STAGES } from '../lib/requests.ts'
 import { href, setQuery, useRoute } from '../lib/router.ts'
+import { externalOf, targetHref, targetText } from '../lib/targets.ts'
 import { callerName } from '../lib/usage.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
 import { Ago, Btn, Empty, Load, Meter, Note, PageHead, Panel, Segmented } from '../ui/basic.tsx'
@@ -26,7 +27,7 @@ const link = (r: RequestLog) => `${href('requests')}?q=${encodeURIComponent(r.id
 
 function Handler({ r }: { r: RequestLog }) {
   if (!r.deployment) return <span className="muted">还没到副本</span>
-  return <><a href={href('deployments', r.deployment)}>{r.deployment}</a> 副本 #{r.replica}{(r.attempts ?? 1) > 1 && <span className="muted">，换过 {(r.attempts ?? 1) - 1} 次</span>}</>
+  return <><a href={targetHref(r.deployment)}>{targetText(r.deployment)}</a>{externalOf(r.deployment) === undefined && ` 副本 #${r.replica}`}{(r.attempts ?? 1) > 1 && <span className="muted">，换过 {(r.attempts ?? 1) - 1} 次</span>}</>
 }
 
 export function RequestsPage() {
@@ -146,7 +147,7 @@ function Detail({ r }: { r: RequestLog }) {
           </tbody>
         </table>
       </div>
-      {r.deployment && <p className="small muted mt">要在<a href={href('deployments', r.deployment, 'logs')}>副本日志</a>里搜到这个编号，先在部署的启动参数里打开“记录请求编号”。</p>}
+      {r.deployment && externalOf(r.deployment) === undefined && <p className="small muted mt">要在<a href={href('deployments', r.deployment, 'logs')}>副本日志</a>里搜到这个编号，先在部署的启动参数里打开“记录请求编号”。</p>}
     </Panel>
   )
 }

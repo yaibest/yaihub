@@ -8,9 +8,11 @@ import type { UsageGroup, UsageRow } from '../api/types.ts'
 import { axis, dateTime, money, num, percent } from '../lib/format.ts'
 import { useCan } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
+import { externalOf } from '../lib/targets.ts'
 import { byService, byTime, sumUsage, usageName, type UsageSum } from '../lib/usage.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
 import { Btn, Empty, LinkBtn, Load, Meter, PageHead, Panel, Segmented } from '../ui/basic.tsx'
+import { OutsideTag } from '../ui/external.tsx'
 import { Input, Select, Toolbar } from '../ui/form.tsx'
 import { LineChart } from '../ui/chart.tsx'
 import { act } from '../ui/dialog.tsx'
@@ -107,6 +109,8 @@ function Overview({ rows, total, unit }: { rows: readonly UsageRow[]; total: Usa
 /** 一段时间里各用了多少，用得多的在前面。all 是这段时间一共用了多少，用来算占比。 */
 function Totals({ items, count, by, all, searching }: { items: readonly UsageRow[]; count: number; by: UsageGroup; all: UsageSum; searching: boolean }) {
   const currency = useCurrency()
+  const external = new Set((useServices().data ?? []).filter((s) => s.external).map((s) => s.name))
+  const outside = (r: UsageRow) => (by === 'target' ? externalOf(r.target) !== undefined : by === 'service' && external.has(r.service ?? ''))
   const first = items[0]
   if (!first) {
     if (by !== 'endUser') return <Empty>这段时间没有请求</Empty>
@@ -133,7 +137,7 @@ function Totals({ items, count, by, all, searching }: { items: readonly UsageRow
               const name = usageName(r, by)
               return (
                 <tr key={`${r.key}/${r.user}/${r.endUser}/${name}`}>
-                  <td className="strong min-w-32 max-w-96 break-words">{name}</td>
+                  <td className="strong min-w-32 max-w-96 break-words">{name}{outside(r) && <span className="ml-1.5"><OutsideTag /></span>}</td>
                   <td className="num">{num(r.requests)}</td>
                   {shares && <td><Meter value={share(r)} width={70} label={`${name} 的占比`} /></td>}
                   <td className="num">{num(r.inputTokens)}</td>

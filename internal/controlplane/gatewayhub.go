@@ -73,6 +73,7 @@ type gatewayConn struct {
 	fallbacks map[string]*pb.FallbackUse
 	// overloaded 是它最近拒绝过请求的服务；为空指针表示连上以后还没有报过。
 	overloaded []string
+	ejected    []string // 因为出错暂时不用的副本和外部来源
 	probes     map[string]chan *pb.ProbeResult
 }
 
@@ -252,7 +253,7 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 		switch k := x.m.Kind.(type) {
 		case *pb.GatewayMessage_Stats:
 			c.mu.Lock()
-			c.inflight, c.sessions, c.services = k.Stats.Inflight, k.Stats.Sessions, k.Stats.ServiceSessions
+			c.inflight, c.sessions, c.services, c.ejected = k.Stats.Inflight, k.Stats.Sessions, k.Stats.ServiceSessions, k.Stats.Ejected
 			c.mu.Unlock()
 			if a, b := c.reportFallbacks(k.Stats.Fallbacks), c.reportOverloads(k.Stats.Overloaded); a || b {
 				h.s.wake()
@@ -472,10 +473,10 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 			*g.MaxQueue = int32(*n) //nolint:gosec // 已校验上限
 		}
 		for _, t := range v.Spec.Targets {
-			g.Targets = append(g.Targets, &pb.GwTarget{Deployment: t.Deployment, Weight: int32(t.Weight), Adapter: t.Adapter}) //nolint:gosec // 权重已校验上限
+			g.Targets = append(g.Targets, targetPB(t))
 		}
-		for _, t := range v.Spec.Fallback {
-			g.Fallback = append(g.Fallback, &pb.GwTarget{Deployment: t.Deployment, Adapter: t.Adapter})
+		for _, t := range targetsOf(&api.ServiceSpec{Fallback: v.Spec.Fallback}) {
+			g.Fallback = append(g.Fallback, targetPB(t))
 		}
 		snap.Services = append(snap.Services, g)
 	}
@@ -526,6 +527,12 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 	}
 	if snap.Voices, err = s.snapshotVoices(ctx, svcs); err != nil {
 		return nil, err
+	}
+	if snap.Externals, err = s.snapshotExternals(ctx, svcs); err != nil {
+		return nil, err
+	}
+	if len(snap.Externals) > 0 {
+		snap.Egress = s.egress(ctx)
 	}
 	keys, err := store.Many[apiKey](ctx, s.db, fmt.Sprintf(`SELECT k.*, `+pausedWhen+` AS paused FROM api_keys k LEFT JOIN users u ON u.name=k.person WHERE NOT k.revoked ORDER BY k.id`, s.idle()))
 	if err != nil {

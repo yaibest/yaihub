@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 开发和测试用的假数据：正常、失败、失联、滚动更新、等待资源都有。
 import type {
-  ApiKey, AuditLog, DirectoryCheck, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
+  ApiKey, AuditLog, DirectoryCheck, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, ExternalProvider, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, ServiceAccount, User, Voice,
   CatalogStatus, Gateway, Preset, Quota, Tuning, UpstreamRecipes,
 } from '../src/api/types.ts'
@@ -48,6 +48,7 @@ export interface MockState {
   events: PlatformEvent[]
   /** 用量由请求时现算；成员由用户的 projects 得出。 */
   projects: Omit<Project, 'devicesUsed' | 'members'>[]
+  externals: Omit<ExternalProvider, 'services'>[]
   pools: Omit<Pool, 'nodes' | 'devices' | 'devicesUsed' | 'projects'>[]
   voices: Voice[]
   presets: Preset[]
@@ -292,6 +293,7 @@ export function createState(now = Date.now()): MockState {
       service('image', 'image', [{ deployment: 'flux.2-klein-4b', weight: 100 }], 6, 'available', 1, undefined, { image: 0.06 }),
       service('embed', 'embedding', [{ deployment: 'qwen3-embedding-8b', weight: 100 }], 730, 'available', 1),
       service('deepseek', 'chat', [{ deployment: 'deepseek-r1', weight: 100 }], 0, 'unavailable', 0, false),
+      service('qwen4-max', 'chat', [{ external: 'dashscope', model: 'qwen4-max', weight: 100 }], 3, 'available', 0),
     ],
     keys: [
       { id: 'k1', name: '客服系统', project: 'default', prefix: 'yk_7e2b', version: 1, rpm: 6000, tpm: 2_000_000, maxSessions: 100, services: ['qwen4', 'asr', 'tts'], owner: 'zhang', maxInflight: 64, endUsers: 'plain', quota: { period: 'day', tokens: 50_000_000 }, quotaUsed: { tokens: 21_800_000, requests: 18432, images: 0, resetsAt: tomorrow }, createdAt: at(86400 * 30), lastUsedAt: at(3), requestsToday: 18432 },
@@ -306,6 +308,8 @@ export function createState(now = Date.now()): MockState {
       { name: 'harbor', project: 'default', type: 'registry', version: 1, registry: 'harbor.corp', username: 'robot-yaihub', createdAt: at(86400 * 30) },
       { name: 'corp-ca', project: 'default', type: 'ca', version: 1, createdAt: at(86400 * 30) },
       { name: 'alert-hook', project: 'default', type: 'opaque', version: 1, createdAt: at(86400 * 12) },
+      { name: 'dashscope-key', project: 'default', type: 'token', version: 1, createdAt: at(86400 * 12) },
+      { name: 'claude-key', project: 'default', type: 'token', version: 1, createdAt: at(86400 * 2) },
     ],
     settings: {
       version: 4, gatewayAddress: 'https://ai.corp:8000', migrateAfterSeconds: 120, maxParallelDownloads: 2, auditRetentionDays: 200, shapeRetentionDays: 7, catalogUrl: 'https://catalog.corp/engines', catalogPublicKey: 'MCowBQYDK2VwAyEA',
@@ -323,6 +327,10 @@ export function createState(now = Date.now()): MockState {
     projects: [
       { name: 'default', version: 1, selfService: true, description: '默认项目', deviceQuota: 0, pools: [], quota: { period: 'month', tokens: 500_000_000, images: 2000, cost: 1200 }, quotaUsed: { tokens: 212_400_000, requests: 81_204, images: 1720, cost: 486.3, resetsAt }, personQuota: { period: 'month', tokens: 20_000_000 }, createdAt: at(86400 * 40) },
       { name: 'speech', version: 3, selfService: true, description: '语音业务', deviceQuota: 5, pools: ['default', 'prod'], limits: { rpm: 6000, maxSessions: 200 }, createdAt: at(86400 * 20) },
+    ],
+    externals: [
+      { name: 'dashscope', version: 2, spec: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', secret: 'dashscope-key', format: 'openai', models: ['qwen4-max', 'qwen4-plus'], projects: ['default'], monthlyLimit: { tokens: 50_000_000 }, prices: { 'qwen4-max': { input: 6, cachedInput: 1.2, output: 24 } } }, state: 'available', used: { tokens: 12_400_000, requests: 5210, images: 0, cost: 96.4, resetsAt }, createdAt: at(86400 * 12) },
+      { name: 'claude', version: 1, spec: { baseUrl: 'https://api.anthropic.com/v1', secret: 'claude-key', format: 'anthropic', models: ['claude-sonnet-5-6'], projects: [] }, state: 'available', used: { tokens: 0, requests: 0, images: 0, resetsAt }, createdAt: at(86400 * 2) },
     ],
     pools: [
       { name: 'default', version: 1, description: '没有指定资源池的节点' },

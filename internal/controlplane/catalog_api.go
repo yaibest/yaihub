@@ -195,7 +195,7 @@ func checkService(ctx context.Context, q store.Querier, name string, sp *api.Ser
 		return invalid("服务名不能为空，不能包含空格和引号，最长 128 个字符")
 	}
 	if len(sp.Targets) == 0 {
-		return invalid("服务至少要指向一个部署")
+		return invalid("服务至少要指向一个部署或外部来源")
 	}
 	total := 0
 	seen := map[string]bool{}
@@ -204,7 +204,7 @@ func checkService(ctx context.Context, q store.Querier, name string, sp *api.Ser
 			return invalid("分流权重应在 0–10000 之间")
 		}
 		if seen[targetTitle(t)] {
-			return invalid("部署 %s 重复出现", targetTitle(t))
+			return invalid("%s 重复出现", targetTitle(t))
 		}
 		seen[targetTitle(t)] = true
 		total += t.Weight
@@ -213,7 +213,7 @@ func checkService(ctx context.Context, q store.Querier, name string, sp *api.Ser
 		return err
 	}
 	for _, t := range targetsOf(sp) {
-		if slices.Contains(also, t.Deployment) {
+		if t.External != "" || slices.Contains(also, t.Deployment) {
 			continue
 		}
 		var ok bool
@@ -237,7 +237,7 @@ func checkService(ctx context.Context, q store.Querier, name string, sp *api.Ser
 		return invalid("routing 应为 least_inflight 或 least_load：%q", sp.Routing)
 	}
 	if total == 0 {
-		return invalid("至少一个部署的分流权重要大于 0")
+		return invalid("至少一个目标的分流权重要大于 0")
 	}
 	if err := checkPrice(sp.Price); err != nil {
 		return err
@@ -288,7 +288,7 @@ func (s *Server) putService(ctx context.Context, in api.ServiceInput, create boo
 		if in.Project, err = resolveProject(ctx, tx, in.Project, old.Project); err != nil {
 			return err
 		}
-		if err := checkTargetsProject(ctx, tx, in.Project, &in.Spec, nil); err != nil {
+		if err := checkTargetsProject(ctx, tx, in.Project, &in.Spec, &old.Spec, nil, nil); err != nil {
 			return err
 		}
 		if err := checkService(ctx, tx, in.Name, &in.Spec); err != nil {
@@ -310,7 +310,7 @@ func (s *Server) putService(ctx context.Context, in api.ServiceInput, create boo
 func (s *Server) emitService(ctx context.Context, name string, sp api.ServiceSpec, create bool) {
 	var parts []string
 	for _, t := range sp.Targets {
-		parts = append(parts, fmt.Sprintf("%s=%d", t.Deployment, t.Weight))
+		parts = append(parts, fmt.Sprintf("%s=%d", targetTitle(t), t.Weight))
 	}
 	reason, verb := "ServiceUpdated", "修改了服务，分流 "
 	if create {
@@ -393,6 +393,18 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 	if err != nil {
 		return nil, err
 	}
+	outside, err := getExternals(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	spent, err := s.externalUse(ctx, outside)
+	if err != nil {
+		return nil, err
+	}
+	reachable := func(name, project string) bool {
+		p := outside[name]
+		return p != nil && slices.Contains(p.Spec.Projects, project) && !p.exhausted(spent[wire.ExternalTarget(name)])
+	}
 	_, sessions := s.gateways.sessions()
 	out := make([]api.Service, 0, len(vs))
 	for _, v := range vs {
@@ -400,6 +412,15 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 		down := 0
 		weighted := 0
 		for _, t := range v.Spec.Targets {
+			if t.External != "" {
+				if t.Weight > 0 {
+					x.External = true
+					if weighted++; !reachable(t.External, v.Project) {
+						down++
+					}
+				}
+				continue
+			}
 			d := info[t.Deployment]
 			x.ReadyReplicas += d.Ready
 			if x.Kind == "" {
@@ -415,7 +436,15 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 				}
 			}
 		}
-		if spare := slices.ContainsFunc(v.Spec.Fallback, func(t api.ServiceFallback) bool { return info[t.Deployment].Ready > 0 }); down == weighted && !spare {
+		spare := false
+		for _, t := range v.Spec.Fallback {
+			x.External = x.External || t.External != ""
+			spare = spare || info[t.Deployment].Ready > 0 || t.External != "" && reachable(t.External, v.Project)
+		}
+		if x.Kind == "" && x.External {
+			x.Kind = "chat"
+		}
+		if down == weighted && !spare {
 			x.State = "unavailable"
 		} else if down > 0 {
 			x.State = "partial"
@@ -428,7 +457,7 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 		}
 		x.RequestsPerMinute, x.TtftP95 = s.metrics.serviceRecent(v.Name)
 		if plainUser(ctx) != nil { // 使用者看不到它由哪些部署提供
-			x = api.Service{Name: x.Name, Project: x.Project, Version: x.Version, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{}, Price: v.Spec.Price}, State: x.State, Kind: x.Kind, Vision: x.Vision, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
+			x = api.Service{Name: x.Name, Project: x.Project, Version: x.Version, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{}, Price: v.Spec.Price}, State: x.State, External: x.External, Kind: x.Kind, Vision: x.Vision, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
 		}
 		out = append(out, x)
 	}
@@ -453,7 +482,7 @@ func (s *Server) servicesByDeployment(ctx context.Context) (map[string]usedBy, e
 	vs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	out := map[string]usedBy{}
 	for _, v := range vs {
-		for _, t := range v.Spec.Targets {
+		for _, t := range v.Spec.Targets { // 外部来源的部署名是空的，没有人会查它
 			u := out[t.Deployment]
 			u.services = append(u.services, v.Name)
 			out[t.Deployment] = u

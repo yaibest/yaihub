@@ -341,7 +341,7 @@ func init() {
 			for _, v := range vs {
 				var ts []string
 				for _, t := range v.Spec.Targets {
-					ts = append(ts, fmt.Sprintf("%s=%d", targetText(t.Deployment, t.Adapter), t.Weight))
+					ts = append(ts, fmt.Sprintf("%s=%d", targetText(t), t.Weight))
 				}
 				split := strings.Join(ts, " ")
 				if len(v.Spec.Fallback) > 0 {
@@ -359,25 +359,30 @@ func init() {
 		})
 		return nil
 	})})
-	register(command{"service split", "名称 部署[:适配器]=权重 [部署=权重…]", "调整分流", remote(2, -1, nil, func(ctx context.Context, s *session, p []string) error {
+	var busy, spareBusy overloadFlag
+	register(command{"service split", "名称 目标=权重 [目标=权重…] [--on-overload]", "调整分流。目标写" + targetUsage, remote(2, -1, busy.register, func(ctx context.Context, s *session, p []string) error {
 		var v api.Service
 		if err := s.call(ctx, "GET", "/services/"+esc(p[0]), nil, &v); err != nil {
 			return err
 		}
+		old := v.Spec.Targets
 		v.Spec.Targets = nil
 		for _, x := range p[1:] {
-			d, w, ok := strings.Cut(x, "=")
-			n, err := strconv.Atoi(w)
-			if !ok || err != nil {
+			i := strings.LastIndex(x, "=")
+			n, err := strconv.Atoi(x[i+1:])
+			if i < 0 || err != nil {
 				return errUsage
 			}
-			d, a, _ := strings.Cut(d, ":")
-			v.Spec.Targets = append(v.Spec.Targets, api.ServiceTarget{Deployment: d, Adapter: a, Weight: n})
+			t := parseTarget(x[:i])
+			t.Weight = n
+			busy.apply(&t, old)
+			v.Spec.Targets = append(v.Spec.Targets, t)
 		}
 		return s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, nil)
 	})})
 	var alone bool
-	register(command{"service fallback", "名称 [部署[:适配器]…]", "看或改备用目标：分流的部署都用不了时，按写的顺序试", remote(1, -1, func(f *flag.FlagSet) {
+	register(command{"service fallback", "名称 [目标…] [--on-overload]", "看或改备用目标：分流的目标都用不了时，按写的顺序试。目标写" + targetUsage, remote(1, -1, func(f *flag.FlagSet) {
+		spareBusy.register(f)
 		f.BoolVar(&alone, "none", false, "去掉备用目标")
 	}, func(ctx context.Context, s *session, p []string) error {
 		if alone && len(p) > 1 {
@@ -388,10 +393,12 @@ func init() {
 			return err
 		}
 		if alone || len(p) > 1 {
+			old := spareTargets(v.Spec.Fallback)
 			v.Spec.Fallback = nil
 			for _, x := range p[1:] {
-				d, a, _ := strings.Cut(x, ":")
-				v.Spec.Fallback = append(v.Spec.Fallback, api.ServiceFallback{Deployment: d, Adapter: a})
+				t := parseTarget(x)
+				spareBusy.apply(&t, old)
+				v.Spec.Fallback = append(v.Spec.Fallback, api.ServiceFallback{Deployment: t.Deployment, Adapter: t.Adapter, External: t.External, Model: t.Model, OnOverload: t.OnOverload})
 			}
 			if err := s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, &v); err != nil {
 				return err
@@ -403,7 +410,7 @@ func init() {
 		}
 		fmt.Println("备用目标，按顺序试：" + fallbackText(v.Spec.Fallback))
 		if u := v.UsingFallback; u != nil {
-			why := "分流的部署都用不了"
+			why := "分流的目标都用不了"
 			if u.Busy {
 				why = "分流的部署忙不过来"
 			}
@@ -797,11 +804,6 @@ func events(ctx context.Context, s *session, object string, watch bool) error {
 	})
 }
 
-// targetText 是命令里写目标的格式：部署，或者部署:适配器。
-func targetText(deployment, adapter string) string {
-	return strings.TrimSuffix(deployment+":"+adapter, ":")
-}
-
 var priorityNames = map[api.KeyPriority]string{api.PriorityHigh: "高", api.PriorityNormal: "普通", api.PriorityLow: "低"}
 
 // runLimit 看或改每个副本同时处理几个请求。
@@ -848,12 +850,4 @@ func queueText(sp *api.ServiceSpec) string {
 		n = fmt.Sprintf("%d 个", *sp.MaxQueue)
 	}
 	return fmt.Sprintf("最多排队：%s；最多排 %s", n, cmp.Or(sp.QueueTimeout, "10s"))
-}
-
-func fallbackText(fs []api.ServiceFallback) string {
-	var out []string
-	for _, f := range fs {
-		out = append(out, targetText(f.Deployment, f.Adapter))
-	}
-	return strings.Join(out, " ")
 }

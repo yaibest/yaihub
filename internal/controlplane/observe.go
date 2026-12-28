@@ -538,6 +538,11 @@ func (s *Server) overview(ctx context.Context) (api.Overview, error) {
 			add(api.LevelWarn, "service/"+o.Service, overloadTitle, overloadText, o.Since)
 		}
 	}
+	if u := auditOf(ctx).user; u == nil || u.Role == api.RoleAdmin {
+		if err := s.externalAttention(ctx, add); err != nil {
+			return out, err
+		}
+	}
 	if _, n := s.gateways.inflight(); n == 0 && time.Since(s.startedAt()) > 30*time.Second {
 		add(api.LevelSerious, "gateway", "没有网关连接", "已有网关会按本地快照继续服务，但新的改动不会生效。请检查网关进程", time.Time{})
 	}

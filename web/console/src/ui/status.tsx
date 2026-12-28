@@ -3,7 +3,7 @@
 import {
   CircleCheck, CirclePause, CircleX, Clock, Info, Pin, RefreshCw, TriangleAlert, WifiOff, type LucideIcon,
 } from 'lucide-react'
-import type { Benchmark, CacheEntry, Deployment, Device, Level, Node, NodeUpgrade, Replica, Service, TuningCandidate } from '../api/types.ts'
+import type { Benchmark, CacheEntry, Deployment, Device, ExternalProvider, Level, Node, NodeUpgrade, Replica, Service, TuningCandidate } from '../api/types.ts'
 
 export type Tone = 'good' | 'warn' | 'serious' | 'critical' | 'muted'
 export interface StatusInfo {
@@ -37,6 +37,11 @@ export const SERVICE_STATUS: Record<Service['state'], StatusInfo> = {
   available: s('good', CircleCheck, '可用'),
   partial: s('warn', TriangleAlert, '部分可用'),
   unavailable: s('critical', CircleX, '不可用'),
+}
+export const EXTERNAL_STATUS: Record<ExternalProvider['state'], StatusInfo> = {
+  available: s('good', CircleCheck, '没发现问题'),
+  exhausted: s('warn', TriangleAlert, '这个月用完了'),
+  failing: s('warn', TriangleAlert, '最近一次请求失败'),
 }
 export const LEVEL_STATUS: Record<Level, StatusInfo> = {
   info: s('muted', Info, '信息'),

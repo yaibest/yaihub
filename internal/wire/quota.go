@@ -138,8 +138,20 @@ func SplitPerson(subject string) (project, person string, ok bool) {
 	return strings.Cut(rest, "/")
 }
 
-// QuotaSubjects 列出一个请求要计到哪些额度上。key 是请求记录里的密钥编号，体验页的不算密钥。
-func QuotaSubjects(project, person, key string) []string {
+// externalTarget 是外部来源当目标时的前缀。部署名里不会有斜杠，不会重名。
+const externalTarget = "external/"
+
+// ExternalTarget 是外部来源在分流、用量、响应头和额度里的名字。
+func ExternalTarget(name string) string { return externalTarget + name }
+
+// External 从目标的名字取出外部来源；是部署时 ok 为假。
+func External(target string) (name string, ok bool) {
+	return strings.CutPrefix(target, externalTarget)
+}
+
+// QuotaSubjects 列出一个请求要计到哪些额度上。它的密钥编号在体验页里不是密钥，不算；发到外部的还要算外部来源的月上限。
+func QuotaSubjects(r *pb.RequestRecord) []string {
+	project, person, key := r.Project, r.Person, r.KeyId
 	var out []string
 	if project != "" {
 		out = append(out, ProjectSubject(project))
@@ -149,6 +161,9 @@ func QuotaSubjects(project, person, key string) []string {
 	}
 	if key != "" && PersonOf(key) == "" {
 		out = append(out, KeySubject(key))
+	}
+	if _, ok := External(r.Deployment); ok {
+		out = append(out, r.Deployment)
 	}
 	return out
 }

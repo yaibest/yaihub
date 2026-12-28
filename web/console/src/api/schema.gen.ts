@@ -410,6 +410,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/external-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出外部来源。不是管理员的，只列放行了自己项目的 */
+        get: operations["listExternalProviders"];
+        put?: never;
+        /** 新建外部来源。没有放行的项目，请求不会发出去 */
+        post: operations["createExternalProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/external-providers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        get: operations["getExternalProvider"];
+        /** 修改外部来源，马上生效 */
+        put: operations["updateExternalProvider"];
+        post?: never;
+        /** 删除没有服务在用的外部来源 */
+        delete: operations["deleteExternalProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit-logs": {
         parameters: {
             query?: never;
@@ -3167,16 +3205,91 @@ export interface components {
             text: string;
             stderr?: boolean;
         };
+        /** @description deployment 和 external 写一个 */
         ServiceTarget: {
-            deployment: string;
+            deployment?: string;
             weight: number;
             /** @description 部署里的 LoRA 适配器名 */
             adapter?: string;
+            /** @description 外部来源的名字。请求会发到公司外面 */
+            external?: string;
+            /** @description 用外部来源的哪个模型 */
+            model?: string;
+            /** @description 自己的部署只是忙不过来时，也发给这个外部来源；默认不发 */
+            onOverload?: boolean;
         };
+        /** @description deployment 和 external 写一个 */
         ServiceFallback: {
-            deployment: string;
+            deployment?: string;
             /** @description 部署里的 LoRA 适配器名 */
             adapter?: string;
+            /** @description 外部来源的名字。请求会发到公司外面 */
+            external?: string;
+            /** @description 用外部来源的哪个模型 */
+            model?: string;
+            /** @description 自己的部署只是忙不过来时，也发给这个外部来源；默认不发 */
+            onOverload?: boolean;
+        };
+        /**
+         * @description 对方的接口格式。只透传，不转换：openai 能用对话、补全、向量和 Responses，anthropic 能用 Messages
+         * @enum {string}
+         */
+        ExternalFormat: "openai" | "anthropic";
+        /** @description 一个月最多用多少，用完就停；0 表示不限 */
+        ExternalLimit: {
+            /**
+             * Format: int64
+             * @description 输入加输出
+             */
+            tokens?: number;
+            /** Format: int64 */
+            requests?: number;
+            /**
+             * Format: double
+             * @description 成本，货币见设置里的 currency
+             */
+            cost?: number;
+        };
+        ExternalProviderSpec: {
+            /** @description https 开头的接口地址，例如 https://dashscope.aliyuncs.com/compatible-mode/v1 */
+            baseUrl: string;
+            /** @description 凭据的名字，类型是 token 或 opaque */
+            secret: string;
+            format: components["schemas"]["ExternalFormat"];
+            /** @description 只能用这些模型 */
+            models: string[];
+            /** @description 放行的项目。服务和密钥所在的项目都放行了，请求才会发出去 */
+            projects?: string[];
+            monthlyLimit?: components["schemas"]["ExternalLimit"];
+            /** @description 模型 → 单价。没写的用服务的单价 */
+            prices?: {
+                [key: string]: components["schemas"]["ServicePrice"];
+            };
+        };
+        ExternalProviderInput: {
+            name: string;
+            /** Format: int64 */
+            version?: number;
+            spec: components["schemas"]["ExternalProviderSpec"];
+        };
+        /**
+         * @description 没发现问题、这个月的上限用完了、最近一次请求失败了。平台不主动探测
+         * @enum {string}
+         */
+        ExternalState: "available" | "exhausted" | "failing";
+        ExternalProvider: {
+            name: string;
+            /** Format: int64 */
+            version: number;
+            spec: components["schemas"]["ExternalProviderSpec"];
+            /** @description 用着它的服务 */
+            services: string[];
+            state: components["schemas"]["ExternalState"];
+            used: components["schemas"]["QuotaUsed"];
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
         };
         /** @description 分流的目标用不了，请求正转给备用目标 */
         UsingFallback: {
@@ -3239,6 +3352,8 @@ export interface components {
             /** @enum {string} */
             state: "available" | "partial" | "unavailable";
             readyReplicas?: number;
+            /** @description 请求可能会发到公司外面的模型服务 */
+            external?: boolean;
             kind?: string;
             /** @description 模型能看图。没有这一项表示不知道 */
             vision?: boolean;
@@ -5110,6 +5225,123 @@ export interface operations {
         };
     };
     deletePool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listExternalProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalProvider"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createExternalProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalProviderInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalProvider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getExternalProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalProvider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateExternalProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalProviderInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalProvider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteExternalProvider: {
         parameters: {
             query?: never;
             header?: never;

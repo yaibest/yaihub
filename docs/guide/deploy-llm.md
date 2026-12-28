@@ -132,6 +132,24 @@ printf '%s' "$HF_TOKEN" | ./yaihub secret set hf-token --type token
 - 批量任务单独建一把密钥，请求优先级选“低”，忙的时候让在线业务先走。
 - 排多少、排多久，在服务的“调整分流 → 排队和超时”里改。规则见 [过载保护](../design/18-traffic.md#1-过载保护)。
 
+## 自己的卡不够或坏了，用外部模型
+
+云厂商的模型可以当备用，也可以单独做成一个服务。**请求内容会离开公司**，所以要管理员接进来，并逐个项目放行：
+
+```bash
+printf '%s' "$DASHSCOPE_KEY" | ./yaihub secret set dashscope-key --type token
+./yaihub external set dashscope --url https://dashscope.aliyuncs.com/compatible-mode/v1 \
+  --secret dashscope-key --models qwen4-max --limit tokens=50000000    # 一个月最多用这么多
+./yaihub external allow dashscope search                               # 服务和密钥所在的项目都要放行
+./yaihub service fallback qwen4 external/dashscope:qwen4-max           # 自己的部署都用不了时才发出去
+```
+
+- 控制台在“系统设置 → 外部来源”里做同样的事。
+- 自己的部署只是忙不过来时不会发出去。愿意花这个钱，就加上 `--on-overload`。
+- 单独做成一个服务，或按比例分一部分：`./yaihub service split big external/dashscope:qwen4-max=100`。
+- 要经过代理才能上网的，先在“系统设置 → 环境配置”里填 HTTPS 代理。
+- 发出去的内容里去掉了什么、对方出错时怎么办，见 [外部来源](../design/17-distribution.md#外部来源)。
+
 ## 本地模型
 
 模型文件已经在节点上时，不复制，直接用。目录不是每台节点都有的话，用标签限定：

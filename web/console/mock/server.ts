@@ -2,7 +2,7 @@
 // 假控制面：按 OpenAPI 的形状回答，开发服务器和测试共用。只用于开发，不进产物。
 import { parse } from 'yaml'
 import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, Service, UsageGroup, UsageRow, Voice } from './types.ts'
-import type { MyQuota, Preset, Quota, QuotaUsed, RecommendInput, Tuning, TuningInput } from '../src/api/types.ts'
+import type { MyQuota, Preset, Quota, QuotaUsed, RecommendInput, Schemas, Tuning, TuningInput } from '../src/api/types.ts'
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
 import { createState, resetOf, type MockState } from './data.ts'
@@ -181,7 +181,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
   /** 一个小时或一天里，每把密钥、每个服务一行；最终用户只有打开了统计的密钥才有。 */
   function usageOf(query: URLSearchParams, mine: (row: { key?: string; project?: string }) => boolean, size: number, people: boolean): UsageRow[] {
     const since = Date.parse(query.get('since') ?? '') || Date.now() - 86400_000
-    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k5', '林的笔记本', 'qwen4', 31], ['k1', '客服系统', 'image', 12], ['playground/lin', '控制台体验', 'qwen4', 9], ['playground/zhang', '控制台体验', 'asr', 4]] as const
+    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k5', '林的笔记本', 'qwen4', 31], ['k1', '客服系统', 'image', 12], ['playground/lin', '控制台体验', 'qwen4', 9], ['playground/zhang', '控制台体验', 'asr', 4], ['k2', '知识库', 'qwen4-max', 5]] as const
     const is = (name: string, value: string | undefined) => (query.get(name) || value) === value
     const rows: UsageRow[] = []
     for (let t = (people ? Math.floor : Math.ceil)(since / size) * size; t < Date.now(); t += size) {
@@ -191,7 +191,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
         const user = key.startsWith('playground/') ? key.slice('playground/'.length) : own?.person
         if (!is('key', key) || !is('service', service) || !is('project', project) || !is('user', user) || !mine({ key, project })) continue
         const spec = state.services.find((s) => s.name === service)?.spec
-        const [target, price] = [spec?.targets[0]?.deployment, spec?.price]
+        const [target, price] = [spec?.targets[0]?.external ? `external/${spec.targets[0].external}` : spec?.targets[0]?.deployment, spec?.price]
         const all = Math.round((base * (size / 3600_000)) * (0.6 + 0.4 * Math.sin((t / 86400_000) * 2 * Math.PI - 1)))
         const add = (requests: number, more: Partial<UsageRow> = {}) => {
           const [inputTokens, outputTokens] = service === 'image' ? [0, 0] : [requests * 1840, service === 'embed' ? 0 : requests * 310]
@@ -254,8 +254,9 @@ export function createMock(options: { delay?: number } = {}): Mock {
     const s = find(state.services, (x) => x.name === model, `服务 ${model}`)
     const target = s.spec.targets[0]?.deployment ?? ''
     const replica = state.replicas.find((r) => r.deployment === target && r.state === 'running')
-    if (!replica) throw new Fail(503, 'unavailable', `服务 ${model} 没有可用的副本。请在“部署”页查看 ${target} 的状态。`)
-    const headers = { 'X-Yaihub-Replica': `${target}/${replica.index}` }
+    const external = s.spec.targets[0]?.external
+    if (!replica && !external) throw new Fail(503, 'unavailable', `服务 ${model} 没有可用的副本。请在“部署”页查看 ${target} 的状态。`)
+    const headers = { 'X-Yaihub-Replica': external ? `external/${external}` : `${target}/${replica?.index}` }
     if (path === 'v1/audio/transcriptions') return json({ text: '各位同事下午好，今天我们主要讨论下季度的推理集群扩容计划。' }, 200, headers)
     if (path === 'v1/audio/speech') return new Response(wavTone(), { headers: { 'Content-Type': 'audio/wav', ...headers } })
     if (path === 'v1/images/generations' || path === 'v1/images/edits') {
@@ -374,7 +375,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
     if (plain && !['playground', 'services', 'voices', 'settings', 'projects', 'api-keys', 'usage', 'requests'].includes(root)) need('viewer')
     if (root === 'playground') return playground(parts.slice(1).join('/'), req)
     const reading = method === 'GET' || path === '/deployments/preview' || path === '/deployments/recommend' || path === '/models/identify'
-    const adminOnly = ['users', 'service-accounts'].includes(root) || (!reading && ['secrets', 'settings', 'gateways', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
+    const adminOnly = ['users', 'service-accounts'].includes(root) || (!reading && ['secrets', 'settings', 'gateways', 'projects', 'pools', 'node-upgrades', 'external-providers'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
     const connectivity = root === 'nodes' && sub === 'actions'
     const inProject = root === 'api-keys' || (root === 'projects' && ['members', 'self-service', 'person-quota'].includes(sub ?? '')) // 项目管理员也能改，下面再核对是哪个项目
     if (inProject) {
@@ -646,7 +647,10 @@ export function createMock(options: { delay?: number } = {}): Mock {
       }
       case 'services': {
         // 使用者看不到服务由哪些部署提供
-        const trim = (s: Service): Service => (plain ? { name: s.name, project: s.project, version: s.version, spec: { targets: [], price: s.spec.price }, state: s.state, kind: s.kind, vision: s.vision } : s)
+        const trim = (s: Service): Service => {
+          const external = [...s.spec.targets, ...(s.spec.fallback ?? [])].some((t) => t.external) || undefined
+          return plain ? { name: s.name, project: s.project, version: s.version, spec: { targets: [], price: s.spec.price }, state: s.state, external, kind: s.kind, vision: s.vision } : { ...s, external }
+        }
         if (!name && method === 'GET') return json(state.services.filter((s) => !plain || sees(s.project)).map(trim))
         if (method === 'DELETE') {
           state.services = state.services.filter((s) => s.name !== name)
@@ -748,6 +752,25 @@ export function createMock(options: { delay?: number } = {}): Mock {
         state.projects = [...state.projects.filter((p) => p !== old), next]
         for (const u of state.users) u.projects = [...(u.projects ?? []).filter((p) => p !== next.name), ...(members?.includes(u.name) ? [next.name] : [])]
         return json(projectView(next), method === 'POST' ? 201 : 200)
+      }
+      case 'external-providers': {
+        const view = (p: MockState['externals'][number]) => ({
+          ...p, spec: { ...p.spec, projects: p.spec.projects?.filter(sees) }, services: state.services.filter((s) => [...s.spec.targets, ...(s.spec.fallback ?? [])].some((t) => t.external === p.name)).map((s) => s.name),
+        })
+        if (method === 'GET') return json(state.externals.filter((p) => user.role === 'admin' || p.spec.projects?.some(sees)).map(view))
+        const old = state.externals.find((p) => p.name === name)
+        if (method === 'DELETE') {
+          const users = old ? view(old).services : []
+          if (users.length) throw new Fail(409, 'conflict', `服务 ${users.join('、')} 还在用外部来源 ${name}，请先改服务`)
+          state.externals = state.externals.filter((p) => p !== old)
+          return none()
+        }
+        const input = await body<Schemas['ExternalProviderInput']>()
+        if (method === 'POST' && state.externals.some((p) => p.name === input.name)) throw new Fail(409, 'conflict', `外部来源 ${input.name} 已存在`)
+        if (old) sameVersion(old.version, input.version)
+        const next = { state: 'available' as const, used: { tokens: 0, requests: 0, images: 0, resetsAt: new Date(Date.now() + 86400_000).toISOString() }, createdAt: new Date().toISOString(), ...old, name: input.name, spec: input.spec, version: (old?.version ?? 0) + 1 }
+        state.externals = [...state.externals.filter((p) => p !== old), next]
+        return json(view(next), method === 'POST' ? 201 : 200)
       }
       case 'pools': {
         if (method === 'GET') return json(name ? poolView(find(state.pools, (p) => p.name === name, `资源池 ${name}`)) : state.pools.map(poolView))

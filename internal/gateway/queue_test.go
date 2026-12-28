@@ -425,7 +425,7 @@ func TestQueueReplicas(t *testing.T) { // 2-M1
 
 	r1.State, r2.State = "ready", "ready"
 	g.p.Apply(g.snap)
-	targets := []target{{"dep", 1, ""}}
+	targets := []target{{deployment: "dep", weight: 1}}
 	path := "/v1/chat/completions"
 	a, err := g.p.bal.pick(choice{targets: targets, path: path, only: r1.Id, sticky: true})
 	if err != nil {
