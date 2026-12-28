@@ -4,6 +4,7 @@ package controlplane
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -321,6 +322,10 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		if !known {
 			writeError(sw, r, forbidden("接口没有声明权限，已拒绝"))
 			return
+		}
+		// Prometheus 做服务发现时没有人登录，用抓取指标的那个令牌；它只能访问这一个接口。
+		if op == "GET /prometheus/targets" && subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.metricsToken)) == 1 {
+			need = ""
 		}
 		if need != "" {
 			u, err := s.authenticate(r.Context(), bearer(r))

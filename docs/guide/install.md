@@ -126,7 +126,19 @@ yaihub node resume gpu-01
 
 ## 监控
 
-- Prometheus 用控制面的 `/api/v1/prometheus/targets` 做服务发现；令牌在 `<数据目录>/server/metrics.token`。
+- Prometheus 用控制面做服务发现，新加入的节点会自动出现。把 `<数据目录>/server/` 里的 `metrics.token` 和 `gateway/ca.crt` 复制过去，让运行 Prometheus 的用户能读到，再加上这一段：
+
+  ```yaml
+  scrape_configs:
+    - job_name: yaihub
+      authorization: { credentials_file: /etc/prometheus/metrics.token }
+      http_sd_configs:
+        - url: https://<控制面地址>:8080/api/v1/prometheus/targets
+          authorization: { credentials_file: /etc/prometheus/metrics.token }
+          tls_config: { ca_file: /etc/prometheus/ca.crt }   # 控制面用企业证书时去掉这一行
+  ```
+
+  这个令牌只能读指标，不能访问别的管理接口。
 - 重要事件可以推送到企业微信、钉钉、飞书、邮件或 webhook，在“设置 → 推送渠道”里配置。先把机器人地址存成凭据。
 - 事件和审计日志可以外送到 Loki、OTLP 或 syslog，在“设置 → 日志外送”里配置。
 - 平台自己的日志用 `docker compose logs`，已限制大小：每个文件 50 MB，最多 5 个。

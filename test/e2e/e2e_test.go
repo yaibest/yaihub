@@ -103,7 +103,7 @@ func TestE2EFlow(t *testing.T) {
 	})
 }
 
-// TestE2EPrometheus：指标端点需要令牌，带统一的标签。
+// TestE2EPrometheus：指标端点需要令牌，带统一的标签；用同一个令牌做服务发现，列出的节点都抓得到。
 func TestE2EPrometheus(t *testing.T) {
 	a := deploy(t, "prom", 1, 1, "")
 	m := a.replicas()[0].Members[0]
@@ -116,10 +116,34 @@ func TestE2EPrometheus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scrape := func(address string) string {
+		out, _ := trySh(m.Node, "wget -qO- --header 'Authorization: Bearer "+strings.TrimSpace(string(tok))+"' http://"+address+"/metrics")
+		return out
+	}
 	eventually(t, 20*time.Second, "指标带部署名标签", func() bool {
-		out, err := trySh(m.Node, "wget -qO- --header 'Authorization: Bearer "+strings.TrimSpace(string(tok))+"' http://127.0.0.1:19091/metrics")
-		return err == nil && strings.Contains(out, `deployment="prom"`) && strings.Contains(out, "yaihub_device_healthy")
+		out := scrape("127.0.0.1:19091")
+		return strings.Contains(out, `deployment="prom"`) && strings.Contains(out, "yaihub_device_healthy")
 	})
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server+"/api/v1/prometheus/targets", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var targets []api.PrometheusTarget
+	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil || resp.StatusCode != http.StatusOK || len(targets) != 2 {
+		t.Fatalf("用指标令牌做服务发现：%d %v %+v", resp.StatusCode, err, targets)
+	}
+	for _, x := range targets {
+		if out := scrape(x.Targets[0]); !strings.Contains(out, "yaihub_device_healthy") {
+			t.Errorf("抓不到 %s：%.200s", x.Targets[0], out)
+		}
+	}
 }
 
 // TestE2EAgentUpgrade：升级节点代理不重启引擎；新版本起不来时留在旧版本。
