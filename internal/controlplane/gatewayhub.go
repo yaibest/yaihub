@@ -214,14 +214,21 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			}
 		}
 	}()
+	in := receive(ctx, stream.Recv)
 	for {
-		m, err := stream.Recv()
-		if err != nil {
-			slog.Info("网关连接断开", "gateway", c.id, "err", err)
+		var x received[*pb.GatewayMessage]
+		select {
+		case <-ctx.Done(): // 退下主实例、被同名的新连接取代，或者太久没有消息
+			slog.Info("网关连接断开", "gateway", c.id, "err", ctx.Err())
+			return status.Error(codes.Unavailable, "控制面断开了连接，请重新连接")
+		case x = <-in:
+		}
+		if x.err != nil {
+			slog.Info("网关连接断开", "gateway", c.id, "err", x.err)
 			return nil
 		}
 		last.Store(time.Now().UnixNano())
-		switch k := m.Kind.(type) {
+		switch k := x.m.Kind.(type) {
 		case *pb.GatewayMessage_Stats:
 			c.mu.Lock()
 			c.inflight, c.sessions, c.services = k.Stats.Inflight, k.Stats.Sessions, k.Stats.ServiceSessions
