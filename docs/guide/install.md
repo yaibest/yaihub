@@ -140,6 +140,9 @@ yaihub node resume gpu-01
   ```
 
   这个令牌只能读指标，不能访问别的管理接口。有哪些指标见 [指标](../design/19-observability.md#1-指标)。端口被占用时，在 `.env` 里用 `YAIHUB_METRICS_PORT`（控制面）和 `YAIHUB_GATEWAY_METRICS_PORT`（网关）换掉。
+- 看板和告警规则在 [deploy/monitoring](../../deploy/monitoring) 里，不用改就能用：
+  - **看板**：在 Grafana 里选“导入”，上传 `grafana/` 里的三个文件。有多个 Prometheus 数据源时，在看板上方选。
+  - **告警规则**：把 `alerts.yaml` 放到 Prometheus 的配置旁边，在配置里加一行 `rule_files: [alerts.yaml]`。有哪些告警、门槛是多少，见 [告警](../design/19-observability.md#4-现成的看板和告警)。
 - 重要事件可以推送到企业微信、钉钉、飞书、邮件或 webhook，在“设置 → 推送渠道”里配置。先把机器人地址存成凭据。
 - 事件、审计日志和请求记录可以外送到 Loki、OTLP 或 syslog，在“设置 → 日志外送”里配置。
 - 平台自己的日志用 `docker compose logs`，已限制大小：每个文件 50 MB，最多 5 个。

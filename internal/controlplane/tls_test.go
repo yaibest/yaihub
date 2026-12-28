@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/yaibest/yaihub/internal/pki"
 	"github.com/yaibest/yaihub/test/simnode"
 )
@@ -69,4 +71,26 @@ func TestCustomCertificate(t *testing.T) {
 	eventually(t, 5*time.Second, "节点用内部 CA 连上", func() bool { return n.Manifest() != nil })
 	second := write()
 	eventually(t, 15*time.Second, "换上新证书", func() bool { return serial() == second })
+
+	r := prometheus.NewRegistry() // 2-K4：指标里有两张证书的到期时间
+	r.MustRegister(serverMeters{c.s})
+	fams, err := r.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, f := range fams {
+		if f.GetName() == "yaihub_server_certificate_expiry_timestamp_seconds" {
+			for _, m := range f.GetMetric() {
+				got[m.GetLabel()[0].GetValue()] = m.GetGauge().GetValue()
+			}
+		}
+	}
+	leaf, err := c.s.cert.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["ca"] != float64(c.s.ca.Cert.NotAfter.Unix()) || got["console"] != float64(leaf.Leaf.NotAfter.Unix()) {
+		t.Errorf("证书的到期时间：%v", got)
+	}
 }

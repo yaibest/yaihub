@@ -29,6 +29,7 @@ yaihub/
   deploy/
     compose/             # 控制节点的 docker compose
     images/              # 各镜像的构建文件
+    monitoring/          # Grafana 看板和 Prometheus 告警规则
   test/
     fake-engine/         # 假引擎
     fake-device-plugin/  # 假设备插件

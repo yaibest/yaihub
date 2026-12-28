@@ -120,6 +120,14 @@ func Create(ctx context.Context, db *store.DB, dataDir string, out io.Writer) er
 	return errors.Join(tw.Close(), gz.Close())
 }
 
+// Done 记下备份成功的时间，用来发现很久没有备份。
+func Done(ctx context.Context, db *store.DB) error {
+	if _, err := db.Exec(ctx, `UPDATE cluster SET backed_up_at=now()`); err != nil {
+		return fmt.Errorf("备份已经写好，但没能记下备份的时间：%w", err)
+	}
+	return nil
+}
+
 // Restore 把备份恢复到空数据库和空数据目录。force 为真时先清空原有内容。
 // 恢复后集群纪元号改变：节点代理据此识别，不会因为清单版本号变小而误停较新的容器。
 func Restore(ctx context.Context, db *store.DB, dataDir string, in io.Reader, force bool) (Meta, error) {

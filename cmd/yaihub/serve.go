@@ -163,7 +163,10 @@ func runBackup(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	}
 	defer db.Close()
 	if *out == "-" {
-		return backup.Create(ctx, db, *data, os.Stdout)
+		if err := backup.Create(ctx, db, *data, os.Stdout); err != nil {
+			return err
+		}
+		return backup.Done(ctx, db)
 	}
 	// 先写临时文件，成功后再改名，不会留下半个备份。
 	f, err := os.CreateTemp(filepath.Dir(*out), ".yaihub-backup-*")
@@ -175,6 +178,9 @@ func runBackup(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	if err := os.Rename(f.Name(), *out); err != nil {
+		return err
+	}
+	if err := backup.Done(ctx, db); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "已备份到 %s\n这个文件里有解开所有凭据的密钥，请像保管密码一样保管。\n", *out)

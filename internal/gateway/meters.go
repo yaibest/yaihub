@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -30,7 +31,7 @@ type meters struct {
 func newMeters() *meters {
 	by := []string{labelService, labelDeployment}
 	return &meters{
-		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "yaihub_gateway_requests_total", Help: "推理请求数。result 是 ok 或错误代码；没走到选副本就被拒绝的，deployment 为空"}, append(by, "result")),
+		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "yaihub_gateway_requests_total", Help: "推理请求数。result 是 ok 或错误代码，status 是状态码的大类；没走到选副本就被拒绝的，deployment 为空"}, append(by, "result", "status")),
 		tokens:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "yaihub_gateway_tokens_total", Help: "token 数，direction 是 input 或 output"}, append(by, "direction")),
 		first:    prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "yaihub_gateway_first_token_seconds", Help: "流式请求的首 token 延迟", Buckets: firstTokenBuckets}, by),
 		total:    prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "yaihub_gateway_request_seconds", Help: "成功的请求从收到到返回完用了多久，不含实时会话", Buckets: requestBuckets}, by),
@@ -77,7 +78,7 @@ func (x *exchange) measure() {
 	if x.code != "" {
 		result = x.code
 	}
-	m.requests.WithLabelValues(x.service, dep, result).Inc()
+	m.requests.WithLabelValues(x.service, dep, result, strconv.Itoa(x.status/100)+"xx").Inc()
 	if x.used.in > 0 {
 		m.tokens.WithLabelValues(x.service, dep, "input").Add(float64(x.used.in))
 	}
@@ -102,12 +103,13 @@ var (
 	descSessions  = prometheus.NewDesc("yaihub_gateway_sessions", "实时会话数", []string{labelService}, nil)
 	descWaiting   = prometheus.NewDesc("yaihub_gateway_waiting_requests", "在网关里排队、还没发给副本的请求数", nil, nil)
 	descConnected = prometheus.NewDesc("yaihub_gateway_connected", "是否连着控制面", nil, nil)
+	descCert      = prometheus.NewDesc("yaihub_gateway_certificate_expiry_timestamp_seconds", "对外证书什么时候到期，没有用证书时没有这一项", nil, nil)
 	descBuilt     = prometheus.NewDesc("yaihub_gateway_snapshot_timestamp_seconds", "现在的配置对应控制面什么时候的状态。配置没变时它也会前移，停住不动就是收不到新配置了", nil, nil)
 )
 
 // Describe 实现 prometheus.Collector。
 func (l *link) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descInflight, descReplicas, descEjected, descSessions, descWaiting, descConnected, descBuilt} {
+	for _, d := range []*prometheus.Desc{descInflight, descReplicas, descEjected, descSessions, descWaiting, descConnected, descCert, descBuilt} {
 		ch <- d
 	}
 }
@@ -132,6 +134,9 @@ func (l *link) Collect(ch chan<- prometheus.Metric) {
 		up = 1
 	}
 	gauge(descConnected, up)
+	if l.cert != nil {
+		gauge(descCert, float64(l.cert.current.Load().Leaf.NotAfter.Unix()))
+	}
 	if at := l.built.Load(); at > 0 {
 		gauge(descBuilt, float64(at)/float64(time.Second/time.Millisecond))
 	}

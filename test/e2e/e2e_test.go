@@ -7,8 +7,11 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/test/monitoring"
 )
 
 // TestE2EFlow：从 YAML 到推理请求走全链路，再滚动更新、扩缩、换卡。
@@ -143,6 +147,130 @@ func TestE2EPrometheus(t *testing.T) {
 		want := map[bool]string{x.Labels["node"] != "": "yaihub_device_healthy", x.Labels["gateway"] != "": "yaihub_gateway_connected 1", x.Labels["server"] != "": "yaihub_server_leader 1"}[true]
 		if out := scrape(x.Targets[0]); !strings.Contains(out, want) || !strings.Contains(out, "process_resident_memory_bytes ") || !strings.Contains(out, "process_open_fds ") {
 			t.Errorf("抓不到 %v 的 %s：%.200s", x, want, out)
+		}
+	}
+}
+
+// TestE2EMonitoring：照安装指南配好 Prometheus，再导入仓库里的看板和告警规则，不改一个字就能用。
+func TestE2EMonitoring(t *testing.T) { // 2-K4
+	a := deploy(t, "monitor", 1, 1, "")
+	compose(t, "exec", "-T", "server", "/yaihub", "backup", "-o", "/var/lib/yaihub-server/e2e-monitor.tar.gz")
+	const assets = "../../deploy/monitoring"
+	dir := t.TempDir()
+	guide, err := os.ReadFile("../../docs/guide/install.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, config, _ := strings.Cut(string(guide), "\n  scrape_configs:")
+	config, _, found := strings.Cut(config, "\n  ```")
+	if !found {
+		t.Fatal("安装指南里没有 Prometheus 的配置")
+	}
+	config = "global: { scrape_interval: 5s }\nrule_files: [/etc/prometheus/alerts.yaml]\nscrape_configs:" + strings.ReplaceAll(strings.ReplaceAll(config, "\n  ", "\n"), "<控制面地址>", "server")
+	rules, err := os.ReadFile(filepath.Join(assets, "alerts.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"prometheus.yml": []byte(config), "alerts.yaml": rules} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil { //nolint:gosec // 容器里的 Prometheus 用别的用户读
+			t.Fatal(err)
+		}
+	}
+	for from, to := range map[string]string{"metrics.token": "metrics.token", "gateway/ca.crt": "ca.crt"} {
+		compose(t, "cp", "server:/var/lib/yaihub-server/"+from, filepath.Join(dir, to))
+		if err := os.Chmod(filepath.Join(dir, to), 0o644); err != nil { //nolint:gosec // 同上
+			t.Fatal(err)
+		}
+	}
+	name := project + "-prometheus"
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := docker(args...)
+		if err != nil {
+			t.Fatalf("docker %v：%v\n%s", args, err, out)
+		}
+		return out
+	}
+	_, _ = docker("rm", "-f", name)
+	t.Cleanup(func() { _, _ = docker("rm", "-f", name) })
+	run("create", "--name", name, "--network", project+"_default", "-p", "127.0.0.1::9090", "prom/prometheus:v3.17.0")
+	run("cp", dir+"/.", name+":/etc/prometheus/")
+	run("start", name)
+	base := "http://" + run("port", name, "9090/tcp")
+	get := func(path string, data any) error {
+		resp, err := hc.Get(base + "/api/v1/" + path)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		x := struct {
+			Data  any
+			Error string
+		}{Data: data}
+		if err := json.NewDecoder(resp.Body).Decode(&x); err != nil {
+			return err
+		}
+		if x.Error != "" {
+			return errors.New(x.Error)
+		}
+		return nil
+	}
+	query := func(expr string) (n int, err error) {
+		var x struct{ Result []any }
+		err = get("query?query="+url.QueryEscape(expr), &x)
+		return len(x.Result), err
+	}
+	eventually(t, 60*time.Second, "Prometheus 启动", func() bool { _, err := query("1"); return err == nil })
+	if err := a.ask(`{"model":"monitor","stream":true,"messages":[{"role":"user","content":"hi"}]}`); err != nil { // 流式的才有首 token 延迟
+		t.Fatal(err)
+	}
+
+	qs, err := monitoring.Queries(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := map[string]bool{}
+	fill := strings.NewReplacer("$__rate_interval", "1m", "$service", "monitor", "$deployment", ".*", "$node", "node1")
+	for _, q := range qs {
+		if _, err := query(fill.Replace(q.Expr)); err != nil {
+			t.Errorf("%s 的查询有错：%v\n%s", q.From, err, q.Expr)
+		}
+		for _, m := range monitoring.Metrics(q.Expr) {
+			missing[m] = true
+		}
+	}
+	for _, m := range []string{ // 这套环境里没有的，由单元测试检查
+		"yaihub_member_device_memory_bytes",                        // 假设备插件不报每个副本占的显存
+		"yaihub_gateway_certificate_expiry_timestamp_seconds",      // 网关没有用证书
+		"yaihub_server_push_backlog", "yaihub_server_ship_backlog", // 没有配置推送和外送
+	} {
+		delete(missing, m)
+	}
+	for end := time.Now().Add(90 * time.Second); len(missing) > 0 && time.Now().Before(end); time.Sleep(time.Second) {
+		for m := range missing {
+			if n, err := query(m); err == nil && n > 0 {
+				delete(missing, m)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("看板和规则用到、却抓不到的指标：%v", slices.Sorted(maps.Keys(missing)))
+	}
+
+	type rule struct{ Name, State, Health, LastError string }
+	var evaluated []rule
+	eventually(t, 60*time.Second, "每条规则都算过一次", func() bool {
+		var x struct{ Groups []struct{ Rules []rule } }
+		err := get("rules", &x)
+		evaluated = nil
+		for _, g := range x.Groups {
+			evaluated = append(evaluated, g.Rules...)
+		}
+		return err == nil && len(evaluated) > 0 && !slices.ContainsFunc(evaluated, func(r rule) bool { return r.Health == "unknown" })
+	})
+	for _, r := range evaluated {
+		if r.Health != "ok" || r.State == "firing" {
+			t.Errorf("%s：%s %s %s。一切正常时不该有错，也不该告警", r.Name, r.Health, r.State, r.LastError)
 		}
 	}
 }

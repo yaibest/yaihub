@@ -444,18 +444,21 @@ func (a *Agent) gather(own []*dto.MetricFamily) []*dto.MetricFamily {
 	x, engine := a.mx.last, a.mx.engine
 	a.mx.mu.Unlock()
 	_, devs := a.inv.snapshot()
+	index := map[string]string{}
 	for _, d := range devs {
 		h := 0.0
 		if d.Health == "healthy" {
 			h = 1
 		}
+		index[d.Uuid] = strconv.Itoa(d.Index)
+		gauge("yaihub_device_memory_total_bytes", "显存总量", float64(d.MemoryBytes), lbl("uuid", d.Uuid, "index", index[d.Uuid]))
 		gauge("yaihub_device_healthy", "加速卡是否正常", h, lbl("uuid", d.Uuid, "index", strconv.Itoa(d.Index), "model", d.Model, "health", string(d.Health)))
 	}
 	if x == nil {
 		return sortFamilies(fams)
 	}
 	for _, d := range x.Devices {
-		l := lbl("uuid", d.Uuid)
+		l := lbl("uuid", d.Uuid, "index", index[d.Uuid])
 		gauge("yaihub_device_memory_used_bytes", "显存使用", float64(d.MemoryUsed), l)
 		gauge("yaihub_device_utilization_percent", "算力利用率", d.Utilization, l)
 		gauge("yaihub_device_temperature_celsius", "温度", d.Temperature, l)

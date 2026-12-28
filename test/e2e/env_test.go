@@ -315,7 +315,11 @@ func (a *app) scene() {
 
 // chat 发一个请求，返回值为空表示成功。
 func (a *app) chat() error {
-	req, _ := http.NewRequest("POST", gateway+"/v1/chat/completions", strings.NewReader(`{"model":"`+a.name+`","messages":[{"role":"user","content":"hi"}]}`))
+	return a.ask(`{"model":"` + a.name + `","messages":[{"role":"user","content":"hi"}]}`)
+}
+
+func (a *app) ask(body string) error {
+	req, _ := http.NewRequest("POST", gateway+"/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+a.key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := hc.Do(req)

@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -136,10 +137,10 @@ func TestMeters(t *testing.T) { // 2-K3
 	c.status(3, time.Unix(1_900_000_000, 0))
 	var out string
 	for _, want := range []string{
-		`yaihub_gateway_requests_total{deployment="dep",result="ok",service="svc"} 2`,
-		`yaihub_gateway_requests_total{deployment="gone",result="replica_unreachable",service="lost"} 1`,
-		`yaihub_gateway_requests_total{deployment="",result="model_not_found",service=""} 1`,
-		`yaihub_gateway_requests_total{deployment="",result="invalid_api_key",service=""} 1`,
+		`yaihub_gateway_requests_total{deployment="dep",result="ok",service="svc",status="2xx"} 2`,
+		`yaihub_gateway_requests_total{deployment="gone",result="replica_unreachable",service="lost",status="5xx"} 1`,
+		`yaihub_gateway_requests_total{deployment="",result="model_not_found",service="",status="4xx"} 1`,
+		`yaihub_gateway_requests_total{deployment="",result="invalid_api_key",service="",status="4xx"} 1`,
 		`yaihub_gateway_first_token_seconds_count{deployment="dep",service="svc"} 1`,
 		`yaihub_gateway_request_seconds_count{deployment="dep",service="svc"} 2`,
 		`yaihub_gateway_inflight_requests{deployment="dep"} 0`,
@@ -163,7 +164,35 @@ func TestMeters(t *testing.T) { // 2-K3
 	r.snap.Version, r.snap.Services = 4, r.snap.Services[:1]
 	c.snapshot(r.snap)
 	wait(t, "服务删掉后，它的序列也没有了", func() bool { _, out = scrape("ym-1"); return !strings.Contains(out, `"lost"`) })
-	if !strings.Contains(out, `result="ok",service="svc"} 2`) {
+	if !strings.Contains(out, `result="ok",service="svc",status="2xx"} 2`) {
 		t.Error("别的服务的计数不该变")
 	}
+}
+
+// 对外用证书时，指标里有它的到期时间。
+func TestCertificateExpiry(t *testing.T) { // 2-K4
+	dir := t.TempDir()
+	ca, err := pki.LoadOrCreate(filepath.Join(dir, "pki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCert(t, ca, dir)
+	c, _ := standIn(t, Config{MetricsListen: "127.0.0.1:0", TLSCert: filepath.Join(dir, "tls.crt"), TLSKey: filepath.Join(dir, "tls.key")})
+	c.snapshot(&pb.GatewaySnapshot{Version: 1, MetricsToken: "ym-1"})
+	x, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\nyaihub_gateway_certificate_expiry_timestamp_seconds " + strconv.FormatFloat(float64(x.Leaf.NotAfter.Unix()), 'g', -1, 64) + "\n"
+	wait(t, "有到期时间", func() bool {
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", "http://127.0.0.1:"+strconv.Itoa(int(c.hello.MetricsPort))+"/metrics", nil)
+		req.Header.Set("Authorization", "Bearer ym-1")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return strings.Contains(string(b), want)
+	})
 }

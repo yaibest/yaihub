@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/backup"
 	"github.com/yaibest/yaihub/internal/gateway"
 	"github.com/yaibest/yaihub/internal/testdb"
 	"github.com/yaibest/yaihub/test/simnode"
@@ -551,9 +552,15 @@ func TestPrometheusDiscovery(t *testing.T) {
 		g.LogSinks = []api.LogSink{{Name: "loki", Type: api.SinkLoki, Address: "http://127.0.0.1:1", Requests: true}}
 		return g
 	}(), nil)
+	if _, out := scrape(at["server=127.0.0.1"], p.token); strings.Contains(out, "\nyaihub_server_backup_timestamp_seconds") {
+		t.Error("从来没有备份过时，不该有备份时间")
+	}
+	if err := backup.Done(t.Context(), c.s.db); err != nil {
+		t.Fatal(err)
+	}
 	for who, want := range map[string][]string{
 		"gateway=gw-1":     {"yaihub_gateway_connected 1", "yaihub_gateway_snapshot_timestamp_seconds 1", "yaihub_gateway_waiting_requests 0", "go_goroutines "},
-		"server=127.0.0.1": {"yaihub_server_leader 1", "yaihub_server_database_up 1", "yaihub_server_database_seconds ", "yaihub_server_snapshot_timestamp_seconds 1", `yaihub_server_node_online{node="gpu-01"} 1`, "yaihub_server_gateways_online 1", `yaihub_server_push_backlog{channel="ops"} 0`, `yaihub_server_ship_backlog{sink="loki",stream="requests"} 0`, "yaihub_server_reconcile_seconds_count ", "go_goroutines "},
+		"server=127.0.0.1": {"yaihub_server_leader 1", "yaihub_server_database_up 1", "yaihub_server_database_seconds ", "yaihub_server_snapshot_timestamp_seconds 1", `yaihub_server_node_online{node="gpu-01"} 1`, "yaihub_server_gateways_online 1", `yaihub_server_push_backlog{channel="ops"} 0`, `yaihub_server_ship_backlog{sink="loki",stream="requests"} 0`, "yaihub_server_reconcile_seconds_count ", "yaihub_server_backup_timestamp_seconds 1", `yaihub_server_certificate_expiry_timestamp_seconds{certificate="ca"} `, "go_goroutines "},
 	} {
 		if code, _ := scrape(at[who], "ym-wrong"); code != http.StatusUnauthorized {
 			t.Errorf("%s：令牌不对应当拒绝，得到 %d", who, code)
