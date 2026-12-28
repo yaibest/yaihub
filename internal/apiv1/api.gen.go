@@ -1628,6 +1628,9 @@ type CapacityUnit string
 
 // CatalogRefresh defines model for CatalogRefresh.
 type CatalogRefresh struct {
+	// Catalog 签名过的目录文件的原文，用于没有外网的环境；不填时从设置里的地址取
+	Catalog string `json:"catalog,omitempty,omitzero"`
+
 	// Confirm 上一次返回的摘要；带上它才会生效
 	Confirm string `json:"confirm,omitempty,omitzero"`
 }
@@ -1637,6 +1640,32 @@ type CatalogRefreshResult struct {
 	Applied bool     `json:"applied"`
 	Changes []string `json:"changes"`
 	Digest  string   `json:"digest"`
+
+	// Released 这份目录的发布时间
+	Released time.Time `json:"released,omitempty,omitzero"`
+}
+
+// CatalogStatus defines model for CatalogStatus.
+type CatalogStatus struct {
+	AppliedAt time.Time `json:"appliedAt,omitempty,omitzero"`
+
+	// Changes 最近一次检查时，远程目录里还没有生效的改动
+	Changes []string `json:"changes"`
+
+	// CheckedAt 最近一次检查远程目录的时间
+	CheckedAt time.Time `json:"checkedAt,omitempty,omitzero"`
+
+	// Enabled 设置里填了远程目录的地址，每天检查一次
+	Enabled bool `json:"enabled"`
+
+	// Problem 最近一次检查为什么失败
+	Problem string `json:"problem,omitempty,omitzero"`
+
+	// Released 现在用的目录是什么时候发布的
+	Released time.Time `json:"released"`
+
+	// Updated 更新过；不填表示用的是安装包自带的
+	Updated bool `json:"updated,omitempty,omitzero"`
 }
 
 // Channel 推送渠道
@@ -2290,10 +2319,10 @@ type GlobalSettings struct {
 	// CapacitySafetyPercent 扩容建议按安全容量的百分之多少计算，默认 80
 	CapacitySafetyPercent int `json:"capacitySafetyPercent,omitempty,omitzero"`
 
-	// CatalogPublicKey Ed25519 公钥，base64
+	// CatalogPublicKey 核对目录签名的 Ed25519 公钥，base64；只离线导入时也要填
 	CatalogPublicKey string `json:"catalogPublicKey,omitempty,omitzero"`
 
-	// CatalogUrl 远程引擎目录；空表示关闭
+	// CatalogUrl 远程目录的地址；空表示关闭
 	CatalogUrl string    `json:"catalogUrl,omitempty,omitzero"`
 	Channels   []Channel `json:"channels,omitempty,omitzero"`
 
@@ -4082,6 +4111,9 @@ type ServerInterface interface {
 
 	// (GET /capacity-profiles)
 	ListCapacityProfiles(w http.ResponseWriter, r *http.Request)
+	// GetCatalog 目录现在是哪天的、远程目录里有没有新内容
+	// (GET /catalog)
+	GetCatalog(w http.ResponseWriter, r *http.Request)
 
 	// (GET /deployments)
 	ListDeployments(w http.ResponseWriter, r *http.Request)
@@ -4133,7 +4165,7 @@ type ServerInterface interface {
 
 	// (GET /engines)
 	ListEngines(w http.ResponseWriter, r *http.Request)
-	// RefreshEngines 从签名过的远程目录刷新；默认关闭，确认后才生效
+	// RefreshEngines 从签名过的目录更新引擎版本、模型配方、诊断规则和压测工具；确认后才生效
 	// (POST /engines/refresh)
 	RefreshEngines(w http.ResponseWriter, r *http.Request)
 
@@ -4283,6 +4315,9 @@ type ServerInterface interface {
 	// GetUpstreamRecipes 引擎官方配方的更新情况
 	// (GET /recipes/upstream)
 	GetUpstreamRecipes(w http.ResponseWriter, r *http.Request)
+	// ImportUpstreamRecipes 导入官方配方的快照，用于没有外网的环境
+	// (POST /recipes/upstream/import)
+	ImportUpstreamRecipes(w http.ResponseWriter, r *http.Request)
 	// RefreshUpstreamRecipes 立即更新官方配方；在后台进行，进度用 GET 查
 	// (POST /recipes/upstream/refresh)
 	RefreshUpstreamRecipes(w http.ResponseWriter, r *http.Request)
@@ -4875,6 +4910,20 @@ func (siw *ServerInterfaceWrapper) ListCapacityProfiles(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCapacityProfiles(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalog operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalog(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalog(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6639,6 +6688,20 @@ func (siw *ServerInterfaceWrapper) GetUpstreamRecipes(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ImportUpstreamRecipes operation middleware
+func (siw *ServerInterfaceWrapper) ImportUpstreamRecipes(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportUpstreamRecipes(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RefreshUpstreamRecipes operation middleware
 func (siw *ServerInterfaceWrapper) RefreshUpstreamRecipes(w http.ResponseWriter, r *http.Request) {
 
@@ -7494,6 +7557,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/models/{id}/caches/{node}/actions", wrapper.CacheAction)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/engines", wrapper.ListEngines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/engines/refresh", wrapper.RefreshEngines)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/catalog", wrapper.GetCatalog)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/engines/{engine}/versions", wrapper.ListEngineVersions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/engines/{engine}/versions", wrapper.CreateEngineVersion)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/engines/{engine}/versions/{version}", wrapper.DeleteEngineVersion)
@@ -7536,6 +7600,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/recipes", wrapper.ListRecipes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/recipes/upstream", wrapper.GetUpstreamRecipes)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/recipes/upstream/refresh", wrapper.RefreshUpstreamRecipes)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/recipes/upstream/import", wrapper.ImportUpstreamRecipes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/services", wrapper.ListServices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/services", wrapper.CreateService)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/services/{name}", wrapper.DeleteService)

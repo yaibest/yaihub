@@ -4,11 +4,9 @@ package catalog
 
 import (
 	"fmt"
-	"io/fs"
 	"regexp"
 	"slices"
 
-	catalogdata "github.com/yaibest/yaihub/catalog"
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/yamlx"
 )
@@ -19,41 +17,40 @@ type Recipe struct {
 	res []*regexp.Regexp
 }
 
-// Recipes 加载内置的模型配方。
-func Recipes() ([]Recipe, error) {
-	files, err := fs.Glob(catalogdata.FS, "recipes/*.yaml")
-	if err != nil {
+// Recipes 读出目录里的模型配方。
+func (f Files) Recipes() (out []Recipe, err error) {
+	err = f.Each(DirRecipes, func(text string) error {
+		rs, err := parseRecipes([]byte(text))
+		out = append(out, rs...)
+		return err
+	})
+	return out, err
+}
+
+func parseRecipes(data []byte) ([]Recipe, error) {
+	var in struct {
+		Kind    string       `json:"kind"`
+		Source  string       `json:"source"`
+		Recipes []api.Recipe `json:"recipes"`
+	}
+	if _, err := yamlx.Decode(data, &in); err != nil {
 		return nil, err
 	}
-	var out []Recipe
-	for _, f := range files {
-		b, err := catalogdata.FS.ReadFile(f)
-		if err != nil {
-			return nil, err
+	out := make([]Recipe, 0, len(in.Recipes))
+	for _, r := range in.Recipes {
+		x := Recipe{Recipe: r}
+		x.Source = in.Source
+		if r.Name == "" || len(r.Engines) == 0 || len(r.Architectures)+len(r.Repositories) == 0 {
+			return nil, fmt.Errorf("配方 %q 缺少名字、引擎或匹配条件", r.Name)
 		}
-		var in struct {
-			Kind    string       `json:"kind"`
-			Source  string       `json:"source"`
-			Recipes []api.Recipe `json:"recipes"`
-		}
-		if _, err := yamlx.Decode(b, &in); err != nil {
-			return nil, fmt.Errorf("%s：%w", f, err)
-		}
-		for _, r := range in.Recipes {
-			x := Recipe{Recipe: r}
-			x.Source = in.Source
-			if r.Name == "" || len(r.Engines) == 0 || len(r.Architectures)+len(r.Repositories) == 0 {
-				return nil, fmt.Errorf("%s：配方 %q 缺少名字、引擎或匹配条件", f, r.Name)
+		for _, p := range r.Repositories {
+			re, err := regexp.Compile("(?i)" + p)
+			if err != nil {
+				return nil, fmt.Errorf("配方 %s：%w", r.Name, err)
 			}
-			for _, p := range r.Repositories {
-				re, err := regexp.Compile("(?i)" + p)
-				if err != nil {
-					return nil, fmt.Errorf("%s：配方 %s：%w", f, r.Name, err)
-				}
-				x.res = append(x.res, re)
-			}
-			out = append(out, x)
+			x.res = append(x.res, re)
 		}
+		out = append(out, x)
 	}
 	return out, nil
 }

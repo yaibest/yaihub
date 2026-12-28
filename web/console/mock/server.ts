@@ -400,8 +400,11 @@ export function createMock(options: { delay?: number } = {}): Mock {
       case 'engines': {
         if (!name) return json(state.engines)
         if (name === 'refresh') {
+          need('admin')
           const { confirm } = await body<{ confirm?: string }>()
-          return json({ digest: 'sha256:51ab', changes: ['新增 vllm v0.36.0', '更新 sglang v1.0.1 的指标映射'], applied: Boolean(confirm) })
+          const changes = state.catalog.changes
+          if (confirm) state.catalog = { ...state.catalog, updated: true, appliedAt: new Date().toISOString(), released: new Date().toISOString(), changes: [] }
+          return json({ digest: 'sha256:51ab', released: new Date().toISOString(), changes, applied: Boolean(confirm) })
         }
         const e = find(state.engines, (x) => x.name === name, `引擎 ${name}`)
         if (!id && method === 'GET') return json(state.versions.filter((v) => v.engine === name))
@@ -688,8 +691,12 @@ export function createMock(options: { delay?: number } = {}): Mock {
         state.upgrades.unshift(u)
         return json(u, 201)
       }
+      case 'catalog': return json(state.catalog)
       case 'recipes': {
-        if (method === 'POST') {
+        if (id === 'import') {
+          need('admin')
+          state.recipes = { ...state.recipes, snapshot: undefined, updatedAt: new Date().toISOString(), changed: 0, problem: undefined }
+        } else if (method === 'POST') {
           need('operator')
           state.recipes = { ...state.recipes, snapshot: undefined, updatedAt: new Date().toISOString(), checkedAt: new Date().toISOString(), changed: 3, problem: undefined }
         }

@@ -13,7 +13,7 @@ import (
 
 func builtinSpecs(t *testing.T) []*api.EngineVersionSpec {
 	t.Helper()
-	all, err := Builtin()
+	all, err := Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ echo ok`,
 func FuzzImportCommand(f *testing.F) {
 	f.Add("docker run -e A=b vllm/vllm-openai:v1 --model x")
 	f.Add("vllm serve \\\n 'a' --b=\"c\\\"\" 2>&1 | tee x")
-	all, err := Builtin()
+	all, err := Builtin().Engines()
 	if err != nil {
 		f.Fatal(err)
 	}

@@ -42,7 +42,7 @@ func (l *launchPlan) officialRepo(repo string) bool {
 // builtinRepos 是内置的引擎版本用的镜像仓库，按引擎分。
 var builtinRepos = sync.OnceValue(func() map[string][]string {
 	out := map[string][]string{}
-	all, _ := catalog.Builtin() // 启动时已经检查过
+	all, _ := catalog.Builtin().Engines() // 启动时已经检查过
 	for _, b := range all {
 		repo, _ := catalog.ImageRepo(b.Spec.Image)
 		out[b.Spec.Engine] = append(out[b.Spec.Engine], repo)

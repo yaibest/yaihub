@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { api } from '../api/client.ts'
+import { useEffect, useRef, useState } from 'react'
+import { api, upload } from '../api/client.ts'
 import { useSecrets } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { Secret, SecretType } from '../api/types.ts'
@@ -64,7 +64,7 @@ function Platform({ current, reload }: TabProps) {
     <Field label={label} hint={hint}><Input type={type} min={type === 'number' ? 0 : undefined} disabled={!allowed} placeholder={placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
   )
   const int = (value: string) => (value.trim() === '' ? undefined : Math.max(0, Math.floor(Number(value))))
-  const halfCatalog = Boolean(f.catalogUrl.trim()) !== Boolean(f.catalogPublicKey.trim())
+  const noKey = Boolean(f.catalogUrl.trim()) && !f.catalogPublicKey.trim()
   const submit = () => save(base, {
     gatewayAddress: f.gatewayAddress.trim() || undefined,
     gatewaySources: toLines(f.gatewaySources),
@@ -82,7 +82,7 @@ function Platform({ current, reload }: TabProps) {
     recipesUrl: f.recipesUrl.trim() || undefined,
   }, reload)
   return (
-    <FormPage dirty={JSON.stringify(f) !== opened} problem={halfCatalog ? '远程引擎目录的地址和公钥要一起填。' : undefined} need="settings.write" onSave={submit} onReset={reload}>
+    <FormPage dirty={JSON.stringify(f) !== opened} problem={noKey ? '填了远程目录的地址，就要一起填签名公钥。' : undefined} need="settings.write" onSave={submit} onReset={reload}>
       <FormSection title="网关" note="调用方从哪里访问，副本端口对谁开放。">
         {input('调用方访问网关的地址', 'gatewayAddress', 'https://ai.example.corp:8000', 'text', '用在示例代码里。')}
         <Field label="额外允许访问副本端口的来源（每行一个）" hint="节点防火墙默认只放行网关。"><Textarea disabled={!allowed} value={f.gatewaySources} placeholder="10.0.9.0/24" onChange={(e) => setF({ ...f, gatewaySources: e.target.value })} /></Field>
@@ -107,13 +107,13 @@ function Platform({ current, reload }: TabProps) {
           {input('流量形状（天）', 'shapeRetentionDays', '7', 'number')}
         </div>
       </FormSection>
-      <FormSection title="远程引擎目录" note="从这里获取新的引擎版本。留空为关闭。">
-        {input('地址（留空为关闭）', 'catalogUrl', 'https://…')}
-        {input('签名公钥（Ed25519，base64）', 'catalogPublicKey', '', 'text', '没有公钥无法核对签名，所以要和地址一起填。')}
+      <FormSection title="远程目录" note="不升级平台，也能得到新的引擎版本、模型配方、诊断规则和压测工具。">
+        {input('地址（留空为关闭）', 'catalogUrl', 'https://…', 'text', '每天检查一次，有新内容时在引擎页提示；确认后才生效。')}
+        {input('签名公钥（Ed25519，base64）', 'catalogPublicKey', '', 'text', '用来核对目录是谁发布的。没有外网、只用文件更新时，也要填。')}
       </FormSection>
       <FormSection title="引擎官方配方" note="引擎官方为每个模型写的启动命令。推荐配置优先用它，不用在这里逐个填。">
         <Check checked={f.recipes} disabled={!allowed} onChange={(recipes) => setF({ ...f, recipes })}>每天自动更新</Check>
-        {input('从哪里更新', 'recipesUrl', 'https://recipes.vllm.ai', 'text', '控制面不能访问外网时，填内网镜像的地址，或关掉自动更新；关掉后用现有的。')}
+        {input('从哪里更新', 'recipesUrl', 'https://recipes.vllm.ai', 'text', '控制面不能访问外网时，填内网镜像的地址，或关掉自动更新，改用文件导入。文件在能上外网的机器上用 yaihub catalog download 生成。')}
         <RecipeStatus />
       </FormSection>
     </FormPage>
@@ -123,6 +123,7 @@ function Platform({ current, reload }: TabProps) {
 /** 官方配方现在是哪天的、有没有更新成。按已保存的设置更新，和上面没保存的修改无关。 */
 function RecipeStatus() {
   const { data: r } = useQuery('recipes/upstream', () => api('get', '/recipes/upstream'))
+  const picker = useRef<HTMLInputElement>(null)
   if (!r) return null
   return (
     <>
@@ -131,6 +132,8 @@ function RecipeStatus() {
           现有 {r.count} 份，{r.snapshot || !r.updatedAt ? '是安装包自带的，还没有联网更新过' : <><Ago at={r.updatedAt} />更新{r.changed ? `，那次有 ${r.changed} 份新的或改过的` : ''}</>}
         </span>
         <span className="space" />
+        <Btn small need="settings.write" onClick={() => picker.current?.click()}>从文件导入</Btn>
+        <input ref={picker} type="file" accept=".gz" hidden aria-label="官方配方文件" onChange={async (e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) await act(async () => upload('/recipes/upstream/import', await file.arrayBuffer()), '官方配方已更新') }} />
         <Btn small need="engine.write" disabled={!r.enabled || r.refreshing} onClick={() => act(() => api('post', '/recipes/upstream/refresh'), '已开始更新')}>{r.refreshing ? '正在更新…' : '立即更新'}</Btn>
       </div>
       {r.problem && <Note status={WARN}>最近一次更新：{r.problem}</Note>}

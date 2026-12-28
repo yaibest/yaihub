@@ -16,7 +16,7 @@ import (
 // platform 是由平台决定的参数和环境变量，规则来自内置的 vLLM 引擎版本。
 func platform(t *testing.T) func(string) bool {
 	t.Helper()
-	all, err := catalog.Builtin()
+	all, err := catalog.Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}

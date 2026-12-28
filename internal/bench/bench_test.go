@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/catalog"
 )
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-6*math.Max(1, math.Abs(b)) }
@@ -178,7 +179,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestBuild(t *testing.T) {
-	tools, err := Tools()
+	tools, err := Tools(catalog.Builtin())
 	if err != nil {
 		t.Fatal(err)
 	}

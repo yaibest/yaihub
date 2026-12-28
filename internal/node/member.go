@@ -351,7 +351,7 @@ func (m *member) diagnose(f *failure) catalog.Diagnosed {
 		d.Phase, d.At = f.phase, time.Now()
 		return d
 	}
-	d := catalog.Diagnose(m.a.rules, f.source, f.phase, f.lines)
+	d := catalog.Diagnose(*m.a.rules.Load(), f.source, f.phase, f.lines)
 	d.NoRetry, d.NewPort = d.NoRetry || f.noRetry, d.NewPort || f.newPort
 	d.ExitCode, d.At = f.exit, time.Now()
 	if b := m.spec.Resources.MemoryBudget; b != "" && d.Code == "oom" {

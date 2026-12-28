@@ -4,12 +4,8 @@ package controlplane
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -51,22 +47,6 @@ func putEngineVersion(ctx context.Context, tx pgx.Tx, ev *api.EngineVersionSpec,
 		ON CONFLICT (engine, name) DO UPDATE SET yaml=excluded.yaml, spec=excluded.spec, builtin=excluded.builtin, version=engine_versions.version+1
 		WHERE engine_versions.yaml<>excluded.yaml OR engine_versions.builtin<>excluded.builtin`, ev.Engine, ev.Name, builtin, text, *ev)
 	return err
-}
-
-// seedEngines 写入随程序分发的引擎目录。已有修订保存了自己的快照，不受影响。
-func (s *Server) seedEngines(ctx context.Context) error {
-	bs, err := catalog.Builtin()
-	if err != nil {
-		return err
-	}
-	return s.db.Tx(ctx, func(tx pgx.Tx) error {
-		for _, b := range bs {
-			if err := putEngineVersion(ctx, tx, b.Spec, b.YAML, true); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
 }
 
 // ListEngines 列出引擎。
@@ -196,106 +176,6 @@ func (s *Server) DeleteEngineVersion(w http.ResponseWriter, r *http.Request, eng
 		s.emit(ctx, api.LevelInfo, obj, "EngineVersionDeleted", "删除了引擎版本")
 	}
 	noContent(w, r, err)
-}
-
-// SignedCatalog 是远程目录的格式：payload 是 CatalogPayload 的 JSON 原文，signature 是对它的 Ed25519 签名（base64）。
-type SignedCatalog struct {
-	Payload   string `json:"payload"`
-	Signature string `json:"signature"`
-}
-
-// CatalogPayload 是目录内容。
-type CatalogPayload struct {
-	Engines []string `json:"engines"` // 每一项是一份引擎版本的 YAML
-}
-
-// RefreshEngines 从签名过的远程目录刷新。第一次调用只返回差异，带上摘要再调用一次才生效。
-func (s *Server) RefreshEngines(w http.ResponseWriter, r *http.Request) {
-	out, err := func() (api.CatalogRefreshResult, error) {
-		out := api.CatalogRefreshResult{Changes: []string{}}
-		var in api.CatalogRefresh
-		if err := readJSON(w, r, &in); err != nil {
-			return out, err
-		}
-		ctx := r.Context()
-		auditOf(ctx).object = "engines"
-		g := s.globalSettings()
-		if g.CatalogUrl == "" {
-			return out, invalid("远程引擎目录没有开启；请在设置里填写目录地址和签名公钥")
-		}
-		pub, err := base64.StdEncoding.DecodeString(g.CatalogPublicKey)
-		if err != nil || len(pub) != ed25519.PublicKeySize {
-			return out, invalid("设置里的签名公钥不合法")
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.CatalogUrl, nil)
-		if err != nil {
-			return out, invalid("目录地址不合法：%v", err)
-		}
-		resp, err := s.hub.Do(req)
-		if err != nil {
-			return out, invalid("读取远程目录失败：%v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return out, invalid("读取远程目录失败：HTTP %d", resp.StatusCode)
-		}
-		var sc SignedCatalog
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&sc); err != nil {
-			return out, invalid("远程目录格式不对：%v", err)
-		}
-		sig, err := base64.StdEncoding.DecodeString(sc.Signature)
-		if err != nil || !ed25519.Verify(pub, []byte(sc.Payload), sig) {
-			return out, invalid("远程目录的签名不正确，已拒绝")
-		}
-		var p CatalogPayload
-		if err := json.Unmarshal([]byte(sc.Payload), &p); err != nil {
-			return out, invalid("远程目录格式不对：%v", err)
-		}
-		out.Digest = wire.HashKey(sc.Payload)
-		specs := make([]*api.EngineVersionSpec, len(p.Engines))
-		var apply []int
-		for i, y := range p.Engines {
-			if specs[i], err = catalog.ParseEngineVersion([]byte(y)); err != nil {
-				return out, invalid("远程目录的第 %d 份引擎版本有误：%v", i+1, err)
-			}
-			id := specs[i].Engine + " " + specs[i].Name
-			old, err := getEngineVersion(ctx, s.db, specs[i].Engine, specs[i].Name)
-			switch {
-			case err != nil:
-				out.Changes = append(out.Changes, "新增 "+id+"，镜像 "+specs[i].Image)
-			case old.YAML == y:
-				continue
-			case !old.Builtin:
-				out.Changes = append(out.Changes, "跳过 "+id+"：已有同名的自定义版本")
-				continue
-			default:
-				out.Changes = append(out.Changes, "更新 "+id+"："+changeSummary(diffFields(old.Spec, *specs[i])))
-			}
-			apply = append(apply, i)
-		}
-		if in.Confirm == "" {
-			return out, nil
-		}
-		if in.Confirm != out.Digest {
-			return out, confirmRequired("远程目录在你确认之后又变了，请重新查看差异")
-		}
-		err = s.db.Tx(ctx, func(tx pgx.Tx) error {
-			for _, i := range apply {
-				if err := putEngineVersion(ctx, tx, specs[i], p.Engines[i], true); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return out, err
-		}
-		out.Applied = true
-		auditOf(ctx).detail = strings.Join(out.Changes, "；")
-		s.emit(ctx, api.LevelInfo, "engines", "CatalogRefreshed", fmt.Sprintf("从远程目录更新了 %d 个引擎版本", len(apply)))
-		return out, nil
-	}()
-	reply(w, r, http.StatusOK, out, err)
 }
 
 // ---------- 服务 ----------

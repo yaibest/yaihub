@@ -184,6 +184,8 @@ message Manifest {
   repeated string servers = 17;   // 全部控制面实例的地址，当前连接断开后依次尝试
   string metrics_token = 14;      // 抓取节点代理 /metrics 用的令牌，全集群相同
   bool fast_metrics = 20;         // 压测期间每秒采集一次指标
+  int64 diagnosis_released = 21;  // 下面的诊断规则是什么时候发布的（Unix 秒）；比节点代理自带的新才用
+  repeated string diagnosis = 22; // 诊断规则的 YAML；空表示用自带的
 }
 message SecretValue {
   string type = 1;

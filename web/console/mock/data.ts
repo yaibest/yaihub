@@ -3,7 +3,7 @@
 import type {
   ApiKey, AuditLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, User, Voice,
-  Preset, Tuning, UpstreamRecipes,
+  CatalogStatus, Preset, Tuning, UpstreamRecipes,
 } from '../src/api/types.ts'
 import { PARAMS } from './deploy.ts'
 
@@ -40,6 +40,7 @@ export interface MockState {
   voices: Voice[]
   presets: Preset[]
   recipes: UpstreamRecipes
+  catalog: CatalogStatus
   benchmarks: Benchmark[]
   tunings: Tuning[]
   upgrades: NodeUpgrade[]
@@ -300,6 +301,7 @@ export function createState(now = Date.now()): MockState {
     ],
     presets: [],
     recipes: { enabled: true, source: 'https://recipes.vllm.ai', count: 158, updatedAt: at(5 * 3600), checkedAt: at(5 * 3600), changed: 2, refreshing: false },
+    catalog: { enabled: true, released: at(86400 * 9), checkedAt: at(7 * 3600), changes: ['新增引擎版本 vllm v0.36.0，镜像 vllm/vllm-openai:v0.36.0', '模型配方：新增 Qwen4；修改 DeepSeek-V3.2'] },
     voices: [
       { name: 'xiaoming', project: 'speech', consent: '王小明，2026-12-01 签署授权书', text: '今天天气不错', description: '客服男声', services: ['tts'], contentType: 'audio/wav', sizeBytes: 412_000, uploadedBy: 'zhang', createdAt: at(86400 * 6), lastUsedAt: at(600), requests: 812, usage: [{ keyId: 'k1', keyName: '客服系统', requests: 812, lastUsedAt: at(600) }] },
     ],

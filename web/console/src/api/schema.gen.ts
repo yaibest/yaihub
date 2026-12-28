@@ -550,8 +550,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 从签名过的远程目录刷新；默认关闭，确认后才生效 */
+        /** 从签名过的目录更新引擎版本、模型配方、诊断规则和压测工具；确认后才生效 */
         post: operations["refreshEngines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 目录现在是哪天的、远程目录里有没有新内容 */
+        get: operations["getCatalog"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1090,6 +1107,23 @@ export interface paths {
         put?: never;
         /** 立即更新官方配方；在后台进行，进度用 GET 查 */
         post: operations["refreshUpstreamRecipes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recipes/upstream/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 导入官方配方的快照，用于没有外网的环境 */
+        post: operations["importUpstreamRecipes"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2332,11 +2366,40 @@ export interface components {
         CatalogRefresh: {
             /** @description 上一次返回的摘要；带上它才会生效 */
             confirm?: string;
+            /** @description 签名过的目录文件的原文，用于没有外网的环境；不填时从设置里的地址取 */
+            catalog?: string;
         };
         CatalogRefreshResult: {
             digest: string;
+            /**
+             * Format: date-time
+             * @description 这份目录的发布时间
+             */
+            released?: string;
             changes: string[];
             applied: boolean;
+        };
+        CatalogStatus: {
+            /** @description 设置里填了远程目录的地址，每天检查一次 */
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description 现在用的目录是什么时候发布的
+             */
+            released: string;
+            /** @description 更新过；不填表示用的是安装包自带的 */
+            updated?: boolean;
+            /** Format: date-time */
+            appliedAt?: string;
+            /**
+             * Format: date-time
+             * @description 最近一次检查远程目录的时间
+             */
+            checkedAt?: string;
+            /** @description 最近一次检查时，远程目录里还没有生效的改动 */
+            changes: string[];
+            /** @description 最近一次检查为什么失败 */
+            problem?: string;
         };
         Layout: {
             tp?: number;
@@ -2895,9 +2958,9 @@ export interface components {
             channels?: components["schemas"]["Channel"][];
             logSinks?: components["schemas"]["LogSink"][];
             identity?: components["schemas"]["Identity"];
-            /** @description 远程引擎目录；空表示关闭 */
+            /** @description 远程目录的地址；空表示关闭 */
             catalogUrl?: string;
-            /** @description Ed25519 公钥，base64 */
+            /** @description 核对目录签名的 Ed25519 公钥，base64；只离线导入时也要填 */
             catalogPublicKey?: string;
             /** @description 不联网更新引擎官方配方，只用现有的 */
             recipesOff?: boolean;
@@ -4626,6 +4689,27 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listEngineVersions: {
         parameters: {
             query?: never;
@@ -5628,6 +5712,31 @@ export interface operations {
         responses: {
             /** @description 已经开始 */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamRecipes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importUpstreamRecipes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

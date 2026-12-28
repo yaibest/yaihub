@@ -17,6 +17,7 @@ import (
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/bench"
+	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/node/launch"
 	"github.com/yaibest/yaihub/internal/testdb"
 	"github.com/yaibest/yaihub/test/fake-engine/engine"
@@ -165,7 +166,7 @@ func benchCluster(t *testing.T, replicas int) (*cluster, *loadTool) {
 // 压测镜像有好几 GB：优先用已有镜像的节点，不往磁盘快满的节点上拉。
 func TestBenchmarkNode(t *testing.T) {
 	t.Parallel()
-	tools, err := bench.Tools()
+	tools, err := bench.Tools(catalog.Builtin())
 	if err != nil {
 		t.Fatal(err)
 	}

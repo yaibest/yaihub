@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App.tsx'
@@ -185,6 +185,45 @@ it('新增引擎版本复制上一版，只改镜像', async () => {
   const added = server.mock.state.versions.at(-1)
   expect(added?.spec.image).toBe('vllm/vllm-openai:v0.36.0')
   expect(added?.yaml).toContain('--tensor-parallel-size={{tp}}')
+})
+
+it('远程目录有新内容时在引擎页提示，看过变化、确认后才生效；没有外网时选文件', async () => {
+  const user = userEvent.setup()
+  openApp('admin', '#/engines/vllm')
+  expect(await screen.findByText(/远程目录里有 2 处新内容/)).toBeTruthy()
+  await user.click(button('查看'))
+  const dialog = within(await screen.findByRole('dialog', { name: '更新目录' }))
+  await user.click(dialog.getByRole('button', { name: '检查更新' }))
+  expect(await dialog.findByText('模型配方：新增 Qwen4；修改 DeepSeek-V3.2')).toBeTruthy()
+  expect(server.mock.state.catalog.updated).toBeUndefined()
+
+  await user.upload(dialog.getByLabelText('目录文件'), new File(['{"payload":"x"}'], 'catalog.json', { type: 'application/json' }))
+  await waitFor(() => expect(writes().at(-1)?.body).toEqual({ catalog: '{"payload":"x"}' }))
+  await user.click(await dialog.findByRole('button', { name: '确认生效' }))
+  await waitFor(() => expect(server.mock.state.catalog.updated).toBe(true))
+  expect(server.calls.find((c) => c.path === '/engines/refresh' && (c.body as { confirm?: string }).confirm)?.body).toEqual({ catalog: '{"payload":"x"}', confirm: 'sha256:51ab' })
+  await waitFor(() => expect(screen.queryByText(/处新内容/)).toBeNull())
+})
+
+it('没有填公钥时不能更新目录，说明去哪里填', async () => {
+  const user = userEvent.setup()
+  server.mock.state.settings.catalogUrl = server.mock.state.settings.catalogPublicKey = undefined
+  server.mock.state.catalog = { enabled: false, released: new Date().toISOString(), changes: [] }
+  openApp('admin', '#/engines')
+  await user.click(await screen.findByRole('button', { name: '更新目录' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '更新目录' }))
+  expect(dialog.getByText(/还没有填签名公钥/)).toBeTruthy()
+  expect(dialog.getByRole<HTMLButtonElement>('button', { name: '检查更新' }).disabled).toBe(true)
+  expect(dialog.getByRole<HTMLButtonElement>('button', { name: '选择文件' }).disabled).toBe(true)
+})
+
+it('官方配方可以从文件导入', async () => {
+  const user = userEvent.setup({ applyAccept: false })
+  openApp('admin', '#/settings/platform')
+  await screen.findByRole('button', { name: '从文件导入' })
+  await user.upload(screen.getByLabelText('官方配方文件'), new File(['x'], 'vllm-recipes.json.gz'))
+  await waitFor(() => expect(server.calls.some((c) => c.method === 'POST' && c.path === '/recipes/upstream/import')).toBe(true))
+  expect(await screen.findByText('官方配方已更新')).toBeTruthy()
 })
 
 it('API 密钥明文只显示一次', async () => {

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# 手动运行：把 main 上的目录签名后发布，各个平台不用升级就能更新。见 docs/dev/release.md
+name: catalog
+on: { workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  publish:
+    if: github.repository == 'yaibest/yaihub' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - run: go build -o /tmp/yaihub ./cmd/yaihub
+      - name: 打包并签名
+        env: { YAIHUB_CATALOG_KEY: "${{ secrets.CATALOG_KEY }}" }
+        run: |
+          [[ -n $YAIHUB_CATALOG_KEY ]] || { echo "::error::还没有设置 CATALOG_KEY，步骤见 docs/dev/release.md"; exit 1; }
+          /tmp/yaihub catalog pack -o catalog.json
+      - run: |
+          gh release view catalog >/dev/null 2>&1 || gh release create catalog --prerelease --title 目录 --notes "引擎版本、模型配方、诊断规则和压测工具，签名过。平台的设置里填这个文件的地址。"
+          gh release upload catalog catalog.json --clobber
+        env: { GH_TOKEN: "${{ github.token }}" }

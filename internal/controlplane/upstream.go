@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -299,4 +300,52 @@ func (s *Server) RefreshUpstreamRecipes(w http.ResponseWriter, r *http.Request) 
 		return s.upstreamView(r.Context())
 	}()
 	reply(w, r, http.StatusAccepted, out, err)
+}
+
+// maxRecipesFile 是上传的官方配方快照的上限；现在一份约 0.2 MB。
+const maxRecipesFile = 16 << 20
+
+// ImportUpstreamRecipes 用文件整份换掉官方配方，给没有外网的环境用。比现在旧的不要。
+func (s *Server) ImportUpstreamRecipes(w http.ResponseWriter, r *http.Request) {
+	out, err := func() (api.UpstreamRecipes, error) {
+		var none api.UpstreamRecipes
+		ctx := r.Context()
+		auditOf(ctx).object = "recipes"
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRecipesFile))
+		if err != nil {
+			return none, invalid("读取上传内容失败：%v。文件最大 %d MB", err, maxRecipesFile>>20)
+		}
+		b, err := recipes.ReadBundle(data)
+		if err != nil || len(b.Recipes) == 0 || b.Taken.IsZero() {
+			return none, invalid("这不是官方配方的快照；请在能上外网的机器上用 yaihub catalog download 生成")
+		}
+		ids := make([]string, 0, len(b.Recipes))
+		for _, e := range b.Recipes {
+			if _, err := recipes.Parse(e.Data); err != nil {
+				return none, invalid("%s 的配方读不懂，没有导入：%v", e.ID, err)
+			}
+			ids = append(ids, e.ID)
+		}
+		now, err := s.upstreamView(ctx)
+		if err != nil {
+			return none, err
+		}
+		if b.Taken.Before(now.UpdatedAt) {
+			return none, invalid("这份快照是 %s 取的，比现在用的（%s）旧，没有导入", b.Taken.Format(time.DateTime), now.UpdatedAt.Format(time.DateTime))
+		}
+		if err := s.locked(ctx, func(tx pgx.Tx) error {
+			if err := storeRecipes(ctx, tx, b.Recipes, ids); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO upstream_state (source, hardware, updated_at, changed, problem) VALUES ($1,$2,$3,0,'')
+				ON CONFLICT (one) DO UPDATE SET source=excluded.source, hardware=excluded.hardware, updated_at=excluded.updated_at, changed=0, problem=''`,
+				b.Source, store.JSON(b.Hardware), b.Taken)
+			return err
+		}); err != nil {
+			return none, err
+		}
+		auditOf(ctx).detail = fmt.Sprintf("导入 %d 份，取自 %s", len(ids), b.Taken.Format(time.DateTime))
+		return s.upstreamView(ctx)
+	}()
+	reply(w, r, http.StatusOK, out, err)
 }

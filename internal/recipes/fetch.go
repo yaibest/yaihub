@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -227,4 +228,33 @@ func readAll(r io.Reader, limit int64) ([]byte, error) {
 		err = fmt.Errorf("内容超过 %d MB", limit>>20)
 	}
 	return b, err
+}
+
+// Update 以 old 为底取一份最新的快照，没变的不重新下载。取不到的个别几份沿用旧的，超过 5% 就算失败。
+func (f *Fetcher) Update(ctx context.Context, old *Bundle) (*Bundle, *Result, error) {
+	have, tags := map[string]Entry{}, map[string]string{}
+	for _, e := range old.Recipes {
+		have[e.ID], tags[e.ID] = e, e.ETag
+	}
+	r, err := f.Fetch(ctx, tags)
+	if err != nil {
+		return nil, nil, err
+	}
+	if r.Stopped != nil {
+		return nil, nil, r.Stopped
+	}
+	if len(r.Failed)*20 > len(r.IDs) {
+		return nil, r, fmt.Errorf("%d 份里有 %d 份取不到或读不懂", len(r.IDs), len(r.Failed))
+	}
+	for _, e := range r.Changed {
+		have[e.ID] = e
+	}
+	out := &Bundle{Source: f.Base, License: "Apache-2.0", Taken: time.Now().UTC().Truncate(time.Second), Hardware: r.Hardware}
+	for _, id := range r.IDs {
+		if e, ok := have[id]; ok {
+			out.Recipes = append(out.Recipes, e)
+		}
+	}
+	slices.SortFunc(out.Recipes, func(a, b Entry) int { return strings.Compare(a.ID, b.ID) })
+	return out, r, nil
 }

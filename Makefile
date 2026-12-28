@@ -25,14 +25,15 @@ generate:
 	.bin/buf lint
 	.bin/buf generate
 	cd web/console && pnpm generate
+	go run ./internal/catalog/stamp
 
 ## 更新安装包里的官方配方快照，发版前运行
 recipes-snapshot:
-	go run ./internal/recipes/snapshot
+	go run ./cmd/yaihub catalog download -o catalog/upstream/vllm-recipes.json.gz
 
 ## 生成的代码必须与规范一致
 check-generate: generate
-	git diff --exit-code -- internal/apiv1 internal/pb web/console/src/api
+	git diff --exit-code -- internal/apiv1 internal/pb web/console/src/api catalog/RELEASED
 
 license:
 	./tools/check-license.sh

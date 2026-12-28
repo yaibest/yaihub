@@ -19,7 +19,7 @@ import (
 
 func builtinEngine(t testing.TB, engine string) *api.EngineVersionSpec {
 	t.Helper()
-	all, err := catalog.Builtin()
+	all, err := catalog.Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}

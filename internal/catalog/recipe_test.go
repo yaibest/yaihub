@@ -8,11 +8,11 @@ import (
 )
 
 func TestRecipes(t *testing.T) {
-	all, err := Recipes()
+	all, err := Builtin().Recipes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	engines, err := Builtin()
+	engines, err := Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestRecipes(t *testing.T) {
 		}
 		names[r.Name] = true
 		for _, e := range r.Engines {
-			if !slices.ContainsFunc(engines, func(b BuiltinVersion) bool { return b.Spec.Engine == e.Engine }) {
+			if !slices.ContainsFunc(engines, func(b EngineFile) bool { return b.Spec.Engine == e.Engine }) {
 				t.Errorf("配方 %s 用了没有的引擎 %s", r.Name, e.Engine)
 			}
 		}

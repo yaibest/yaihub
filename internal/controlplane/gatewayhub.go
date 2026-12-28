@@ -498,6 +498,7 @@ func (s *Server) buildManifests(ctx context.Context, w *World, models *modelPlan
 		}
 	}
 	secrets := map[string]*pb.SecretValue{}
+	released, rules := s.catalog.Load().diagnosis()
 	var errs []error
 	for _, node := range s.nodes.online() {
 		n := w.Nodes[node]
@@ -505,7 +506,7 @@ func (s *Server) buildManifests(ctx context.Context, w *World, models *modelPlan
 			continue
 		}
 		env, _ := s.effective(n, nil)
-		m := &pb.Manifest{Epoch: s.epoch.Load(), SettingsJson: store.JSON(env), Maintenance: n.Maintenance, Servers: servers, AllowedSources: sources, KeepImages: keep, Secrets: map[string]*pb.SecretValue{}, MetricsToken: s.metricsToken, DataAddress: n.DataOverride}
+		m := &pb.Manifest{Epoch: s.epoch.Load(), SettingsJson: store.JSON(env), Maintenance: n.Maintenance, Servers: servers, AllowedSources: sources, KeepImages: keep, Secrets: map[string]*pb.SecretValue{}, MetricsToken: s.metricsToken, DataAddress: n.DataOverride, DiagnosisReleased: released, Diagnosis: rules}
 		refs := secretRefs(env)
 		var tokens []string
 		m.FastMetrics, tokens = s.bench.onNode(node)

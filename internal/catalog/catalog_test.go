@@ -54,7 +54,7 @@ func TestParseErrorsNameTheLine(t *testing.T) {
 }
 
 func TestBuiltinCatalog(t *testing.T) {
-	vs, err := Builtin()
+	vs, err := Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,11 +78,11 @@ func TestBuiltinCatalog(t *testing.T) {
 
 // 语音合成分阶段，显存预算只给阶段 0，而且要拼成合法的 JSON。
 func TestOmniStageBudget(t *testing.T) { // 2-I3
-	vs, err := Builtin()
+	vs, err := Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(vs, func(v BuiltinVersion) bool { return v.Spec.Engine == "vllm-omni" })
+	i := slices.IndexFunc(vs, func(v EngineFile) bool { return v.Spec.Engine == "vllm-omni" })
 	args, err := BuildArgs(vs[i].Spec, &api.DeploymentSpec{}, Vars{ModelPath: "/model", NNodes: 1, MemoryFraction: 0.25})
 	if err != nil {
 		t.Fatal(err)
@@ -102,11 +102,11 @@ func TestOmniStageBudget(t *testing.T) { // 2-I3
 
 // 图片生成：不能带上语音合成的分阶段参数，配方只能写这个引擎有的。
 func TestImageEngine(t *testing.T) { // 2-I4
-	vs, err := Builtin()
+	vs, err := Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(vs, func(v BuiltinVersion) bool { return v.Spec.Engine == "vllm-omni-image" })
+	i := slices.IndexFunc(vs, func(v EngineFile) bool { return v.Spec.Engine == "vllm-omni-image" })
 	ev := vs[i].Spec
 	if got := Paths(ev); !slices.Equal(got, []string{"/v1/images/generations", "/v1/images/edits"}) {
 		t.Errorf("接口 %v", got)
@@ -123,7 +123,7 @@ func TestImageEngine(t *testing.T) { // 2-I4
 			}
 		}
 	}
-	rs, err := Recipes()
+	rs, err := Builtin().Recipes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestResolveLayout(t *testing.T) {
 }
 
 func TestDiagnose(t *testing.T) {
-	rules, err := BuiltinRules()
+	rules, err := Builtin().Rules()
 	if err != nil {
 		t.Fatal(err)
 	}
