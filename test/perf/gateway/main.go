@@ -52,7 +52,7 @@ type options struct {
 	concurrency, tokens, replicas, inflight, rounds, prompt int
 	duration, ttft, interval                                time.Duration
 	limit                                                   float64
-	ws                                                      bool
+	ws, logs                                                bool
 }
 
 func main() {
@@ -99,6 +99,7 @@ func run() error {
 	flag.DurationVar(&o.interval, "interval", 50*time.Millisecond, "引擎的 token 间隔")
 	flag.Float64Var(&o.limit, "limit", 5, "额外延迟 p99 的上限（毫秒），超过时退出码为 1")
 	flag.BoolVar(&o.ws, "ws", false, "改测 WebSocket：每条连接按 token 间隔发 3200 字节音频，测往返时间")
+	flag.BoolVar(&o.logs, "logs", false, "打开访问日志，并追踪全部请求")
 	flag.Parse()
 	return compare(o)
 }
@@ -137,6 +138,8 @@ func runPlain(addrs []string) error {
 	return (&http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
 }
 
+var lines atomic.Int64 // 子进程在标准输出里又写了多少行
+
 // child 以另一种角色启动自己，读出它监听的 n 个地址。
 func child(role string, n int, env ...string) (*exec.Cmd, []string, error) {
 	c := exec.Command(os.Args[0])
@@ -159,6 +162,15 @@ func child(role string, n int, env ...string) (*exec.Cmd, []string, error) {
 		}
 		addrs = append(addrs, strings.TrimSpace(s))
 	}
+	go func() { // 访问日志也写到这里，要一直读
+		for {
+			if _, err := r.ReadSlice('\n'); errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) {
+				return
+			} else if err == nil {
+				lines.Add(1)
+			}
+		}
+	}()
 	return c, addrs, nil
 }
 
@@ -177,7 +189,22 @@ func compare(o options) error {
 	for i, a := range addrs {
 		dep.Replicas = append(dep.Replicas, &pb.GwReplica{Id: strconv.Itoa(i), Index: int32(i + 1), Endpoints: []string{a}, EngineKey: engineKey, State: "ready", Paths: []string{"/v1/chat/completions", "/v1/realtime"}})
 	}
-	b, err := proto.Marshal(&pb.GatewaySnapshot{Version: 1, Services: []*pb.GwService{{Name: "svc", Targets: []*pb.GwTarget{{Deployment: "dep", Weight: 1}}}}, Deployments: []*pb.GwDeployment{dep}, Keys: []*pb.GwKey{{Id: "k", Hash: wire.HashKey(key), MaxInflight: 1 << 20}}})
+	snap := &pb.GatewaySnapshot{Version: 1, AccessLog: o.logs, Services: []*pb.GwService{{Name: "svc", Targets: []*pb.GwTarget{{Deployment: "dep", Weight: 1}}}}, Deployments: []*pb.GwDeployment{dep}, Keys: []*pb.GwKey{{Id: "k", Hash: wire.HashKey(key), MaxInflight: 1 << 20}}}
+	var traced atomic.Int64
+	if o.logs {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		snap.Tracing = &pb.GwTracing{Url: "http://" + ln.Addr().String() + "/v1/traces", Percent: 100}
+		go func() {
+			_ = (&http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				traced.Add(int64(bytes.Count(b, []byte(`"kind":2`))))
+			})}).Serve(ln)
+		}()
+	}
+	b, err := proto.Marshal(snap)
 	if err != nil {
 		return err
 	}
@@ -234,6 +261,9 @@ func compare(o options) error {
 	fmt.Printf("| **网关 − 直连** | %.2f | %.2f | %.2f | %.2f |\n", sum[2][0]-sum[0][0], sum[2][1]-sum[0][1], sum[2][2]-sum[0][2], sum[2][3]-sum[0][3])
 	via := &kinds[2].total
 	fmt.Printf("\n网关处理 %d 个请求；三种方式共 %d 个错误\n", via.requests, bad)
+	if o.logs {
+		fmt.Printf("访问日志 %d 行，收集器收到 %d 个请求的追踪（含预热和到点断开的）\n", lines.Load(), traced.Load())
+	}
 	if u, ok := gw.ProcessState.SysUsage().(*syscall.Rusage); ok {
 		rss := u.Maxrss
 		if runtime.GOOS == "linux" {

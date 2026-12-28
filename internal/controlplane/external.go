@@ -259,7 +259,7 @@ func keepExternals(snap *pb.GatewaySnapshot) {
 		}
 	}
 	snap.Externals = slices.DeleteFunc(snap.Externals, func(e *pb.GwExternal) bool { return !used[wire.ExternalTarget(e.Name)] })
-	if len(snap.Externals) == 0 {
+	if len(snap.Externals) == 0 && snap.Tracing == nil {
 		snap.Egress = nil
 	}
 }

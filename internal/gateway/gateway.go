@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,6 +39,8 @@ type Config struct {
 	TLSKey    string
 
 	MetricsListen string // Prometheus 指标端点，空表示不提供
+
+	AccessLog io.Writer // 访问日志写到哪里，默认标准输出
 
 	// OnListen 在开始监听后调用，供测试得到实际地址。
 	OnListen func(net.Addr)
@@ -76,6 +79,10 @@ func Run(ctx context.Context, cfg Config) error {
 	proxy.quotas.load()
 	usage.quotas = proxy.quotas
 	proxy.log = usage.log
+	if cfg.AccessLog == nil {
+		cfg.AccessLog = os.Stdout
+	}
+	proxy.access, proxy.tracer.gateway = newAccessLog(cfg.ID, cfg.AccessLog), cfg.ID
 	defer proxy.transport.CloseIdleConnections()
 	if cfg.QuietFor <= 0 {
 		cfg.QuietFor = quietFor
@@ -89,7 +96,7 @@ func Run(ctx context.Context, cfg Config) error {
 	var metrics *scrape.Endpoint
 	if cfg.MetricsListen != "" { // 先监听，连上控制面时要报端口
 		g := scrape.NewRegistry()
-		g.MustRegister(l, proxy.meters.requests, proxy.meters.tokens, proxy.meters.first, proxy.meters.total)
+		g.MustRegister(l, proxy.meters.requests, proxy.meters.tokens, proxy.meters.first, proxy.meters.total, proxy.access.dropped, proxy.tracer.count)
 		metrics = scrape.Listen(ctx, cfg.MetricsListen, l.metricsToken, g)
 	}
 	l.port = metrics.Port
@@ -126,6 +133,8 @@ func Run(ctx context.Context, cfg Config) error {
 		})
 	}
 	wg.Go(func() { proxy.watchLoad(background) })
+	wg.Go(func() { proxy.access.run(background) })
+	wg.Go(func() { proxy.tracer.run(background) })
 	wg.Go(func() { proxy.watchVoices(background, cfg.VoiceSweep, l.connected) })
 	wg.Go(func() {
 		t := time.NewTicker(flushEvery)

@@ -3,6 +3,7 @@ module github.com/yaibest/yaihub
 go 1.27.5
 
 require (
+	filippo.io/age v1.4.0
 	github.com/NVIDIA/go-nvml v0.13.5-1
 	github.com/coder/websocket v1.8.17
 	github.com/containerd/errdefs v1.0.0
@@ -34,7 +35,6 @@ require (
 )
 
 require (
-	filippo.io/age v1.4.0 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/Azure/go-ntlmssp v0.1.1 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
@@ -56,6 +56,7 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
+	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/mdlayher/netlink v1.7.3-0.20250113171957-fbb4dce95f42 // indirect
 	github.com/mdlayher/socket v0.5.0 // indirect
 	github.com/mfridman/interpolate v0.2.0 // indirect

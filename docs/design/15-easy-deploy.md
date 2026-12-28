@@ -134,6 +134,7 @@ params:
 | 性能侧重 | `--performance-mode`：均衡、低延迟、高吞吐 | 没有对应参数，不显示 |
 | 工具调用、推理解析 | 由模型配方预填 | 由模型配方预填 |
 | 记录请求编号，见 [19](19-observability.md#2-请求编号) | `--enable-log-requests` | 没有对应参数，不显示 |
+| 追踪收集器的地址，见 [19](19-observability.md#3-请求记录访问日志追踪) | `--otlp-traces-endpoint` | `--otlp-traces-endpoint`，还要勾选“发出追踪” `--enable-trace` |
 
 选了“共享一张卡”时，显存占比由显存预算换算，表单里不显示。两个引擎的显存占比、单批 token 数含义不完全相同，换引擎时不自动带过去。
 

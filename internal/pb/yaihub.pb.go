@@ -4308,7 +4308,9 @@ type GatewaySnapshot struct {
 	EndUserKey       []byte                 `protobuf:"bytes,18,opt,name=end_user_key,json=endUserKey,proto3" json:"end_user_key,omitempty"`                      // 算最终用户的哈希用的密钥，由主密钥推出，不会变
 	Currency         string                 `protobuf:"bytes,19,opt,name=currency,proto3" json:"currency,omitempty"`                                              // 写在成本后面的货币
 	Externals        []*GwExternal          `protobuf:"bytes,20,rep,name=externals,proto3" json:"externals,omitempty"`                                            // 外部来源，只有这些服务用到的
-	Egress           *GwEgress              `protobuf:"bytes,21,opt,name=egress,proto3" json:"egress,omitempty"`                                                  // 怎么连到外部来源，没有外部来源时为空
+	Egress           *GwEgress              `protobuf:"bytes,21,opt,name=egress,proto3" json:"egress,omitempty"`                                                  // 怎么连到外部来源和追踪的收集器，都没有时为空
+	AccessLog        bool                   `protobuf:"varint,22,opt,name=access_log,json=accessLog,proto3" json:"access_log,omitempty"`                          // 把全部请求写到网关的标准输出
+	Tracing          *GwTracing             `protobuf:"bytes,23,opt,name=tracing,proto3" json:"tracing,omitempty"`                                                // 为空表示不追踪
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -4490,7 +4492,82 @@ func (x *GatewaySnapshot) GetEgress() *GwEgress {
 	return nil
 }
 
-// 网关访问公司外面时用的代理和证书，来自全局设置。
+func (x *GatewaySnapshot) GetAccessLog() bool {
+	if x != nil {
+		return x.AccessLog
+	}
+	return false
+}
+
+func (x *GatewaySnapshot) GetTracing() *GwTracing {
+	if x != nil {
+		return x.Tracing
+	}
+	return nil
+}
+
+// 把追踪发到用户自己的 OpenTelemetry 收集器。
+type GwTracing struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`                     // 完整的地址，结尾是 /v1/traces
+	Authorization string                 `protobuf:"bytes,2,opt,name=authorization,proto3" json:"authorization,omitempty"` // Authorization 请求头，可以为空
+	Percent       float64                `protobuf:"fixed64,3,opt,name=percent,proto3" json:"percent,omitempty"`           // 调用方没有带 traceparent 时，抽多少来记
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GwTracing) Reset() {
+	*x = GwTracing{}
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GwTracing) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GwTracing) ProtoMessage() {}
+
+func (x *GwTracing) ProtoReflect() protoreflect.Message {
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GwTracing.ProtoReflect.Descriptor instead.
+func (*GwTracing) Descriptor() ([]byte, []int) {
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *GwTracing) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *GwTracing) GetAuthorization() string {
+	if x != nil {
+		return x.Authorization
+	}
+	return ""
+}
+
+func (x *GwTracing) GetPercent() float64 {
+	if x != nil {
+		return x.Percent
+	}
+	return 0
+}
+
+// 网关访问别的系统时用的代理和证书，来自全局设置。
 type GwEgress struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	HttpsProxy    string                 `protobuf:"bytes,1,opt,name=https_proxy,json=httpsProxy,proto3" json:"https_proxy,omitempty"`
@@ -4502,7 +4579,7 @@ type GwEgress struct {
 
 func (x *GwEgress) Reset() {
 	*x = GwEgress{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[49]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4514,7 +4591,7 @@ func (x *GwEgress) String() string {
 func (*GwEgress) ProtoMessage() {}
 
 func (x *GwEgress) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[49]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4527,7 +4604,7 @@ func (x *GwEgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwEgress.ProtoReflect.Descriptor instead.
 func (*GwEgress) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{49}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GwEgress) GetHttpsProxy() string {
@@ -4568,7 +4645,7 @@ type GwExternal struct {
 
 func (x *GwExternal) Reset() {
 	*x = GwExternal{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[50]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4580,7 +4657,7 @@ func (x *GwExternal) String() string {
 func (*GwExternal) ProtoMessage() {}
 
 func (x *GwExternal) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[50]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4593,7 +4670,7 @@ func (x *GwExternal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwExternal.ProtoReflect.Descriptor instead.
 func (*GwExternal) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{50}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GwExternal) GetName() string {
@@ -4670,7 +4747,7 @@ type GwProject struct {
 
 func (x *GwProject) Reset() {
 	*x = GwProject{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[51]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4682,7 +4759,7 @@ func (x *GwProject) String() string {
 func (*GwProject) ProtoMessage() {}
 
 func (x *GwProject) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[51]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4695,7 +4772,7 @@ func (x *GwProject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwProject.ProtoReflect.Descriptor instead.
 func (*GwProject) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{51}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *GwProject) GetName() string {
@@ -4772,7 +4849,7 @@ type GwVoice struct {
 
 func (x *GwVoice) Reset() {
 	*x = GwVoice{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[52]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4784,7 +4861,7 @@ func (x *GwVoice) String() string {
 func (*GwVoice) ProtoMessage() {}
 
 func (x *GwVoice) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[52]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4797,7 +4874,7 @@ func (x *GwVoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwVoice.ProtoReflect.Descriptor instead.
 func (*GwVoice) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{52}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *GwVoice) GetId() string {
@@ -4840,7 +4917,7 @@ type GwService struct {
 
 func (x *GwService) Reset() {
 	*x = GwService{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[53]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4852,7 +4929,7 @@ func (x *GwService) String() string {
 func (*GwService) ProtoMessage() {}
 
 func (x *GwService) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[53]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4865,7 +4942,7 @@ func (x *GwService) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwService.ProtoReflect.Descriptor instead.
 func (*GwService) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{53}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GwService) GetName() string {
@@ -4958,7 +5035,7 @@ type GwPrice struct {
 
 func (x *GwPrice) Reset() {
 	*x = GwPrice{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[54]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4970,7 +5047,7 @@ func (x *GwPrice) String() string {
 func (*GwPrice) ProtoMessage() {}
 
 func (x *GwPrice) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[54]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4983,7 +5060,7 @@ func (x *GwPrice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwPrice.ProtoReflect.Descriptor instead.
 func (*GwPrice) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{54}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GwPrice) GetInput() float64 {
@@ -5026,7 +5103,7 @@ type GwTarget struct {
 
 func (x *GwTarget) Reset() {
 	*x = GwTarget{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[55]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5038,7 +5115,7 @@ func (x *GwTarget) String() string {
 func (*GwTarget) ProtoMessage() {}
 
 func (x *GwTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[55]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5051,7 +5128,7 @@ func (x *GwTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwTarget.ProtoReflect.Descriptor instead.
 func (*GwTarget) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{55}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *GwTarget) GetDeployment() string {
@@ -5093,7 +5170,7 @@ type GwDeployment struct {
 
 func (x *GwDeployment) Reset() {
 	*x = GwDeployment{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[56]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5105,7 +5182,7 @@ func (x *GwDeployment) String() string {
 func (*GwDeployment) ProtoMessage() {}
 
 func (x *GwDeployment) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[56]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5118,7 +5195,7 @@ func (x *GwDeployment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwDeployment.ProtoReflect.Descriptor instead.
 func (*GwDeployment) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{56}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *GwDeployment) GetName() string {
@@ -5163,7 +5240,7 @@ type GwReplica struct {
 
 func (x *GwReplica) Reset() {
 	*x = GwReplica{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[57]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5175,7 +5252,7 @@ func (x *GwReplica) String() string {
 func (*GwReplica) ProtoMessage() {}
 
 func (x *GwReplica) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[57]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5188,7 +5265,7 @@ func (x *GwReplica) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwReplica.ProtoReflect.Descriptor instead.
 func (*GwReplica) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{57}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *GwReplica) GetId() string {
@@ -5294,7 +5371,7 @@ type GwMetrics struct {
 
 func (x *GwMetrics) Reset() {
 	*x = GwMetrics{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[58]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5306,7 +5383,7 @@ func (x *GwMetrics) String() string {
 func (*GwMetrics) ProtoMessage() {}
 
 func (x *GwMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[58]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5319,7 +5396,7 @@ func (x *GwMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwMetrics.ProtoReflect.Descriptor instead.
 func (*GwMetrics) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{58}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *GwMetrics) GetPath() string {
@@ -5358,7 +5435,7 @@ type GwVoiceApi struct {
 
 func (x *GwVoiceApi) Reset() {
 	*x = GwVoiceApi{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[59]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5370,7 +5447,7 @@ func (x *GwVoiceApi) String() string {
 func (*GwVoiceApi) ProtoMessage() {}
 
 func (x *GwVoiceApi) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[59]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5383,7 +5460,7 @@ func (x *GwVoiceApi) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwVoiceApi.ProtoReflect.Descriptor instead.
 func (*GwVoiceApi) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{59}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *GwVoiceApi) GetPath() string {
@@ -5445,6 +5522,7 @@ type GwKey struct {
 	Person           string                 `protobuf:"bytes,13,opt,name=person,proto3" json:"person,omitempty"` // 个人密钥的主人
 	EndUsers         EndUsers               `protobuf:"varint,14,opt,name=end_users,json=endUsers,proto3,enum=yaihub.v1.EndUsers" json:"end_users,omitempty"`
 	Priority         int32                  `protobuf:"varint,15,opt,name=priority,proto3" json:"priority,omitempty"`                                        // 排队时先处理谁：1 高，0 普通，-1 低
+	Name             string                 `protobuf:"bytes,16,opt,name=name,proto3" json:"name,omitempty"`                                                 // 写在访问日志里
 	Benchmark        bool                   `protobuf:"varint,20,opt,name=benchmark,proto3" json:"benchmark,omitempty"`                                      // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
 	BenchmarkReplica string                 `protobuf:"bytes,21,opt,name=benchmark_replica,json=benchmarkReplica,proto3" json:"benchmark_replica,omitempty"` // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 	unknownFields    protoimpl.UnknownFields
@@ -5453,7 +5531,7 @@ type GwKey struct {
 
 func (x *GwKey) Reset() {
 	*x = GwKey{}
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[60]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5465,7 +5543,7 @@ func (x *GwKey) String() string {
 func (*GwKey) ProtoMessage() {}
 
 func (x *GwKey) ProtoReflect() protoreflect.Message {
-	mi := &file_yaihub_v1_yaihub_proto_msgTypes[60]
+	mi := &file_yaihub_v1_yaihub_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5478,7 +5556,7 @@ func (x *GwKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GwKey.ProtoReflect.Descriptor instead.
 func (*GwKey) Descriptor() ([]byte, []int) {
-	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{60}
+	return file_yaihub_v1_yaihub_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *GwKey) GetId() string {
@@ -5584,6 +5662,13 @@ func (x *GwKey) GetPriority() int32 {
 		return x.Priority
 	}
 	return 0
+}
+
+func (x *GwKey) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
 }
 
 func (x *GwKey) GetBenchmark() bool {
@@ -6004,7 +6089,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\rbuilt_unix_ms\x18\x02 \x01(\x03R\vbuiltUnixMs\"8\n" +
 	"\fProbeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"\xcb\x06\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"\x9a\a\n" +
 	"\x0fGatewaySnapshot\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x120\n" +
 	"\bservices\x18\x02 \x03(\v2\x14.yaihub.v1.GwServiceR\bservices\x129\n" +
@@ -6028,7 +6113,14 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"endUserKey\x12\x1a\n" +
 	"\bcurrency\x18\x13 \x01(\tR\bcurrency\x123\n" +
 	"\texternals\x18\x14 \x03(\v2\x15.yaihub.v1.GwExternalR\texternals\x12+\n" +
-	"\x06egress\x18\x15 \x01(\v2\x13.yaihub.v1.GwEgressR\x06egress\"V\n" +
+	"\x06egress\x18\x15 \x01(\v2\x13.yaihub.v1.GwEgressR\x06egress\x12\x1d\n" +
+	"\n" +
+	"access_log\x18\x16 \x01(\bR\taccessLog\x12.\n" +
+	"\atracing\x18\x17 \x01(\v2\x14.yaihub.v1.GwTracingR\atracing\"]\n" +
+	"\tGwTracing\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12$\n" +
+	"\rauthorization\x18\x02 \x01(\tR\rauthorization\x12\x18\n" +
+	"\apercent\x18\x03 \x01(\x01R\apercent\"V\n" +
 	"\bGwEgress\x12\x1f\n" +
 	"\vhttps_proxy\x18\x01 \x01(\tR\n" +
 	"httpsProxy\x12\x19\n" +
@@ -6132,7 +6224,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"audioField\x12#\n" +
 	"\rconsent_field\x18\x05 \x01(\tR\fconsentField\x12\x1d\n" +
 	"\n" +
-	"text_field\x18\x06 \x01(\tR\ttextField\"\xf3\x03\n" +
+	"text_field\x18\x06 \x01(\tR\ttextField\"\x87\x04\n" +
 	"\x05GwKey\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12\x1a\n" +
@@ -6149,7 +6241,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x05quota\x18\f \x01(\v2\x12.yaihub.v1.GwQuotaR\x05quota\x12\x16\n" +
 	"\x06person\x18\r \x01(\tR\x06person\x120\n" +
 	"\tend_users\x18\x0e \x01(\x0e2\x13.yaihub.v1.EndUsersR\bendUsers\x12\x1a\n" +
-	"\bpriority\x18\x0f \x01(\x05R\bpriority\x12\x1c\n" +
+	"\bpriority\x18\x0f \x01(\x05R\bpriority\x12\x12\n" +
+	"\x04name\x18\x10 \x01(\tR\x04name\x12\x1c\n" +
 	"\tbenchmark\x18\x14 \x01(\bR\tbenchmark\x12+\n" +
 	"\x11benchmark_replica\x18\x15 \x01(\tR\x10benchmarkReplica*N\n" +
 	"\bEndUsers\x12\x19\n" +
@@ -6177,7 +6270,7 @@ func file_yaihub_v1_yaihub_proto_rawDescGZIP() []byte {
 }
 
 var file_yaihub_v1_yaihub_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_yaihub_v1_yaihub_proto_msgTypes = make([]protoimpl.MessageInfo, 70)
+var file_yaihub_v1_yaihub_proto_msgTypes = make([]protoimpl.MessageInfo, 71)
 var file_yaihub_v1_yaihub_proto_goTypes = []any{
 	(EndUsers)(0),           // 0: yaihub.v1.EndUsers
 	(*JoinRequest)(nil),     // 1: yaihub.v1.JoinRequest
@@ -6229,27 +6322,28 @@ var file_yaihub_v1_yaihub_proto_goTypes = []any{
 	(*SnapshotStatus)(nil),  // 47: yaihub.v1.SnapshotStatus
 	(*ProbeRequest)(nil),    // 48: yaihub.v1.ProbeRequest
 	(*GatewaySnapshot)(nil), // 49: yaihub.v1.GatewaySnapshot
-	(*GwEgress)(nil),        // 50: yaihub.v1.GwEgress
-	(*GwExternal)(nil),      // 51: yaihub.v1.GwExternal
-	(*GwProject)(nil),       // 52: yaihub.v1.GwProject
-	(*GwVoice)(nil),         // 53: yaihub.v1.GwVoice
-	(*GwService)(nil),       // 54: yaihub.v1.GwService
-	(*GwPrice)(nil),         // 55: yaihub.v1.GwPrice
-	(*GwTarget)(nil),        // 56: yaihub.v1.GwTarget
-	(*GwDeployment)(nil),    // 57: yaihub.v1.GwDeployment
-	(*GwReplica)(nil),       // 58: yaihub.v1.GwReplica
-	(*GwMetrics)(nil),       // 59: yaihub.v1.GwMetrics
-	(*GwVoiceApi)(nil),      // 60: yaihub.v1.GwVoiceApi
-	(*GwKey)(nil),           // 61: yaihub.v1.GwKey
-	nil,                     // 62: yaihub.v1.MemberSample.ValuesEntry
-	nil,                     // 63: yaihub.v1.Manifest.SecretsEntry
-	nil,                     // 64: yaihub.v1.RequestLog.StagesEntry
-	nil,                     // 65: yaihub.v1.GatewayStats.InflightEntry
-	nil,                     // 66: yaihub.v1.GatewayStats.SessionsEntry
-	nil,                     // 67: yaihub.v1.GatewayStats.ServiceSessionsEntry
-	nil,                     // 68: yaihub.v1.GwExternal.PricesEntry
-	nil,                     // 69: yaihub.v1.GwProject.PeopleEntry
-	nil,                     // 70: yaihub.v1.GwReplica.AdapterModelsEntry
+	(*GwTracing)(nil),       // 50: yaihub.v1.GwTracing
+	(*GwEgress)(nil),        // 51: yaihub.v1.GwEgress
+	(*GwExternal)(nil),      // 52: yaihub.v1.GwExternal
+	(*GwProject)(nil),       // 53: yaihub.v1.GwProject
+	(*GwVoice)(nil),         // 54: yaihub.v1.GwVoice
+	(*GwService)(nil),       // 55: yaihub.v1.GwService
+	(*GwPrice)(nil),         // 56: yaihub.v1.GwPrice
+	(*GwTarget)(nil),        // 57: yaihub.v1.GwTarget
+	(*GwDeployment)(nil),    // 58: yaihub.v1.GwDeployment
+	(*GwReplica)(nil),       // 59: yaihub.v1.GwReplica
+	(*GwMetrics)(nil),       // 60: yaihub.v1.GwMetrics
+	(*GwVoiceApi)(nil),      // 61: yaihub.v1.GwVoiceApi
+	(*GwKey)(nil),           // 62: yaihub.v1.GwKey
+	nil,                     // 63: yaihub.v1.MemberSample.ValuesEntry
+	nil,                     // 64: yaihub.v1.Manifest.SecretsEntry
+	nil,                     // 65: yaihub.v1.RequestLog.StagesEntry
+	nil,                     // 66: yaihub.v1.GatewayStats.InflightEntry
+	nil,                     // 67: yaihub.v1.GatewayStats.SessionsEntry
+	nil,                     // 68: yaihub.v1.GatewayStats.ServiceSessionsEntry
+	nil,                     // 69: yaihub.v1.GwExternal.PricesEntry
+	nil,                     // 70: yaihub.v1.GwProject.PeopleEntry
+	nil,                     // 71: yaihub.v1.GwReplica.AdapterModelsEntry
 }
 var file_yaihub_v1_yaihub_proto_depIdxs = []int32{
 	5,  // 0: yaihub.v1.NodeMessage.hello:type_name -> yaihub.v1.Hello
@@ -6267,13 +6361,13 @@ var file_yaihub_v1_yaihub_proto_depIdxs = []int32{
 	15, // 12: yaihub.v1.MetricsSample.devices:type_name -> yaihub.v1.DeviceSample
 	16, // 13: yaihub.v1.MetricsSample.members:type_name -> yaihub.v1.MemberSample
 	17, // 14: yaihub.v1.MetricsSample.node:type_name -> yaihub.v1.NodeSample
-	62, // 15: yaihub.v1.MemberSample.values:type_name -> yaihub.v1.MemberSample.ValuesEntry
+	63, // 15: yaihub.v1.MemberSample.values:type_name -> yaihub.v1.MemberSample.ValuesEntry
 	21, // 16: yaihub.v1.ControlMessage.manifest:type_name -> yaihub.v1.Manifest
 	25, // 17: yaihub.v1.ControlMessage.log:type_name -> yaihub.v1.LogRequest
 	26, // 18: yaihub.v1.ControlMessage.command:type_name -> yaihub.v1.Command
 	23, // 19: yaihub.v1.Manifest.members:type_name -> yaihub.v1.DesiredMember
 	24, // 20: yaihub.v1.Manifest.models:type_name -> yaihub.v1.ModelTask
-	63, // 21: yaihub.v1.Manifest.secrets:type_name -> yaihub.v1.Manifest.SecretsEntry
+	64, // 21: yaihub.v1.Manifest.secrets:type_name -> yaihub.v1.Manifest.SecretsEntry
 	30, // 22: yaihub.v1.GatewayMessage.hello:type_name -> yaihub.v1.GatewayHello
 	32, // 23: yaihub.v1.GatewayMessage.usage:type_name -> yaihub.v1.UsageBatch
 	36, // 24: yaihub.v1.GatewayMessage.stats:type_name -> yaihub.v1.GatewayStats
@@ -6282,10 +6376,10 @@ var file_yaihub_v1_yaihub_proto_depIdxs = []int32{
 	35, // 27: yaihub.v1.UsageBatch.records:type_name -> yaihub.v1.RequestRecord
 	33, // 28: yaihub.v1.UsageBatch.requests:type_name -> yaihub.v1.RequestLog
 	34, // 29: yaihub.v1.UsageBatch.omitted:type_name -> yaihub.v1.OmittedRequests
-	64, // 30: yaihub.v1.RequestLog.stages:type_name -> yaihub.v1.RequestLog.StagesEntry
-	65, // 31: yaihub.v1.GatewayStats.inflight:type_name -> yaihub.v1.GatewayStats.InflightEntry
-	66, // 32: yaihub.v1.GatewayStats.sessions:type_name -> yaihub.v1.GatewayStats.SessionsEntry
-	67, // 33: yaihub.v1.GatewayStats.service_sessions:type_name -> yaihub.v1.GatewayStats.ServiceSessionsEntry
+	65, // 30: yaihub.v1.RequestLog.stages:type_name -> yaihub.v1.RequestLog.StagesEntry
+	66, // 31: yaihub.v1.GatewayStats.inflight:type_name -> yaihub.v1.GatewayStats.InflightEntry
+	67, // 32: yaihub.v1.GatewayStats.sessions:type_name -> yaihub.v1.GatewayStats.SessionsEntry
+	68, // 33: yaihub.v1.GatewayStats.service_sessions:type_name -> yaihub.v1.GatewayStats.ServiceSessionsEntry
 	38, // 34: yaihub.v1.GatewayStats.limits:type_name -> yaihub.v1.LimitCount
 	37, // 35: yaihub.v1.GatewayStats.fallbacks:type_name -> yaihub.v1.FallbackUse
 	38, // 36: yaihub.v1.LimitShare.others:type_name -> yaihub.v1.LimitCount
@@ -6301,45 +6395,46 @@ var file_yaihub_v1_yaihub_proto_depIdxs = []int32{
 	43, // 46: yaihub.v1.QuotaUsed.held:type_name -> yaihub.v1.QuotaAmount
 	43, // 47: yaihub.v1.QuotaUsed.share:type_name -> yaihub.v1.QuotaAmount
 	44, // 48: yaihub.v1.QuotaUpdate.used:type_name -> yaihub.v1.QuotaUsed
-	54, // 49: yaihub.v1.GatewaySnapshot.services:type_name -> yaihub.v1.GwService
-	57, // 50: yaihub.v1.GatewaySnapshot.deployments:type_name -> yaihub.v1.GwDeployment
-	61, // 51: yaihub.v1.GatewaySnapshot.keys:type_name -> yaihub.v1.GwKey
-	52, // 52: yaihub.v1.GatewaySnapshot.projects:type_name -> yaihub.v1.GwProject
-	53, // 53: yaihub.v1.GatewaySnapshot.voices:type_name -> yaihub.v1.GwVoice
-	51, // 54: yaihub.v1.GatewaySnapshot.externals:type_name -> yaihub.v1.GwExternal
-	50, // 55: yaihub.v1.GatewaySnapshot.egress:type_name -> yaihub.v1.GwEgress
-	68, // 56: yaihub.v1.GwExternal.prices:type_name -> yaihub.v1.GwExternal.PricesEntry
-	46, // 57: yaihub.v1.GwExternal.limit:type_name -> yaihub.v1.GwQuota
-	46, // 58: yaihub.v1.GwProject.quota:type_name -> yaihub.v1.GwQuota
-	46, // 59: yaihub.v1.GwProject.person_quota:type_name -> yaihub.v1.GwQuota
-	69, // 60: yaihub.v1.GwProject.people:type_name -> yaihub.v1.GwProject.PeopleEntry
-	56, // 61: yaihub.v1.GwService.targets:type_name -> yaihub.v1.GwTarget
-	55, // 62: yaihub.v1.GwService.price:type_name -> yaihub.v1.GwPrice
-	56, // 63: yaihub.v1.GwService.fallback:type_name -> yaihub.v1.GwTarget
-	58, // 64: yaihub.v1.GwDeployment.replicas:type_name -> yaihub.v1.GwReplica
-	70, // 65: yaihub.v1.GwReplica.adapter_models:type_name -> yaihub.v1.GwReplica.AdapterModelsEntry
-	59, // 66: yaihub.v1.GwReplica.metrics:type_name -> yaihub.v1.GwMetrics
-	60, // 67: yaihub.v1.GwReplica.voice_api:type_name -> yaihub.v1.GwVoiceApi
-	46, // 68: yaihub.v1.GwKey.quota:type_name -> yaihub.v1.GwQuota
-	0,  // 69: yaihub.v1.GwKey.end_users:type_name -> yaihub.v1.EndUsers
-	22, // 70: yaihub.v1.Manifest.SecretsEntry.value:type_name -> yaihub.v1.SecretValue
-	55, // 71: yaihub.v1.GwExternal.PricesEntry.value:type_name -> yaihub.v1.GwPrice
-	46, // 72: yaihub.v1.GwProject.PeopleEntry.value:type_name -> yaihub.v1.GwQuota
-	1,  // 73: yaihub.v1.NodeService.Join:input_type -> yaihub.v1.JoinRequest
-	2,  // 74: yaihub.v1.NodeService.Renew:input_type -> yaihub.v1.RenewRequest
-	4,  // 75: yaihub.v1.NodeService.Connect:input_type -> yaihub.v1.NodeMessage
-	29, // 76: yaihub.v1.GatewayService.Sync:input_type -> yaihub.v1.GatewayMessage
-	27, // 77: yaihub.v1.GatewayService.GetVoice:input_type -> yaihub.v1.VoiceRequest
-	3,  // 78: yaihub.v1.NodeService.Join:output_type -> yaihub.v1.JoinResponse
-	3,  // 79: yaihub.v1.NodeService.Renew:output_type -> yaihub.v1.JoinResponse
-	20, // 80: yaihub.v1.NodeService.Connect:output_type -> yaihub.v1.ControlMessage
-	41, // 81: yaihub.v1.GatewayService.Sync:output_type -> yaihub.v1.GatewayUpdate
-	28, // 82: yaihub.v1.GatewayService.GetVoice:output_type -> yaihub.v1.VoiceContent
-	78, // [78:83] is the sub-list for method output_type
-	73, // [73:78] is the sub-list for method input_type
-	73, // [73:73] is the sub-list for extension type_name
-	73, // [73:73] is the sub-list for extension extendee
-	0,  // [0:73] is the sub-list for field type_name
+	55, // 49: yaihub.v1.GatewaySnapshot.services:type_name -> yaihub.v1.GwService
+	58, // 50: yaihub.v1.GatewaySnapshot.deployments:type_name -> yaihub.v1.GwDeployment
+	62, // 51: yaihub.v1.GatewaySnapshot.keys:type_name -> yaihub.v1.GwKey
+	53, // 52: yaihub.v1.GatewaySnapshot.projects:type_name -> yaihub.v1.GwProject
+	54, // 53: yaihub.v1.GatewaySnapshot.voices:type_name -> yaihub.v1.GwVoice
+	52, // 54: yaihub.v1.GatewaySnapshot.externals:type_name -> yaihub.v1.GwExternal
+	51, // 55: yaihub.v1.GatewaySnapshot.egress:type_name -> yaihub.v1.GwEgress
+	50, // 56: yaihub.v1.GatewaySnapshot.tracing:type_name -> yaihub.v1.GwTracing
+	69, // 57: yaihub.v1.GwExternal.prices:type_name -> yaihub.v1.GwExternal.PricesEntry
+	46, // 58: yaihub.v1.GwExternal.limit:type_name -> yaihub.v1.GwQuota
+	46, // 59: yaihub.v1.GwProject.quota:type_name -> yaihub.v1.GwQuota
+	46, // 60: yaihub.v1.GwProject.person_quota:type_name -> yaihub.v1.GwQuota
+	70, // 61: yaihub.v1.GwProject.people:type_name -> yaihub.v1.GwProject.PeopleEntry
+	57, // 62: yaihub.v1.GwService.targets:type_name -> yaihub.v1.GwTarget
+	56, // 63: yaihub.v1.GwService.price:type_name -> yaihub.v1.GwPrice
+	57, // 64: yaihub.v1.GwService.fallback:type_name -> yaihub.v1.GwTarget
+	59, // 65: yaihub.v1.GwDeployment.replicas:type_name -> yaihub.v1.GwReplica
+	71, // 66: yaihub.v1.GwReplica.adapter_models:type_name -> yaihub.v1.GwReplica.AdapterModelsEntry
+	60, // 67: yaihub.v1.GwReplica.metrics:type_name -> yaihub.v1.GwMetrics
+	61, // 68: yaihub.v1.GwReplica.voice_api:type_name -> yaihub.v1.GwVoiceApi
+	46, // 69: yaihub.v1.GwKey.quota:type_name -> yaihub.v1.GwQuota
+	0,  // 70: yaihub.v1.GwKey.end_users:type_name -> yaihub.v1.EndUsers
+	22, // 71: yaihub.v1.Manifest.SecretsEntry.value:type_name -> yaihub.v1.SecretValue
+	56, // 72: yaihub.v1.GwExternal.PricesEntry.value:type_name -> yaihub.v1.GwPrice
+	46, // 73: yaihub.v1.GwProject.PeopleEntry.value:type_name -> yaihub.v1.GwQuota
+	1,  // 74: yaihub.v1.NodeService.Join:input_type -> yaihub.v1.JoinRequest
+	2,  // 75: yaihub.v1.NodeService.Renew:input_type -> yaihub.v1.RenewRequest
+	4,  // 76: yaihub.v1.NodeService.Connect:input_type -> yaihub.v1.NodeMessage
+	29, // 77: yaihub.v1.GatewayService.Sync:input_type -> yaihub.v1.GatewayMessage
+	27, // 78: yaihub.v1.GatewayService.GetVoice:input_type -> yaihub.v1.VoiceRequest
+	3,  // 79: yaihub.v1.NodeService.Join:output_type -> yaihub.v1.JoinResponse
+	3,  // 80: yaihub.v1.NodeService.Renew:output_type -> yaihub.v1.JoinResponse
+	20, // 81: yaihub.v1.NodeService.Connect:output_type -> yaihub.v1.ControlMessage
+	41, // 82: yaihub.v1.GatewayService.Sync:output_type -> yaihub.v1.GatewayUpdate
+	28, // 83: yaihub.v1.GatewayService.GetVoice:output_type -> yaihub.v1.VoiceContent
+	79, // [79:84] is the sub-list for method output_type
+	74, // [74:79] is the sub-list for method input_type
+	74, // [74:74] is the sub-list for extension type_name
+	74, // [74:74] is the sub-list for extension extendee
+	0,  // [0:74] is the sub-list for field type_name
 }
 
 func init() { file_yaihub_v1_yaihub_proto_init() }
@@ -6378,14 +6473,14 @@ func file_yaihub_v1_yaihub_proto_init() {
 		(*GatewayUpdate_Status)(nil),
 		(*GatewayUpdate_Quotas)(nil),
 	}
-	file_yaihub_v1_yaihub_proto_msgTypes[53].OneofWrappers = []any{}
+	file_yaihub_v1_yaihub_proto_msgTypes[54].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_yaihub_v1_yaihub_proto_rawDesc), len(file_yaihub_v1_yaihub_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   70,
+			NumMessages:   71,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

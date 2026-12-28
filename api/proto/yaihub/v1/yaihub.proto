@@ -433,9 +433,17 @@ message GatewaySnapshot {
   bytes end_user_key = 18;        // 算最终用户的哈希用的密钥，由主密钥推出，不会变
   string currency = 19;           // 写在成本后面的货币
   repeated GwExternal externals = 20; // 外部来源，只有这些服务用到的
-  GwEgress egress = 21;           // 怎么连到外部来源，没有外部来源时为空
+  GwEgress egress = 21;           // 怎么连到外部来源和追踪的收集器，都没有时为空
+  bool access_log = 22;           // 把全部请求写到网关的标准输出
+  GwTracing tracing = 23;         // 为空表示不追踪
 }
-// 网关访问公司外面时用的代理和证书，来自全局设置。
+// 把追踪发到用户自己的 OpenTelemetry 收集器。
+message GwTracing {
+  string url = 1;                 // 完整的地址，结尾是 /v1/traces
+  string authorization = 2;       // Authorization 请求头，可以为空
+  double percent = 3;             // 调用方没有带 traceparent 时，抽多少来记
+}
+// 网关访问别的系统时用的代理和证书，来自全局设置。
 message GwEgress {
   string https_proxy = 1;
   string no_proxy = 2;
@@ -552,6 +560,7 @@ message GwKey {
   string person = 13;             // 个人密钥的主人
   EndUsers end_users = 14;
   int32 priority = 15;            // 排队时先处理谁：1 高，0 普通，-1 低
+  string name = 16;               // 写在访问日志里
   bool benchmark = 20;            // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
   string benchmark_replica = 21;  // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 }

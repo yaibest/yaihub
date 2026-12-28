@@ -314,6 +314,9 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if err := checkSinks(ctx, s.db, in.LogSinks); err != nil {
 			return in, err
 		}
+		if err := checkTracing(ctx, s.db, &in.Tracing); err != nil {
+			return in, err
+		}
 		if err := checkIdentity(ctx, s.db, &in.Identity); err != nil {
 			return in, err
 		}

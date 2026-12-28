@@ -163,12 +163,14 @@ type config struct {
 	media      []string        // 允许下载图片、视频、音频的域名
 
 	slowFirstToken, slowRequest time.Duration
+	accessLog                   bool
+	tracing                     *pb.GwTracing // 为空表示不追踪
 }
 
 func newConfig(s *pb.GatewaySnapshot) *config {
 	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, fleet: fleet{all: int64(max(1, s.GatewayCount))},
 		projects: map[string]*pb.GwProject{}, externals: map[string]*pb.GwExternal{}, egress: s.Egress, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, endUserKey: s.EndUserKey, byLoad: map[string]bool{}, media: s.MediaDomains,
-		slowFirstToken: defaultSlowFirstToken, slowRequest: defaultSlowRequest}
+		slowFirstToken: defaultSlowFirstToken, slowRequest: defaultSlowRequest, accessLog: s.AccessLog, tracing: s.Tracing}
 	c.fleet.away = max(0, min(int64(s.GatewaysAway), c.fleet.all-1))
 	if s.SlowFirstTokenMs > 0 {
 		c.slowFirstToken = time.Duration(s.SlowFirstTokenMs) * time.Millisecond
@@ -208,6 +210,8 @@ type Proxy struct {
 	spoolDir  string
 	record    func(*pb.RequestRecord)
 	log       func(*pb.RequestLog) // 接收失败的和慢的请求，可以为空
+	access    *accessLog           // 可以为空
+	tracer    *tracer
 	now       func() time.Time
 	ready     atomic.Bool // 至少有过一份快照
 	meters    *meters
@@ -241,6 +245,7 @@ func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
 	c := newConfig(&pb.GatewaySnapshot{})
 	c.outside = newExternalTransport(d, nil)
 	p.cfg.Store(c)
+	p.tracer = newTracer("", p.cfg.Load)
 	return p
 }
 
@@ -381,7 +386,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	x := &exchange{p: p, w: w, r: r, cfg: c, start: p.now(), id: requestID(r.Header)}
 	r.Header.Set(headerRequest, x.id) // 转给引擎的也是这个编号
 	w.Header().Set(headerRequest, x.id)
-	defer func() { x.log(); x.measure() }()
+	defer x.done()
 	x.enter(stageAuth)
 	who, e := p.authenticate(c, r)
 	if e != nil {
@@ -389,6 +394,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	x.who = who
+	x.startTrace()
 	x.enter(stageRoute)
 	if !cleanPath(r.URL) {
 		x.reject(notFoundPath(r.URL.EscapedPath()))
@@ -984,6 +990,7 @@ func (x *exchange) send(ctx context.Context, l *lease, pl *payload) (resp *http.
 	if err != nil {
 		return nil, false, err
 	}
+	x.traceSend(req.Header, l)
 	resp, err = transport.RoundTrip(req)
 	at := connected.Load()
 	if at != nil {

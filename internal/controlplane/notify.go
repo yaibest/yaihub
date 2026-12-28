@@ -115,7 +115,7 @@ func checkChannels(ctx context.Context, q store.Querier, cs []api.Channel) error
 
 // settingSecrets 列出全局设置引用的凭据。
 func settingSecrets(g *api.GlobalSettings) []string {
-	out := append(secretRefs(g.Env), g.Identity.Oidc.ClientSecret, g.Identity.Ldap.BindSecret, g.Backup.AccessSecret)
+	out := append(secretRefs(g.Env), g.Identity.Oidc.ClientSecret, g.Identity.Ldap.BindSecret, g.Backup.AccessSecret, g.Tracing.HeaderSecret)
 	for _, c := range g.Channels {
 		out = append(out, c.HeaderSecret, c.UrlSecret, c.SignSecret, c.Email.PasswordSecret)
 	}
@@ -559,8 +559,13 @@ func (s *Server) TestSetting(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			return nil, notFound("日志外送目标", in.Name)
+		case api.SettingTestTargetTracing:
+			if g.Tracing.Address == "" {
+				return nil, invalid("没有打开追踪")
+			}
+			return result("控制面访问收集器", s.testTracing(ctx, &g.Tracing), "收集器收下了。发追踪的是网关，网关所在的机器也要能访问它"), nil
 		}
-		return nil, invalid("target 应为 oidc、ldap、channel 或 logSink")
+		return nil, invalid("target 应为 oidc、ldap、channel、logSink 或 tracing")
 	}()
 	reply(w, r, http.StatusOK, out, err)
 }

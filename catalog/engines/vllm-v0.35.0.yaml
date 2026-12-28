@@ -99,6 +99,12 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     flag: --enable-log-requests
     type: bool
     portable: false
+  - key: otlp_traces
+    title: 追踪收集器的地址
+    help: 引擎把每个请求的各段时间发到这里，和网关发出的接成一条，没有提示词和回答。填 OpenTelemetry 收集器的 gRPC 端口，例如 http://otel.example.corp:4317。
+    flag: --otlp-traces-endpoint
+    type: text
+    portable: false
 remote_code_args: [--trust-remote-code]
 import:                 # 从命令导入时怎样认出它
   commands: [vllm serve, vllm.entrypoints.openai.api_server]

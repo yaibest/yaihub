@@ -81,6 +81,18 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     flag: --disable-radix-cache
     type: bool
     inverted: true
+  - key: trace
+    title: 发出追踪
+    help: 引擎把每个请求的各段时间发到追踪收集器，和网关发出的接成一条。要一起填下面的地址。
+    flag: --enable-trace
+    type: bool
+    portable: false
+  - key: otlp_traces
+    title: 追踪收集器的地址
+    help: OpenTelemetry 收集器的 gRPC 端口，不带 http://，例如 otel.example.corp:4317。
+    flag: --otlp-traces-endpoint
+    type: text
+    portable: false
 remote_code_args: [--trust-remote-code]
 import:                 # 从命令导入时怎样认出它
   commands: [sglang.launch_server, sglang serve]

@@ -1215,6 +1215,7 @@ const (
 	SettingTestTargetLdap    SettingTestTarget = "ldap"
 	SettingTestTargetLogSink SettingTestTarget = "logSink"
 	SettingTestTargetOidc    SettingTestTarget = "oidc"
+	SettingTestTargetTracing SettingTestTarget = "tracing"
 )
 
 // Valid indicates whether the value is a known member of the SettingTestTarget enum.
@@ -1227,6 +1228,8 @@ func (e SettingTestTarget) Valid() bool {
 	case SettingTestTargetLogSink:
 		return true
 	case SettingTestTargetOidc:
+		return true
+	case SettingTestTargetTracing:
 		return true
 	default:
 		return false
@@ -2810,6 +2813,9 @@ type Gateway struct {
 
 // GlobalSettings defines model for GlobalSettings.
 type GlobalSettings struct {
+	// AccessLog 网关把全部请求写到标准输出，每个请求一行 JSON，内容和请求记录一样，没有提示词和回答
+	AccessLog bool `json:"accessLog,omitempty,omitzero"`
+
 	// AuditRetentionDays 默认 200
 	AuditRetentionDays int `json:"auditRetentionDays,omitempty,omitzero"`
 
@@ -2874,7 +2880,10 @@ type GlobalSettings struct {
 
 	// TimeZone 额度的一天从哪里的 0 点开始，例如 Asia/Shanghai（默认）
 	TimeZone string `json:"timeZone,omitempty,omitzero"`
-	Version  int64  `json:"version"`
+
+	// Tracing 把请求经过的每一步发到自己的 OpenTelemetry 收集器
+	Tracing TracingSettings `json:"tracing,omitempty,omitzero"`
+	Version int64           `json:"version"`
 }
 
 // GroupRule defines model for GroupRule.
@@ -4360,6 +4369,18 @@ type Suggestion struct {
 	SetArgs       []string `json:"setArgs,omitempty,omitzero"`
 }
 
+// TracingSettings 把请求经过的每一步发到自己的 OpenTelemetry 收集器
+type TracingSettings struct {
+	// Address 收集器的 OTLP/HTTP 地址，例如 http://otel.example.com:4318；空表示关。网关要能访问它
+	Address string `json:"address,omitempty,omitzero"`
+
+	// HeaderSecret 作为 Authorization 头的凭据名
+	HeaderSecret string `json:"headerSecret,omitempty,omitzero"`
+
+	// Percent 调用方没有带 traceparent 时抽多少来记，0 到 100；0 表示只记调用方带来的。调用方带了就跟着它的决定
+	Percent float64 `json:"percent,omitempty,omitzero"`
+}
+
 // Tuning defines model for Tuning.
 type Tuning struct {
 	// Best 推荐的那一组；0 是现在的配置
@@ -5390,7 +5411,7 @@ type ServerInterface interface {
 	// ListDeliveries 推送渠道和日志外送的状态
 	// (GET /settings/deliveries)
 	ListDeliveries(w http.ResponseWriter, r *http.Request)
-	// TestSetting 用已保存的设置试一次登录配置、推送渠道或日志外送
+	// TestSetting 用已保存的设置试一次登录配置、推送渠道、日志外送或追踪
 	// (POST /settings/test)
 	TestSetting(w http.ResponseWriter, r *http.Request)
 

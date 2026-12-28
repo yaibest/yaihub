@@ -1626,7 +1626,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 用已保存的设置试一次登录配置、推送渠道或日志外送 */
+        /** 用已保存的设置试一次登录配置、推送渠道、日志外送或追踪 */
         post: operations["testSetting"];
         delete?: never;
         options?: never;
@@ -3731,6 +3731,9 @@ export interface components {
              * @description 非流式请求的总时间超过多少秒算慢，默认 60
              */
             slowRequestSeconds?: number;
+            /** @description 网关把全部请求写到标准输出，每个请求一行 JSON，内容和请求记录一样，没有提示词和回答 */
+            accessLog?: boolean;
+            tracing?: components["schemas"]["TracingSettings"];
             /** @description 扩容建议按安全容量的百分之多少计算，默认 80 */
             capacitySafetyPercent?: number;
             channels?: components["schemas"]["Channel"][];
@@ -3745,6 +3748,18 @@ export interface components {
             /** @description 引擎官方配方的镜像地址；空表示官网 */
             recipesUrl?: string;
             backup?: components["schemas"]["BackupSettings"];
+        };
+        /** @description 把请求经过的每一步发到自己的 OpenTelemetry 收集器 */
+        TracingSettings: {
+            /** @description 收集器的 OTLP/HTTP 地址，例如 http://otel.example.com:4318；空表示关。网关要能访问它 */
+            address?: string;
+            /** @description 作为 Authorization 头的凭据名 */
+            headerSecret?: string;
+            /**
+             * Format: double
+             * @description 调用方没有带 traceparent 时抽多少来记，0 到 100；0 表示只记调用方带来的。调用方带了就跟着它的决定
+             */
+            percent?: number;
         };
         /** @description 定时备份。备份里有主密钥和内部 CA，所以一定加密 */
         BackupSettings: {
@@ -3892,7 +3907,7 @@ export interface components {
         };
         SettingTest: {
             /** @enum {string} */
-            target: "oidc" | "ldap" | "channel" | "logSink";
+            target: "oidc" | "ldap" | "channel" | "logSink" | "tracing";
             /** @description 渠道或外送目标的名字；LDAP 时是要查找的用户名 */
             name?: string;
         };
