@@ -36,6 +36,7 @@ func TestParamArgs(t *testing.T) { // 2-H3
 		{"vllm", map[string]string{"performance_mode": "throughput"}, "--performance-mode=throughput", ""},
 		{"vllm", map[string]string{"prefix_cache": "false"}, "--no-enable-prefix-caching", ""},
 		{"vllm", map[string]string{"prefix_cache": "true"}, "", ""},
+		{"vllm", map[string]string{"log_requests": "true"}, "--enable-log-requests", ""},
 		{"vllm", map[string]string{"performance_mode": "warp"}, "", "performance_mode"},
 		{"sglang", map[string]string{"context_length": "8192", "performance_mode": "throughput"}, "--context-length=8192", "performance_mode"},
 		{"sglang", map[string]string{"prefix_cache": "false"}, "--disable-radix-cache", ""},

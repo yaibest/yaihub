@@ -257,7 +257,36 @@ message GatewayMessage {
   }
 }
 message GatewayHello { string id = 1; string version = 2; int32 protocol = 3; repeated string addresses = 4; string pool = 5; } // pool 为空是共用网关
-message UsageBatch { string batch_id = 1; repeated RequestRecord records = 2; }
+message UsageBatch {
+  string batch_id = 1;
+  repeated RequestRecord records = 2;
+  repeated RequestLog requests = 3;
+  repeated OmittedRequests omitted = 4;
+}
+// 一个失败的或慢的请求。没有提示词和回答。
+message RequestLog {
+  int64 unix_ms = 1;
+  string id = 2;                  // 请求编号
+  string key_id = 3;              // 密钥不对时为空
+  string service = 4;
+  string model = 5;               // 请求里写的服务名，找不到这个服务时才有
+  string endpoint = 6;
+  string deployment = 7;
+  string replica_id = 8;
+  int32 replica_index = 9;
+  int32 attempts = 10;            // 发给过几个副本
+  int32 status = 11;
+  string code = 12;               // 错误代码；空表示成功，只是慢
+  string stage = 13;              // 失败在哪一步；只是慢时，是最慢的一步
+  map<string, double> stages = 14; // 每一步用了多少毫秒
+  double ttft_ms = 15;
+  double latency_ms = 16;
+  int64 input_tokens = 17;
+  int64 output_tokens = 18;
+  bool stream = 19;
+}
+// 超过上限、只计了数的请求。
+message OmittedRequests { int64 minute = 1; string key_id = 2; int64 failed = 3; int64 slow = 4; } // minute 是 Unix 分钟
 // 只记录长度和时间，不记录内容。
 message RequestRecord {
   int64 unix_ms = 1;
@@ -325,6 +354,8 @@ message GatewaySnapshot {
   repeated GwVoice voices = 9;
   repeated string servers = 10;   // 全部控制面实例的地址，当前连接断开后依次尝试
   repeated string media_domains = 11; // 允许引擎去下载图片、视频、音频的域名，小写
+  int64 slow_first_token_ms = 12; // 流式请求的首 token 超过它就记为慢
+  int64 slow_request_ms = 13;     // 非流式请求的总时间超过它就记为慢
 }
 // 项目的上限，0 表示不限。
 message GwProject {

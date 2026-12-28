@@ -21,13 +21,17 @@ const (
 	wsClose     = 8
 )
 
-var errGoingAway = errors.New("副本停止服务，已通知调用方")
+var (
+	errGoingAway   = errors.New("副本停止服务，已通知调用方")
+	errReplicaGone = errors.New("副本没有说再见就断开了")
+)
 
 // frames 跟踪 WebSocket 数据里帧的边界，不复制内容。
 type frames struct {
 	head [10]byte
 	n    int    // 已收到的帧头字节数
 	left uint64 // 这一帧还没到的内容
+	bye  bool   // 见过关闭帧
 }
 
 // feed 处理一段数据，返回其中最后一个完整帧结束的位置；没有时返回 -1。
@@ -57,6 +61,7 @@ func (f *frames) feed(b []byte) int {
 		if f.n < need {
 			continue
 		}
+		f.bye = f.bye || f.head[0]&0x0f == wsClose
 		switch need {
 		case 2:
 			f.left = uint64(f.head[1] & 0x7f)
@@ -85,6 +90,7 @@ type wsSession struct {
 	frames frames
 	notice []byte // 等着发送的关闭帧
 	closed bool
+	leaves bool // 调用方先要求关闭
 
 	timer *time.Timer
 }
@@ -101,6 +107,19 @@ func (s *wsSession) write(b []byte) error {
 	}
 	_, err := s.down.Write(b)
 	return err
+}
+
+func (s *wsSession) leave() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.leaves = true
+}
+
+// goodbye 判断会话是不是正常结束的：有一方发过关闭帧。
+func (s *wsSession) goodbye() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.leaves || s.notice != nil || s.frames.bye
 }
 
 // close 发出关闭通知，等对方应答后断开。

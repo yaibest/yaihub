@@ -289,6 +289,23 @@ paths:
         - { name: step, in: query, description: 汇总粒度, schema: { type: string, enum: [minute, hour, day] } }
         - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
       responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/UsageRow' } } }, text/csv: { schema: { type: string } } } }, default: { $ref: '#/components/responses/Error' } }
+  /requests:
+    get:
+      operationId: listRequests
+      tags: [observe]
+      summary: 查失败的和慢的请求，保留 7 天。没有提示词和回答
+      parameters:
+        - { name: id, in: query, description: 请求编号；填了就不看时间范围, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [failed, slow], x-enum-varnames: [RequestFailed, RequestSlow] } }
+        - { name: key, in: query, description: 密钥编号, schema: { type: string } }
+        - { name: service, in: query, schema: { type: string } }
+        - { name: deployment, in: query, schema: { type: string } }
+        - { name: project, in: query, schema: { type: string } }
+        - { name: since, in: query, description: 默认往前 24 小时, schema: { type: string, format: date-time } }
+        - { $ref: '#/components/parameters/until' }
+        - { $ref: '#/components/parameters/limit' }
+        - { name: offset, in: query, description: 跳过前面多少条，用于分页, schema: { type: integer } }
+      responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/RequestList' } } } }, default: { $ref: '#/components/responses/Error' } }
   /apply:
     post: { operationId: apply, tags: [apply], summary: 提交 YAML；dryRun 时只返回差异, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApplyInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ApplyResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /prometheus/targets:
@@ -1062,6 +1079,8 @@ components:
         mediaDomains: { type: array, items: { type: string }, description: 允许请求里的图片、视频、音频网址指向的域名；空表示只接受直接放在请求里的内容 }
         auditRetentionDays: { type: integer, description: 默认 200 }
         shapeRetentionDays: { type: integer, description: 默认 7 }
+        slowFirstTokenSeconds: { type: number, format: double, description: 流式请求的首 token 超过多少秒算慢，默认 5 }
+        slowRequestSeconds: { type: number, format: double, description: 非流式请求的总时间超过多少秒算慢，默认 60 }
         capacitySafetyPercent: { type: integer, description: 扩容建议按安全容量的百分之多少计算，默认 80 }
         channels: { type: array, items: { $ref: '#/components/schemas/Channel' } }
         logSinks: { type: array, items: { $ref: '#/components/schemas/LogSink' } }
@@ -1092,13 +1111,14 @@ components:
       type: object
       required: [name, type, address]
       additionalProperties: false
-      description: 把事件和审计日志送到外部日志系统
+      description: 把事件、审计日志、请求记录送到外部日志系统
       properties:
         name: { type: string }
         type: { $ref: '#/components/schemas/LogSinkType' }
         address: { type: string, description: 'Loki、OTLP 填 https 地址，不带接口路径；syslog 填 tls://、tcp:// 或 udp:// 开头的地址' }
         events: { type: boolean }
         audit: { type: boolean }
+        requests: { type: boolean, description: 失败的和慢的请求 }
         headerSecret: { type: string, description: 作为 Authorization 头的凭据名 }
         tenant: { type: string, description: Loki 的租户 }
     GroupRule: { type: object, required: [group, role], additionalProperties: false, properties: { group: { type: string, description: 用户组；LDAP 写完整 DN 或 CN }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string } } } }
@@ -1111,6 +1131,35 @@ components:
     Event: { type: object, required: [id, time, level, object, reason, message], properties: { project: { type: string, description: 所属项目 }, id: { type: integer, format: int64 }, time: { type: string, format: date-time }, level: { $ref: '#/components/schemas/Level' }, object: { type: string }, reason: { type: string }, message: { type: string }, actor: { type: string } } }
     MetricSeries: { type: object, required: [name, points], properties: { name: { type: string }, labels: { type: object, additionalProperties: { type: string } }, unit: { type: string }, points: { type: array, description: '[Unix 秒, 值]', items: { type: array, items: { type: number, format: double } } } } }
     UsageRow: { type: object, required: [time, requests, inputTokens, outputTokens, errors], properties: { project: { type: string, description: 所属项目 }, time: { type: string, format: date-time }, key: { type: string }, keyName: { type: string }, service: { type: string }, requests: { type: integer, format: int64 }, inputTokens: { type: integer, format: int64 }, outputTokens: { type: integer, format: int64 }, images: { type: integer, format: int64, description: 生成的图片张数 }, errors: { type: integer, format: int64 }, ttftP50: { type: number, format: double }, ttftP95: { type: number, format: double }, latencyP50: { type: number, format: double }, latencyP95: { type: number, format: double } } }
+    RequestStage: { type: string, enum: [auth, limit, read, route, pick, connect, wait, generate], x-enum-varnames: [StageAuth, StageLimit, StageRead, StageRoute, StagePick, StageConnect, StageWait, StageGenerate], description: '核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回' }
+    RequestLog:
+      type: object
+      required: [time, id, status, stage, stages, latencyMs]
+      description: 一个失败的或慢的请求
+      properties:
+        time: { type: string, format: date-time, description: 网关收到请求的时间 }
+        id: { type: string, description: 请求编号，也在响应头 X-Request-Id 里 }
+        project: { type: string }
+        key: { type: string, description: 密钥编号；空表示密钥不对 }
+        keyName: { type: string }
+        service: { type: string }
+        model: { type: string, description: 请求里写的服务名，找不到这个服务时才有 }
+        endpoint: { type: string }
+        gateway: { type: string }
+        deployment: { type: string }
+        replica: { type: integer, description: 副本的序号，从 1 开始 }
+        replicaId: { type: string }
+        attempts: { type: integer, description: 发给过几个副本 }
+        status: { type: integer, description: 状态码；499 是调用方先断开 }
+        code: { type: string, description: 错误代码；空表示成功，只是慢 }
+        stage: { $ref: '#/components/schemas/RequestStage' }
+        stages: { type: object, additionalProperties: { type: number, format: double }, description: 每一步用了多少毫秒 }
+        stream: { type: boolean }
+        ttftMs: { type: number, format: double, description: 只有流式请求有 }
+        latencyMs: { type: number, format: double }
+        inputTokens: { type: integer, format: int64 }
+        outputTokens: { type: integer, format: int64 }
+    RequestList: { type: object, required: [items, total], properties: { items: { type: array, items: { $ref: '#/components/schemas/RequestLog' } }, total: { type: integer, description: 符合条件的总条数 }, omittedFailed: { type: integer, format: int64, description: 这段时间里超过每分钟上限、只计了数的失败请求 }, omittedSlow: { type: integer, format: int64, description: 同上，慢的请求 } } }
     BenchmarkState: { type: string, enum: [pending, preparing, running, succeeded, failed, cancelled], x-enum-varnames: [BenchPending, BenchPreparing, BenchRunning, BenchSucceeded, BenchFailed, BenchCancelled] }
     BenchmarkMode: { type: string, enum: [concurrency, rate, auto], x-enum-varnames: [BenchConcurrency, BenchRate, BenchAuto], description: 固定并发、固定请求率、自动找上限 }
     SloMetric: { type: string, enum: [ttft, tpot, latency, rtf], x-enum-varnames: [SloTtft, SloTpot, SloLatency, SloRtf], description: '首 token 延迟（语音合成是首段音频延迟）、输出 token 间隔、请求延迟，单位毫秒；rtf 是实时率' }

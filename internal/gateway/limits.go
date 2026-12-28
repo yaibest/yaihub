@@ -218,7 +218,7 @@ func (l *limiter) enter(ctx context.Context, qs []quota, take counts, gateways i
 		}
 		l.wait(ctx, time.Until(wake), result != allow)
 		if ctx.Err() != nil {
-			return nil, budgets{}, &apiError{status: statusClientClosed, typ: "server_error", code: "client_closed", text: "调用方已断开"}
+			return nil, budgets{}, &apiError{status: statusClientClosed, typ: "server_error", code: codeClientClosed, text: "调用方已断开"}
 		}
 	}
 }

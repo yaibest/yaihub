@@ -235,7 +235,7 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			c.mu.Unlock()
 			h.limits.report(limits, k.Stats)
 		case *pb.GatewayMessage_Usage:
-			if err := h.s.saveUsage(ctx, k.Usage); err != nil {
+			if err := h.s.saveUsage(ctx, hello.Id, k.Usage); err != nil {
 				slog.Error("保存用量失败，网关会重发", "err", err)
 				continue
 			}
@@ -378,7 +378,9 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 
 // buildSnapshot 从集群状态生成网关快照。
 func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
-	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), TokenKey: s.gateways.tokenKey(), MediaDomains: s.globalSettings().MediaDomains} //nolint:gosec // 数量很小
+	set := s.globalSettings()
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
+		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000)}
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
 		return nil, err

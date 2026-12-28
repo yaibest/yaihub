@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// 设置：事件推送渠道，事件和审计日志外送。列表加侧边编辑，每次保存只改一项。
+// 设置：事件推送渠道，日志外送。列表加侧边编辑，每次保存只改一项。
 import { Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { api } from '../api/client.ts'
@@ -45,8 +45,8 @@ export function DeliveryTab({ current, reload }: TabProps) {
         onSave={(items) => saveSettings(base, { channels: items }, reload)}
         editor={(props) => <ChannelEditor {...props} />} />
       <Items title="日志外送" note="从添加的时刻开始外送；对方恢复后会从断开的地方继续" target="logSink" items={sinks}
-        empty="还没有外送目标。事件和审计日志只保存在控制面的数据库里。" head={['类型', '地址', '内容']}
-        cells={(s) => [SINKS[s.type][0], s.address, [s.events && '事件', s.audit && '审计日志'].filter(Boolean).join('、')]}
+        empty="还没有外送目标。事件、审计日志、请求记录只保存在控制面的数据库里。" head={['类型', '地址', '内容']}
+        cells={(s) => [SINKS[s.type][0], s.address, [s.events && '事件', s.audit && '审计日志', s.requests && '请求记录'].filter(Boolean).join('、')]}
         onSave={(items) => saveSettings(base, { logSinks: items }, reload)}
         editor={(props) => <SinkEditor {...props} />} />
     </>
@@ -201,7 +201,7 @@ function SinkEditor({ current, taken, onSave, onClose }: EditorProps<LogSink>) {
   const problem = nameProblem(s.name, taken)
     ?? (!(s.type === 'syslog' ? /^(tls|tcp|udp):\/\/\S+$/ : /^https?:\/\/\S+$/).test(s.address)
       ? (s.type === 'syslog' ? '地址要以 tls://、tcp:// 或 udp:// 开头。' : '地址要以 https:// 或 http:// 开头。')
-      : !s.events && !s.audit ? '至少选一种要外送的内容。' : undefined)
+      : !s.events && !s.audit && !s.requests ? '至少选一种要外送的内容。' : undefined)
   return (
     <Drawer title={current ? `编辑 ${current.name}` : '添加外送目标'} onClose={onClose}>
       <Field label="名字"><Input disabled={!allowed} value={s.name} placeholder="公司日志平台" onChange={(e) => set({ name: e.target.value })} /></Field>
@@ -213,6 +213,7 @@ function SinkEditor({ current, taken, onSave, onClose }: EditorProps<LogSink>) {
       <FieldGroup label="外送的内容">
         <Check disabled={!allowed} checked={s.events ?? false} onChange={(events) => set({ events })}>事件</Check>
         <Check disabled={!allowed} checked={s.audit ?? false} onChange={(audit) => set({ audit })}>审计日志</Check>
+        <Check disabled={!allowed} checked={s.requests ?? false} onChange={(requests) => set({ requests })}>请求记录（失败的和慢的请求）</Check>
       </FieldGroup>
       {current && <div className="mt pb-6"><TestButton target="logSink" name={current.name} dirty={JSON.stringify(s) !== JSON.stringify(current)} label="发一条测试日志" /></div>}
       <Foot problem={problem} onClose={onClose} onSave={() => onSave(compact({ ...s, name: s.name.trim() }))} />

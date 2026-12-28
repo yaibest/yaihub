@@ -24,6 +24,7 @@ import (
 	"time"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/pb"
 )
 
 // inbox 是接收推送和日志的 HTTP 服务，记下每个请求，按 reply 的回答应答。
@@ -333,7 +334,7 @@ func TestLogSinks(t *testing.T) {
 	syslog, lines := newSyslog(t)
 	c.settings(func(g *api.GlobalSettings) {
 		g.LogSinks = []api.LogSink{{Name: "loki", Type: api.SinkLoki, Address: b.URL, Events: true, Audit: true, HeaderSecret: "loki", Tenant: "t1"},
-			{Name: "otlp", Type: api.SinkOtlp, Address: b.URL + "/", Audit: true}, {Name: "syslog", Type: api.SinkSyslog, Address: "tcp://" + syslog, Events: true}}
+			{Name: "otlp", Type: api.SinkOtlp, Address: b.URL + "/", Audit: true, Requests: true}, {Name: "syslog", Type: api.SinkSyslog, Address: "tcp://" + syslog, Events: true}}
 	})
 	ctx := context.Background()
 	pending := func(name string) (d api.DeliveryStatus) {
@@ -361,7 +362,7 @@ func TestLogSinks(t *testing.T) {
 	eventually(t, 10*time.Second, "起点", func() bool {
 		var n int
 		_ = c.s.db.QueryRow(ctx, `SELECT count(*) FROM ship_cursors`).Scan(&n)
-		return n == 4
+		return n == 5
 	})
 	a.ok("PUT", "/secrets/extra", api.SecretInput{Type: api.SecretOpaque, Value: "extra-secret-value"}, nil)
 	for i := range 5 {
@@ -404,6 +405,13 @@ func TestLogSinks(t *testing.T) {
 		t.Errorf("Loki 的内容不对：%v %+v", err, push)
 	}
 	eventually(t, 40*time.Second, "审计日志送到 OTLP", func() bool { return strings.Contains(received("/v1/logs"), "secret/extra") })
+	if err := c.s.saveUsage(ctx, "gw-9", &pb.UsageBatch{BatchId: "ship", Requests: []*pb.RequestLog{{UnixMs: time.Now().UnixMilli(), Id: "req-shipped", Status: 502, Code: "replica_unreachable", Stage: "connect"}}}); err != nil { // 2-K2
+		t.Fatal(err)
+	}
+	eventually(t, 40*time.Second, "请求记录送到 OTLP", func() bool {
+		x := received("/v1/logs")
+		return strings.Contains(x, "req-shipped") && strings.Contains(x, "gw-9") && strings.Contains(x, `"stringValue":"request"`)
+	})
 	if x := received("/v1/logs"); !strings.Contains(x, `"service.name"`) || strings.Contains(x, "record-0") {
 		t.Errorf("OTLP 的内容不对：%s", x)
 	}

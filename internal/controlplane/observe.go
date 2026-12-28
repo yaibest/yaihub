@@ -251,8 +251,8 @@ func writeCSV(w http.ResponseWriter, name string, lines [][]string) {
 	c.Flush()
 }
 
-// saveUsage 保存一批请求记录。同一批重复上传只算一次。
-func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
+// saveUsage 保存网关报来的一批用量，连同失败的和慢的请求。同一批重复上传只算一次。
+func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatch) error {
 	type key struct {
 		minute       int64
 		id, services string
@@ -298,6 +298,10 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 			a.last = at
 		}
 	}
+	requests, more := requestRows(gateway, in.Requests, now)
+	for _, d := range more {
+		days[d.Format("20060102")] = d
+	}
 	for _, d := range days {
 		if err := s.ensurePartition(ctx, d); err != nil {
 			return err
@@ -335,6 +339,9 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
+		if err := saveRequests(ctx, tx, requests, in.Omitted); err != nil {
+			return err
+		}
 		_, err = tx.CopyFrom(ctx, pgx.Identifier{"traffic_shapes"}, []string{"time", "service", "deployment", "input_tokens", "output_tokens", "stream"}, pgx.CopyFromRows(shapes))
 		return err
 	})
@@ -346,25 +353,33 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 	return err
 }
 
-// ensurePartition 创建某一天的流量形状分区。
+// partitioned 是按天分区的表。
+var partitioned = []string{"traffic_shapes", "request_logs"}
+
+// ensurePartition 创建某一天的分区。
 func (s *Server) ensurePartition(ctx context.Context, day time.Time) error {
 	return CreatePartition(ctx, s.db, day)
 }
 
-// CreatePartition 创建某一天的流量形状分区；恢复备份时也用它。
+// CreatePartition 创建某一天的分区。
 func CreatePartition(ctx context.Context, db *store.DB, day time.Time) error {
 	day = day.UTC().Truncate(24 * time.Hour)
-	name := "traffic_shapes_" + day.Format("20060102")
-	var ok bool
-	if err := db.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok); err != nil || ok {
-		return err
+	for _, table := range partitioned {
+		name := table + "_" + day.Format("20060102")
+		var ok bool
+		if err := db.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok); err != nil {
+			return err
+		}
+		if ok {
+			continue
+		}
+		_, err := db.Exec(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')`,
+			pgx.Identifier{name}.Sanitize(), table, day.Format(time.RFC3339), day.Add(24*time.Hour).Format(time.RFC3339)))
+		if err != nil && !strings.Contains(err.Error(), "42P07") { // 两个网关同时上报时另一边已经建好
+			return err
+		}
 	}
-	_, err := db.Exec(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s PARTITION OF traffic_shapes FOR VALUES FROM ('%s') TO ('%s')`,
-		pgx.Identifier{name}.Sanitize(), day.Format(time.RFC3339), day.Add(24*time.Hour).Format(time.RFC3339)))
-	if err != nil && strings.Contains(err.Error(), "42P07") {
-		return nil // 两个网关同时上报时另一边已经建好
-	}
-	return err
+	return nil
 }
 
 // GetUsage 按密钥、服务、时间汇总用量。
@@ -415,7 +430,7 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 	out := make([]api.UsageRow, len(rows))
 	for i, x := range rows {
 		if x.Key == "" || x.Key == playgroundID {
-			x.KeyName = "控制台体验"
+			x.KeyName = playgroundName
 		}
 		out[i] = api.UsageRow{Time: x.Time, Key: x.Key, KeyName: x.KeyName, Service: x.Service, Project: x.Project, Requests: x.Req, InputTokens: x.In, OutputTokens: x.Out, Images: x.Images, Errors: x.Errs,
 			TtftP50: quantile(x.Ttft, .5), TtftP95: quantile(x.Ttft, .95), LatencyP50: quantile(x.Latency, .5), LatencyP95: quantile(x.Latency, .95)}
@@ -702,19 +717,22 @@ func (s *Server) cleanup(ctx context.Context) error {
 		}
 	}
 	g := s.globalSettings()
-	cut := time.Now().UTC().AddDate(0, 0, -orDefault(g.ShapeRetentionDays, 7)).Format("20060102")
-	rows, err := s.db.Query(ctx, `SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent='traffic_shapes'::regclass`)
-	if err != nil {
-		return err
-	}
-	parts, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	for _, p := range parts {
-		if strings.TrimPrefix(p, "traffic_shapes_") < cut {
-			if _, err := s.db.Exec(ctx, `DROP TABLE `+pgx.Identifier{p}.Sanitize()); err != nil {
-				return err
+	keep := map[string]int{"traffic_shapes": orDefault(g.ShapeRetentionDays, 7), "request_logs": requestDays}
+	for _, table := range partitioned {
+		cut := time.Now().UTC().AddDate(0, 0, -keep[table]).Format("20060102")
+		rows, err := s.db.Query(ctx, `SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent=$1::text::regclass`, table)
+		if err != nil {
+			return err
+		}
+		parts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, p := range parts {
+			if strings.TrimPrefix(p, table+"_") < cut {
+				if _, err := s.db.Exec(ctx, `DROP TABLE `+pgx.Identifier{p}.Sanitize()); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -724,6 +742,7 @@ func (s *Server) cleanup(ctx context.Context) error {
 		`DELETE FROM node_tokens WHERE expires_at<now()-interval '7 days'`,
 		`DELETE FROM usage_batches WHERE time<now()-interval '1 day'`,
 		`DELETE FROM metric_minutes WHERE minute<now()-interval '7 days'`,
+		`DELETE FROM request_omitted WHERE minute<now()-interval '7 days'`,
 		`DELETE FROM deliveries WHERE done AND next_at<now()-interval '7 days'`,
 		`DELETE FROM login_flows WHERE expires_at<now()`,
 		`DELETE FROM events WHERE time<now()-interval '90 days'`,

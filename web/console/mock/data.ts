@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 开发和测试用的假数据：正常、失败、失联、滚动更新、等待资源都有。
 import type {
-  ApiKey, AuditLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
+  ApiKey, AuditLog, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, User, Voice,
   CatalogStatus, Preset, Tuning, UpstreamRecipes,
 } from '../src/api/types.ts'
@@ -33,6 +33,7 @@ export interface MockState {
   secrets: Secret[]
   settings: GlobalSettings
   audit: AuditLog[]
+  requests: RequestLog[]
   events: PlatformEvent[]
   /** 用量由请求时现算；成员由用户的 projects 得出。 */
   projects: Omit<Project, 'devicesUsed' | 'members'>[]
@@ -329,6 +330,15 @@ export function createState(now = Date.now()): MockState {
       ] as const
       const row = rows[i % rows.length] ?? rows[0]
       return { id: 1000 - i, time: at(600 + i * 4000), actor: row[0], action: row[1], object: row[2], status: row[3], detail: row[4], source: `10.0.8.${20 + (i % 5)}`, revision: row[1] === 'deployment.update' ? 4 : undefined }
+    }),
+    requests: Array.from({ length: 23 }, (_, i): RequestLog => {
+      const rows: Omit<RequestLog, 'time' | 'id'>[] = [
+        { key: 'k1', keyName: '客服系统', project: 'default', service: 'qwen4', endpoint: '/v1/chat/completions', gateway: 'gw-1', deployment: 'qwen4-35b-a3b', replica: 2, replicaId: 'r2', attempts: 1, status: 200, code: '', stage: 'wait', stages: { auth: 0.02, limit: 0.1, read: 3, route: 0.1, pick: 0.02, connect: 0.6, wait: 7840, generate: 5210 }, stream: true, ttftMs: 7843, latencyMs: 13_054, inputTokens: 48_120, outputTokens: 512 },
+        { key: 'k2', keyName: '知识库', project: 'default', service: 'chat-default', endpoint: '/v1/chat/completions', gateway: 'gw-2', deployment: 'glm-5.3-flash', replica: 1, replicaId: 'r9', attempts: 2, status: 502, code: 'replica_unreachable', stage: 'connect', stages: { auth: 0.02, limit: 0.1, read: 2, route: 0.1, pick: 0.02, connect: 6012 }, stream: true, latencyMs: 6014 },
+        { key: 'k2', keyName: '知识库', project: 'default', model: 'gpt-4o', endpoint: '/v1/chat/completions', gateway: 'gw-1', status: 404, code: 'model_not_found', stage: 'route', stages: { auth: 0.02, limit: 0.1, read: 1.2, route: 0.1 }, latencyMs: 1.5 },
+        { endpoint: '/v1/models', gateway: 'gw-1', status: 401, code: 'invalid_api_key', stage: 'auth', stages: { auth: 0.05 }, latencyMs: 0.1 },
+      ]
+      return { ...(rows[i % rows.length] as (typeof rows)[number]), time: at(20 + i * 900), id: i === 0 ? 'order-7' : `req-${(i * 7919 + 100_000).toString(36)}k2x9q4m7w3v8` }
     }),
     events: ([
       [52, 'serious', 'node/gpu-05', 'NodeLost', '节点失联，网关已停止转发'], [120, 'info', 'deployment/qwen3.8-27b', 'RolloutStarted', '开始滚动更新：修订 3 → 4'], [420, 'critical', 'deployment/glm-5.3-flash', 'ReplicaFailed', '副本 #2 失败：显存不足'],

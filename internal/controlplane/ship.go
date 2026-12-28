@@ -34,7 +34,7 @@ const (
 type shipped struct {
 	id       int64
 	at       time.Time
-	kind     string // event、audit
+	kind     string // event、audit、request
 	level    api.Level
 	severity int // syslog 的严重程度
 	body     json.RawMessage
@@ -62,8 +62,8 @@ func checkSinks(ctx context.Context, q store.Querier, xs []api.LogSink) error {
 		} else if !httpURL(x.Address) {
 			return invalid("日志外送目标 %s 的地址应为 http:// 或 https:// 开头的地址", x.Name)
 		}
-		if !x.Events && !x.Audit {
-			return invalid("日志外送目标 %s 至少要选事件或审计日志之一", x.Name)
+		if !x.Events && !x.Audit && !x.Requests {
+			return invalid("日志外送目标 %s 至少要选事件、审计日志、请求记录之一", x.Name)
 		}
 		if err := checkSecret(ctx, q, x.HeaderSecret, ""); err != nil {
 			return err
@@ -72,7 +72,7 @@ func checkSinks(ctx context.Context, q store.Querier, xs []api.LogSink) error {
 	return nil
 }
 
-// shipLoop 把事件和审计日志送到外部日志系统。每个目标记住送到了第几条，送成功才前移，断了多久都能接着送。
+// shipLoop 把事件、审计日志、请求记录送到外部日志系统。每个目标记住送到了第几条，送成功才前移，断了多久都能接着送。
 func (s *Server) shipLoop(ctx context.Context) {
 	t := time.NewTicker(shipEvery)
 	defer t.Stop()
@@ -97,16 +97,16 @@ type shipState struct {
 
 func (s *Server) shipAll(ctx context.Context, states map[string]*shipState) {
 	sinks := s.globalSettings().LogSinks
-	var maxID [2]int64
-	if err := s.db.QueryRow(ctx, `SELECT coalesce((SELECT max(id) FROM events),0), coalesce((SELECT max(id) FROM audit_logs),0)`).Scan(&maxID[0], &maxID[1]); err != nil {
+	var maxID [3]int64
+	if err := s.db.QueryRow(ctx, `SELECT `+streamEnd("events")+`, `+streamEnd("audit")+`, `+streamEnd("requests")).Scan(&maxID[0], &maxID[1], &maxID[2]); err != nil {
 		return
 	}
 	var keep []string
 	var wg sync.WaitGroup
 	for i := range sinks {
 		x := &sinks[i]
-		for j, stream := range []string{"events", "audit"} {
-			if on := []bool{x.Events, x.Audit}[j]; !on {
+		for j, stream := range []string{"events", "audit", "requests"} {
+			if on := []bool{x.Events, x.Audit, x.Requests}[j]; !on {
 				continue
 			}
 			key := x.Name + "/" + stream
@@ -133,12 +133,26 @@ func (s *Server) shipAll(ctx context.Context, states map[string]*shipState) {
 	_, _ = s.db.Exec(ctx, `DELETE FROM ship_cursors WHERE NOT (sink||'/'||stream = ANY($1))`, nonNil(keep))
 }
 
+// streamEnd 是查一路日志最大编号的语句。
+func streamEnd(stream string) string {
+	from := map[string]string{"events": `max(id) FROM events`, "audit": `max(id) FROM audit_logs`, "requests": `max(seq) FROM request_logs`}[stream]
+	return `coalesce((SELECT ` + from + `),0)`
+}
+
 func (s *Server) readStream(ctx context.Context, stream string, after, upto int64, limit int) ([]shipped, error) {
 	if stream == "events" {
 		es, err := store.Many[event](ctx, s.db, `SELECT * FROM events WHERE id>$1 AND id<=$2 ORDER BY id LIMIT $3`, after, upto, limit)
 		out := make([]shipped, len(es))
 		for i := range es {
 			out[i] = es[i].shipped()
+		}
+		return out, err
+	}
+	if stream == "requests" {
+		rs, err := store.Many[requestRow](ctx, s.db, requestColumns+requestTables+` WHERE l.seq>$1 AND l.seq<=$2 ORDER BY l.seq LIMIT $3`, after, upto, limit)
+		out := make([]shipped, len(rs))
+		for i := range rs {
+			out[i] = rs[i].shipped()
 		}
 		return out, err
 	}

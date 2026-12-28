@@ -54,6 +54,8 @@ function Platform({ current, reload }: TabProps) {
     sharedMemoryPercent: String(base.sharedMemoryPercent ?? ''),
     reservationMinutes: String(base.reservationMinutes ?? ''),
     capacitySafetyPercent: String(base.capacitySafetyPercent ?? ''),
+    slowFirstTokenSeconds: String(base.slowFirstTokenSeconds ?? ''),
+    slowRequestSeconds: String(base.slowRequestSeconds ?? ''),
     catalogUrl: base.catalogUrl ?? '',
     catalogPublicKey: base.catalogPublicKey ?? '',
     recipes: !base.recipesOff,
@@ -61,7 +63,7 @@ function Platform({ current, reload }: TabProps) {
   })
   const [opened] = useState(() => JSON.stringify(f))
   const input = (label: string, key: Exclude<keyof typeof f, 'recipes'>, placeholder: string, type = 'text', hint?: string) => (
-    <Field label={label} hint={hint}><Input type={type} min={type === 'number' ? 0 : undefined} disabled={!allowed} placeholder={placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
+    <Field label={label} hint={hint}><Input type={type} min={type === 'number' ? 0 : undefined} step={key.startsWith('slow') ? 'any' : undefined} disabled={!allowed} placeholder={placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
   )
   const int = (value: string) => (value.trim() === '' ? undefined : Math.max(0, Math.floor(Number(value))))
   const noKey = Boolean(f.catalogUrl.trim()) && !f.catalogPublicKey.trim()
@@ -76,6 +78,8 @@ function Platform({ current, reload }: TabProps) {
     sharedMemoryPercent: int(f.sharedMemoryPercent),
     reservationMinutes: int(f.reservationMinutes),
     capacitySafetyPercent: int(f.capacitySafetyPercent),
+    slowFirstTokenSeconds: Number(f.slowFirstTokenSeconds) || undefined,
+    slowRequestSeconds: Number(f.slowRequestSeconds) || undefined,
     catalogUrl: f.catalogUrl.trim() || undefined,
     catalogPublicKey: f.catalogPublicKey.trim() || undefined,
     recipesOff: !f.recipes || undefined,
@@ -99,6 +103,12 @@ function Platform({ current, reload }: TabProps) {
           {input('一张卡上显存预算之和的上限（%）', 'sharedMemoryPercent', '95', 'number', '用于共享一张卡的副本。')}
           {input('为等待中的副本预留加速卡多久（分钟）', 'reservationMinutes', '30', 'number', '防止小副本一直插队，让大副本等不到卡。')}
           {input('扩容建议按安全容量的百分之几计算', 'capacitySafetyPercent', '80', 'number')}
+        </div>
+      </FormSection>
+      <FormSection title="请求记录" note="失败的都记；下面两个数决定什么算慢。每把密钥每分钟最多记 100 个失败的、100 个慢的。">
+        <div className="grid2">
+          {input('流式请求：首 token 超过多少秒', 'slowFirstTokenSeconds', '5', 'number')}
+          {input('非流式请求：总时间超过多少秒', 'slowRequestSeconds', '60', 'number')}
         </div>
       </FormSection>
       <FormSection title="数据保留">
