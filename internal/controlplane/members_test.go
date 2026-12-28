@@ -269,7 +269,7 @@ func TestProjectAdmin(t *testing.T) { // 2-L1
 		}
 	})
 
-	t.Run("不能把自己关在外面", func(t *testing.T) {
+	t.Run("不能把自己关在外面", func(_ *testing.T) {
 		for _, in := range []api.ProjectMemberInput{{}, {Admin: true, Disabled: true}} {
 			pam.fails(http.StatusBadRequest, "PUT", "/projects/red/members/pam", in)
 		}
