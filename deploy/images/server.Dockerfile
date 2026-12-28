@@ -4,7 +4,7 @@ FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/yaibest/yaihub" org.opencontainers.image.licenses="Apache-2.0"
 ARG TARGETARCH
 COPY linux-${TARGETARCH}/yaihub /yaihub
-# 备份时要写临时文件
+# 镜像里没有别的目录，留一个临时目录给标准库用
 WORKDIR /tmp
 WORKDIR /
 ENTRYPOINT ["/yaihub"]

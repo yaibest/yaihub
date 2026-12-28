@@ -32,7 +32,10 @@ func TestEveryTableIsDecided(t *testing.T) {
 	}
 }
 
+// 每一段都只放一行，引号里的逗号和换行也不能切错。
 func TestBackupRestore(t *testing.T) {
+	defer func(n int) { chunkSize = n }(chunkSize)
+	chunkSize = 1
 	ctx := context.Background()
 	src := testdb.New(t)
 	dir := t.TempDir()
@@ -47,7 +50,8 @@ func TestBackupRestore(t *testing.T) {
 换行')`,
 		`INSERT INTO nodes (name, cert_serial, manifest_version) VALUES ('gpu-01','1',42)`,
 		`INSERT INTO events (time, level, object, reason, message, actor) VALUES (now(),'info','x','r','m','a'),(now(),'info','x','r','m','a')`,
-		`INSERT INTO usage_minutes (minute, key_id, service, ttft_hist, latency_hist) VALUES (now(),'k','s','{1,2}','{3,4}')`,
+		`INSERT INTO usage_minutes (minute, key_id, service, ttft_hist, latency_hist) SELECT date_trunc('minute', now())-n*interval '1 minute','k','s','{1,2}','{3,4}' FROM generate_series(1,50) n`,
+		`INSERT INTO projects (name) VALUES ('speech')`,
 	} {
 		if _, err := src.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -78,6 +82,10 @@ func TestBackupRestore(t *testing.T) {
 	}
 	if hash != "含逗号,\"引号\"和\n换行" || epoch <= before || manifest != 42 {
 		t.Fatalf("恢复的内容不对：%q 纪元 %d→%d 清单 %d", hash, before, epoch, manifest)
+	}
+	var usage, projects int
+	if err := dst.QueryRow(ctx, `SELECT (SELECT count(*) FROM usage_minutes WHERE ttft_hist='{1,2}'), (SELECT count(*) FROM projects)`).Scan(&usage, &projects); err != nil || usage != 50 || projects != 2 {
+		t.Fatalf("分成几段的表没有恢复完整：用量 %d，项目 %d，%v", usage, projects, err)
 	}
 	if _, err := dst.Exec(ctx, `INSERT INTO events (time, level, object, reason, message, actor) VALUES (now(),'info','x','r','m','a')`); err != nil {
 		t.Fatalf("自增编号没有接上：%v", err)

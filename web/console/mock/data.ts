@@ -3,7 +3,7 @@
 import type {
   ApiKey, AuditLog, DirectoryCheck, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, ExternalProvider, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, ServiceAccount, User, Voice,
-  CatalogStatus, Gateway, Preset, Quota, Tuning, UpstreamRecipes,
+  BackupStatus, CatalogStatus, Gateway, Preset, Quota, Tuning, UpstreamRecipes,
 } from '../src/api/types.ts'
 import { PARAMS } from './deploy.ts'
 
@@ -39,6 +39,7 @@ export interface MockState {
   keys: ApiKey[]
   secrets: Secret[]
   settings: GlobalSettings
+  backup: BackupStatus
   gateways: Gateway[]
   /** 每个人在项目里用了多少和单独定的额度，键是“项目/名字”。 */
   people: Record<string, { used: number; quota?: Quota }>
@@ -315,6 +316,7 @@ export function createState(now = Date.now()): MockState {
       { name: 'alert-hook', project: 'default', type: 'opaque', version: 1, createdAt: at(86400 * 12) },
       { name: 'dashscope-key', project: 'default', type: 'token', version: 1, createdAt: at(86400 * 12) },
       { name: 'claude-key', project: 'default', type: 'token', version: 1, createdAt: at(86400 * 2) },
+      { name: 'backup-s3', project: 'default', type: 'opaque', version: 1, createdAt: at(86400 * 2) },
     ],
     settings: {
       version: 4, gatewayAddress: 'https://ai.corp:8000', migrateAfterSeconds: 120, maxParallelDownloads: 2, auditRetentionDays: 200, shapeRetentionDays: 7, catalogUrl: 'https://catalog.corp/engines', catalogPublicKey: 'MCowBQYDK2VwAyEA',
@@ -322,7 +324,9 @@ export function createState(now = Date.now()): MockState {
       channels: [{ name: '值班群', type: 'wecom', urlSecret: 'alert-hook', minLevel: 'serious' }, { name: '工单', type: 'webhook', url: 'https://hooks.corp/yaihub', headerSecret: 'alert-hook', minLevel: 'warn' }],
       logSinks: [{ name: '公司日志', type: 'loki', address: 'https://loki.corp:3100', events: true, audit: true }],
       identity: { oidc: { enabled: true, title: '用公司账号登录', issuer: 'https://sso.corp/realms/main', clientId: 'yaihub' }, groupRules: [{ group: 'ai-ops', role: 'operator', projects: ['default', 'speech'] }], defaultRole: '' },
+      backup: { at: '03:00', keep: 7, publicKey: 'age1qf0lkzvqxmq5sn7cxrdxm2tm6s2xfkwyv8x6zq2f3hh0x4d9n3qsyv8k0r', location: 's3://yaihub-backup/prod?endpoint=https%3A%2F%2Fminio.corp%3A9000', accessKey: 'yaihub', accessSecret: 'backup-s3' },
     },
+    backup: { running: false, lastAt: at(3600 * 9 + 600), lastName: 'yaihub-1a88f4b0-20261228T190000Z.tar.gz.age', lastBytes: 48_300_000, lastSeconds: 6.4, nextAt: at(-3600 * 15) },
     gateways: [
       { id: 'gw-1', version: 'v0.9.0', online: true, addresses: ['10.0.8.21'] },
       { id: 'gw-2', version: 'v0.9.0', online: false, awaySince: at(86400 * 1.5), addresses: ['10.0.8.22'] },

@@ -140,6 +140,8 @@ export function objectHref(object: string): string | undefined {
       return `${href('users')}?q=${encodeURIComponent(name)}`
     case 'directory':
       return href('users', 'identity')
+    case 'backup':
+      return href('settings', 'backup')
     case 'channel':
     case 'logsink':
       return href('settings', 'delivery')

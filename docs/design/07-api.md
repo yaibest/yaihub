@@ -172,6 +172,7 @@ yaihub node comm-test gpu-07 gpu-08    # 测试节点之间的通信带宽
 yaihub model import ./DeepSeek-R1/ --name deepseek-ai/DeepSeek-R1   # 离线导入模型
 yaihub backup -o backup.tar           # 备份数据库、CA、凭据、音色（1b）
 yaihub restore backup.tar
+yaihub backup key -o backup.key      # 生成加密备份用的密钥；backup、restore 加密时用
 yaihub apply -f qwen4.yaml            # 创建或更新，返回差异
 yaihub hub search qwen3               # 搜索模型仓库，标明放不放得下
 yaihub deploy recommend Qwen/Qwen3-8B # 按现有机器给出几档配置，可以直接存成 YAML

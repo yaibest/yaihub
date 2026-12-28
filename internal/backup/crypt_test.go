@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
+
 	"github.com/yaibest/yaihub/internal/store"
 	"github.com/yaibest/yaihub/internal/testdb"
 )
@@ -77,6 +79,18 @@ func TestEncrypt(t *testing.T) { // 2-K6
 	bad[len(bad)/2] ^= 1
 	if _, err := open(bad, file); err == nil {
 		t.Error("改过的备份没有报错")
+	}
+	// 用 age-keygen -pq 生成的抗量子密钥也行
+	pq, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Reset()
+	if err := Encrypt(&b, pq.Recipient().String(), func(w io.Writer) error { _, err := w.Write(text); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := open(b.Bytes(), pq.String()); err != nil || !bytes.Equal(got, text) {
+		t.Fatal(len(got), err)
 	}
 }
 

@@ -22,7 +22,7 @@ func CheckKey(public string) (age.Recipient, error) {
 	if strings.HasPrefix(strings.ToUpper(public), "AGE-SECRET-KEY-") {
 		return nil, errors.New("这是私钥，不能填在这里。请填 age1 开头的公钥；这把私钥已经发出来过，最好重新生成一对")
 	}
-	rs, err := age.ParseRecipients(strings.NewReader(public))
+	rs, err := age.ParseRecipients(strings.NewReader(public)) //nolint:staticcheck // 两种公钥都收，见 NewKey
 	if err != nil || len(rs) != 1 {
 		return nil, errors.New("公钥应是 age1 开头的一行，用 yaihub backup key 生成")
 	}
@@ -70,8 +70,9 @@ func Open(in io.Reader, key io.Reader) (io.Reader, error) {
 }
 
 // NewKey 生成一对密钥。file 是私钥文件的内容，和 age-keygen 写的一样。
+// 用短的 X25519：一行填得下，旧版本的 age 也解得开。抗量子的公钥有两千个字符，要用时自己拿 age-keygen -pq 生成。
 func NewKey(now time.Time) (file, public string, err error) {
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // 见上面
 	if err != nil {
 		return "", "", err
 	}
