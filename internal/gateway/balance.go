@@ -42,7 +42,7 @@ type replica struct {
 	id, deployment string
 	index          int32
 	endpoints      []string
-	engineKey      string
+	engineKeys     []string // 和 endpoints 一一对应
 	draining       bool
 	removed        bool // 已不在副本列表里，但还有进行中的请求
 	benchmark      bool // 正在压测，不接普通请求
@@ -99,10 +99,14 @@ func (b *balancer) update(deps []*pb.GwDeployment) {
 			if r == nil {
 				r = &replica{id: x.Id}
 			}
-			if !slices.Equal(r.endpoints, x.Endpoints) || r.engineKey != x.EngineKey {
+			keys := x.EngineKeys
+			if len(keys) != len(x.Endpoints) { // 旧的控制面只给第一个成员的
+				keys = slices.Repeat([]string{x.EngineKey}, len(x.Endpoints))
+			}
+			if !slices.Equal(r.endpoints, x.Endpoints) || !slices.Equal(r.engineKeys, keys) {
 				r.ejectedUntil, r.probing = time.Time{}, false // 重新启动过，旧的判断作废
 			}
-			r.deployment, r.index, r.endpoints, r.engineKey = d.Name, x.Index, x.Endpoints, x.EngineKey
+			r.deployment, r.index, r.endpoints, r.engineKeys = d.Name, x.Index, x.Endpoints, keys
 			if bench := x.State == stateBenchmark; bench != r.benchmark {
 				r.benchmark, r.ejectedUntil, r.probing = bench, time.Time{}, false // 压测时的错误不影响恢复转发
 			}
@@ -238,7 +242,7 @@ func (b *balancer) pick(c choice) (*lease, error) {
 		r.next++
 		at = r.next % len(r.endpoints)
 	}
-	l := &lease{b: b, r: r, replicaID: r.id, deployment: r.deployment, model: r.deployment, addr: r.endpoints[at], endpoint: at, engineKey: r.engineKey, index: r.index,
+	l := &lease{b: b, r: r, replicaID: r.id, deployment: r.deployment, model: r.deployment, addr: r.endpoints[at], endpoint: at, engineKey: r.engineKeys[at], index: r.index,
 		estimate: c.estimate, waiting: true, voices: r.voices, maxSessions: r.maxSessions}
 	if o.adapter != "" {
 		l.model = r.adapters[o.adapter]

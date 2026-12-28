@@ -258,7 +258,7 @@ func (m *metricStore) record(r *pb.RequestRecord) {
 // failed 判断请求是否算平台或引擎的错误；调用方主动断开（499）不算。
 func failed(status int32) bool { return status >= 400 && status != 499 }
 
-// trafficSeries 返回每分钟的请求速率、首字延迟和错误数；没有请求的分钟补 0。
+// trafficSeries 返回每分钟的请求速率、首字延迟和错误数。没有请求的分钟，请求和错误补 0；没有流式请求的分钟没有首字延迟。
 func (m *metricStore) trafficSeries(object string, minutes int) (reqs, p50, p95, errs [][]float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -272,7 +272,7 @@ func (m *metricStore) trafficSeries(object string, minutes int) (reqs, p50, p95,
 		}
 		reqs = append(reqs, []float64{at, float64(b.requests) / 60})
 		errs = append(errs, []float64{at, float64(b.errs)})
-		if b.requests > 0 {
+		if b.ttft != (hist{}) {
 			p50 = append(p50, []float64{at, quantile(b.ttft[:], .5)})
 			p95 = append(p95, []float64{at, quantile(b.ttft[:], .95)})
 		}
@@ -583,7 +583,9 @@ func (s *Server) saveMinute(ctx context.Context, minute int64) error {
 			put(o, "requests", float64(b.requests)/60)
 			put(o, "errors", float64(b.errs))
 			put(o, "load_tokens", float64(b.tokens)/60)
-			put(o, "ttft", quantile(b.ttft[:], .95))
+			if b.ttft != (hist{}) {
+				put(o, "ttft", quantile(b.ttft[:], .95))
+			}
 		}
 		s.metrics.mu.Unlock()
 		for _, m := range []struct {

@@ -209,7 +209,7 @@ func TestEndpoints(t *testing.T) {
 			t.Error("普通密钥不应看到副本信息")
 		}
 	}
-	if r := g.last(); r.KeyId != "k1" || r.Service != "svc" || r.Deployment != "dep" || r.ReplicaId != "dep-1" || r.Status != 200 || r.LatencyMs <= 0 {
+	if r := g.last(); r.KeyId != "k1" || r.Service != "svc" || r.Deployment != "dep" || r.ReplicaId != "dep-1" || r.Status != 200 || r.LatencyMs <= 0 || r.TtftMs != 0 { // 非流式没有首 token
 		t.Errorf("%+v", r)
 	}
 	c, b, _ := g.do("GET", "/v1/models", "")

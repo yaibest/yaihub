@@ -3810,16 +3810,17 @@ type GwReplica struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	Id                  string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Index               int32                  `protobuf:"varint,2,opt,name=index,proto3" json:"index,omitempty"`
-	Endpoints           []string               `protobuf:"bytes,3,rep,name=endpoints,proto3" json:"endpoints,omitempty"` // 对外服务的成员地址 host:port
-	EngineKey           string                 `protobuf:"bytes,4,opt,name=engine_key,json=engineKey,proto3" json:"engine_key,omitempty"`
-	State               string                 `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"` // ready、draining、benchmark（只接受压测请求）
-	Paths               []string               `protobuf:"bytes,6,rep,name=paths,proto3" json:"paths,omitempty"` // 接口白名单，来自该副本修订的引擎版本
+	Endpoints           []string               `protobuf:"bytes,3,rep,name=endpoints,proto3" json:"endpoints,omitempty"`                  // 对外服务的成员地址 host:port
+	EngineKey           string                 `protobuf:"bytes,4,opt,name=engine_key,json=engineKey,proto3" json:"engine_key,omitempty"` // 第一个对外成员的引擎密钥，给还不认识 engine_keys 的旧网关用
+	State               string                 `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`                          // ready、draining、benchmark（只接受压测请求）
+	Paths               []string               `protobuf:"bytes,6,rep,name=paths,proto3" json:"paths,omitempty"`                          // 接口白名单，来自该副本修订的引擎版本
 	Generation          int32                  `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
 	MaxSessions         int32                  `protobuf:"varint,8,opt,name=max_sessions,json=maxSessions,proto3" json:"max_sessions,omitempty"`                                                                                 // 实时会话上限，0 表示不限
 	DrainDeadlineUnixMs int64                  `protobuf:"varint,9,opt,name=drain_deadline_unix_ms,json=drainDeadlineUnixMs,proto3" json:"drain_deadline_unix_ms,omitempty"`                                                     // 排空的最后期限，到之前网关要给会话发关闭通知
 	AdapterModels       map[string]string      `protobuf:"bytes,10,rep,name=adapter_models,json=adapterModels,proto3" json:"adapter_models,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // 适配器名 → 请求里 model 应填的值
 	Metrics             *GwMetrics             `protobuf:"bytes,11,opt,name=metrics,proto3" json:"metrics,omitempty"`
 	VoiceApi            *GwVoiceApi            `protobuf:"bytes,12,opt,name=voice_api,json=voiceApi,proto3" json:"voice_api,omitempty"`
+	EngineKeys          []string               `protobuf:"bytes,13,rep,name=engine_keys,json=engineKeys,proto3" json:"engine_keys,omitempty"` // 引擎密钥，和 endpoints 一一对应：每个成员各有各的
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -3934,6 +3935,13 @@ func (x *GwReplica) GetMetrics() *GwMetrics {
 func (x *GwReplica) GetVoiceApi() *GwVoiceApi {
 	if x != nil {
 		return x.VoiceApi
+	}
+	return nil
+}
+
+func (x *GwReplica) GetEngineKeys() []string {
+	if x != nil {
+		return x.EngineKeys
 	}
 	return nil
 }
@@ -4572,7 +4580,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\aadapter\x18\x03 \x01(\tR\aadapter\"T\n" +
 	"\fGwDeployment\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
-	"\breplicas\x18\x03 \x03(\v2\x14.yaihub.v1.GwReplicaR\breplicas\"\x88\x04\n" +
+	"\breplicas\x18\x03 \x03(\v2\x14.yaihub.v1.GwReplicaR\breplicas\"\xa9\x04\n" +
 	"\tGwReplica\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05index\x18\x02 \x01(\x05R\x05index\x12\x1c\n" +
@@ -4589,7 +4597,9 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x0eadapter_models\x18\n" +
 	" \x03(\v2'.yaihub.v1.GwReplica.AdapterModelsEntryR\radapterModels\x12.\n" +
 	"\ametrics\x18\v \x01(\v2\x14.yaihub.v1.GwMetricsR\ametrics\x122\n" +
-	"\tvoice_api\x18\f \x01(\v2\x15.yaihub.v1.GwVoiceApiR\bvoiceApi\x1a@\n" +
+	"\tvoice_api\x18\f \x01(\v2\x15.yaihub.v1.GwVoiceApiR\bvoiceApi\x12\x1f\n" +
+	"\vengine_keys\x18\r \x03(\tR\n" +
+	"engineKeys\x1a@\n" +
 	"\x12AdapterModelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"S\n" +

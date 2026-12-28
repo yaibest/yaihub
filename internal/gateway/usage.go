@@ -26,7 +26,8 @@ const (
 	maxSpoolBytes  = 256 << 20
 	maxSpoolFiles  = 20000
 	maxUnacked     = 16
-	maxInMemory    = 200_000 // 磁盘写不进去时的上限
+	resendAfter    = 30 * time.Second // 控制面写库最多 15 秒，这么久还没确认就是没存下来
+	maxInMemory    = 200_000          // 磁盘写不进去时的上限
 	batchExtension = ".usage"
 )
 
@@ -34,7 +35,7 @@ const (
 type batchFile struct {
 	id   string
 	size int64
-	sent bool
+	sent time.Time // 零值表示还没发
 }
 
 // recorder 攒批、落盘、补发用量。控制面确认之后才删除，批次号不变，所以重复发送不会重复计数。
@@ -49,10 +50,11 @@ type recorder struct {
 	seq     int64
 	dropped int64
 	online  bool
+	now     func() time.Time
 }
 
 func newRecorder(dir string) (*recorder, error) {
-	r := &recorder{dir: dir, wake: make(chan struct{}, 1)}
+	r := &recorder{dir: dir, wake: make(chan struct{}, 1), now: time.Now}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -150,18 +152,18 @@ func (r *recorder) connected(on bool) {
 	defer r.mu.Unlock()
 	r.online = on
 	for _, f := range r.files {
-		f.sent = false
+		f.sent = time.Time{}
 	}
 }
 
-// next 取出下一批要发送的用量；未确认的批次够多时返回空。
+// next 取出下一批要发送的用量，包括发了很久还没确认的；等确认的批次够多时返回空。
 func (r *recorder) next() *pb.UsageBatch {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	unacked := 0
 	for i := 0; i < len(r.files); i++ {
 		f := r.files[i]
-		if f.sent {
+		if !f.sent.IsZero() && r.now().Sub(f.sent) < resendAfter {
 			if unacked++; unacked >= maxUnacked {
 				return nil
 			}
@@ -178,7 +180,7 @@ func (r *recorder) next() *pb.UsageBatch {
 			i--
 			continue
 		}
-		f.sent = true
+		f.sent = r.now()
 		return &out
 	}
 	return nil

@@ -359,7 +359,7 @@ message GwReplica {
   string id = 1;
   int32 index = 2;
   repeated string endpoints = 3;  // 对外服务的成员地址 host:port
-  string engine_key = 4;
+  string engine_key = 4;          // 第一个对外成员的引擎密钥，给还不认识 engine_keys 的旧网关用
   string state = 5;               // ready、draining、benchmark（只接受压测请求）
   repeated string paths = 6;      // 接口白名单，来自该副本修订的引擎版本
   int32 generation = 7;
@@ -368,6 +368,7 @@ message GwReplica {
   map<string, string> adapter_models = 10; // 适配器名 → 请求里 model 应填的值
   GwMetrics metrics = 11;
   GwVoiceApi voice_api = 12;
+  repeated string engine_keys = 13; // 引擎密钥，和 endpoints 一一对应：每个成员各有各的
 }
 // 引擎的指标名，来自引擎版本配置，供网关按负载选副本。
 message GwMetrics {

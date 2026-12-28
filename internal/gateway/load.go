@@ -42,9 +42,9 @@ func (p *Proxy) sampleLoad(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, metricsTimeout)
 	defer cancel()
 	type job struct {
-		id, key   string
-		endpoints []string
-		m         *pb.GwMetrics
+		id              string
+		endpoints, keys []string
+		m               *pb.GwMetrics
 	}
 	var jobs []job
 	wanted := p.cfg.Load().byLoad
@@ -52,7 +52,7 @@ func (p *Proxy) sampleLoad(ctx context.Context) {
 	for dep := range wanted {
 		for _, r := range p.bal.byDep[dep] {
 			if r.metrics != nil && !r.draining {
-				jobs = append(jobs, job{r.id, r.engineKey, r.endpoints, r.metrics})
+				jobs = append(jobs, job{r.id, r.endpoints, r.engineKeys, r.metrics})
 			}
 		}
 	}
@@ -61,8 +61,8 @@ func (p *Proxy) sampleLoad(ctx context.Context) {
 	for _, j := range jobs {
 		wg.Go(func() {
 			waiting, running := 0.0, 0.0
-			for _, addr := range j.endpoints {
-				w, r, err := p.readMetrics(ctx, addr, j.key, j.m)
+			for i, addr := range j.endpoints {
+				w, r, err := p.readMetrics(ctx, addr, j.keys[i], j.m)
 				if err != nil {
 					return // 保留旧值，过期后自动退回最少在途请求
 				}

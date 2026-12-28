@@ -231,8 +231,8 @@ func (p *Proxy) sweepVoices(ctx context.Context) {
 	p.bal.mu.Lock()
 	for _, r := range p.bal.replicas {
 		if r.voices != nil && !r.removed {
-			for _, a := range r.endpoints {
-				k := voiceSpot{a, r.engineKey}
+			for i, a := range r.endpoints {
+				k := voiceSpot{a, r.engineKeys[i]}
 				live[k] = true
 				jobs = append(jobs, job{k, r.voices})
 			}

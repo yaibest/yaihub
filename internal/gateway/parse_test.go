@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -56,6 +57,39 @@ func TestParseJSON(t *testing.T) {
 	p, _ := parseJSON([]byte(`{"model":"s","stream":true}`), false)
 	if p.addedUsage {
 		t.Error("不支持用量选项的接口不应改写")
+	}
+}
+
+// 引擎把 1、"true"、"yes" 也当成流式（vLLM v0.35.0 实测）。网关认不出来，就不会要求返回用量，token 限流和用量统计都会漏掉。
+func TestLooseStream(t *testing.T) {
+	for _, v := range []string{`1`, `1.0`, `"1"`, `"true"`, `"TRUE"`, `"yes"`, `"on"`, `"t"`, `"y"`} {
+		p, err := parseJSON([]byte(`{"model":"svc","stream":`+v+`}`), true)
+		if err != nil || !p.stream {
+			t.Errorf("%s 应该算流式：%v", v, err)
+			continue
+		}
+		if got := rendered(t, p, "dep"); got != `{"stream_options":{"include_usage":true},"model":"dep","stream":true}` {
+			t.Errorf("%s：%s", v, got)
+		}
+	}
+	for _, v := range []string{`false`, `null`, `0`, `0.0`, `"0"`, `"False"`, `"no"`, `"off"`, `"f"`, `"n"`} {
+		in := `{"model":"dep","stream":` + v + `}`
+		p, err := parseJSON([]byte(in), true)
+		if err != nil || p.stream || rendered(t, p, "dep") != in {
+			t.Errorf("%s 不该算流式，也不该改写：%v", v, err)
+		}
+	}
+	for _, v := range []string{`2`, `"x"`, `""`, `[]`, `{}`, `1e0`, `"\u0074rue"`} {
+		if _, err := parseJSON([]byte(`{"model":"svc","stream":`+v+`}`), true); err == nil {
+			t.Errorf("%s 看不懂，应该报错，不能当成非流式放过去", v)
+		}
+	}
+	for v, want := range map[string]bool{"true": true, "1": true, "yes": true, "on": true, "false": false, "": false} {
+		in, boundary := form(t, [][2]string{{"model", "svc"}, {"stream", v}}, nil)
+		p, err := parseForm(strings.NewReader(in), boundary, t.TempDir(), new(config).checkField)
+		if err != nil || p.stream != want {
+			t.Errorf("表单里的 %q：%v", v, err)
+		}
 	}
 }
 
@@ -229,5 +263,42 @@ func TestRecorder(t *testing.T) {
 	r2.ack(b.BatchId)
 	if r3, _ := newRecorder(dir); r3.next() != nil {
 		t.Fatal("确认后应删除")
+	}
+}
+
+// 控制面没存下来的批次不会有确认，过一会儿要再发一次。以前只有重新连接才重发，没确认的攒满 16 批，用量就再也报不上去。
+func TestUnackedUsageIsResent(t *testing.T) {
+	r, err := newRecorder(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	r.now = func() time.Time { return now }
+	r.connected(true)
+	for range maxUnacked + 1 {
+		r.add(&pb.RequestRecord{KeyId: "k"})
+		r.flush(true)
+	}
+	sent := map[string]bool{}
+	for b := r.next(); b != nil; b = r.next() {
+		sent[b.BatchId] = true
+	}
+	if len(sent) != maxUnacked {
+		t.Fatalf("一次最多发 %d 批没确认的，实际 %d", maxUnacked, len(sent))
+	}
+	now = now.Add(resendAfter - time.Second)
+	if r.next() != nil {
+		t.Fatal("还在等确认，不该重发")
+	}
+	now = now.Add(2 * time.Second)
+	for range maxUnacked {
+		if b := r.next(); b == nil || !sent[b.BatchId] {
+			t.Fatalf("没有重发没确认的批次：%v", b)
+		} else {
+			r.ack(b.BatchId)
+		}
+	}
+	if b := r.next(); b == nil || sent[b.BatchId] {
+		t.Fatalf("前面的确认后，应该轮到最后一批：%v", b)
 	}
 }

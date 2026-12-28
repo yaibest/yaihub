@@ -152,7 +152,12 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 			found = true
 			edits = append(edits, edit{at: m.value, kind: m.name})
 		case "stream":
-			p.stream = string(v) == "true"
+			if p.stream, err = looseBool(string(v)); err != nil {
+				return nil, err
+			}
+			if p.stream && string(v) != "true" {
+				edits = append(edits, edit{at: m.value, text: "true"})
+			}
 		case "n":
 			p.images = count(strings.Trim(string(v), `"`))
 		case "voice", "previous_response_id":
@@ -215,6 +220,18 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 		return bytes.NewReader(out), int64(len(out))
 	}
 	return p, nil
+}
+
+// looseBool 读 stream 的值。引擎也接受 1、"true"、"yes" 这类写法，认法和它们一样：
+// 网关当成非流式、引擎却当成流式时，拿不到用量，限流和统计都会漏掉。
+func looseBool(s string) (bool, error) {
+	switch strings.ToLower(strings.Trim(s, `"`)) {
+	case "true", "1", "1.0", "yes", "on", "y", "t":
+		return true, nil
+	case "false", "0", "0.0", "no", "off", "n", "f", "null":
+		return false, nil
+	}
+	return false, errors.New("stream 应为 true 或 false")
 }
 
 // count 读出要生成几张。写错了由引擎报错，这里按 1 张算。
@@ -384,8 +401,10 @@ func parseForm(r io.Reader, boundary, dir string, check func(name string, v []by
 		}
 		if name == "n" {
 			p.images = count(string(v))
-		} else {
-			p.stream = strings.EqualFold(string(v), "true") || string(v) == "1"
+		} else if len(v) > 0 { // 空的等于没填
+			if p.stream, err = looseBool(string(v)); err != nil {
+				return nil, err
+			}
 		}
 		if _, err := w.Write(v); err != nil {
 			return nil, err

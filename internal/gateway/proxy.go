@@ -983,7 +983,7 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out, Images: x.images,
 		Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码
 	}
-	if !x.firstByte.IsZero() {
+	if stream && !x.firstByte.IsZero() { // 非流式请求生成完才有第一个字节，那是总时间，不是首 token
 		rec.TtftMs = ms(x.firstByte.Sub(x.start))
 	}
 	if x.lease != nil {
