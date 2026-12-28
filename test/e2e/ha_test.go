@@ -32,11 +32,12 @@ func term(url string) (n uint64) {
 }
 
 // allOnline 在切换期间接口报错时返回假，不让测试失败。
+// allOnline 判断两台节点是不是都连着。控制面刚恢复时，还没重连的节点也显示在线，所以要看心跳。
 func allOnline() bool {
 	var ns []api.Node
 	code, b, err := call("GET", "/nodes", nil)
 	return err == nil && code == 200 && json.Unmarshal(b, &ns) == nil && len(ns) == 2 &&
-		!slices.ContainsFunc(ns, func(n api.Node) bool { return n.State != api.NodeOnline })
+		!slices.ContainsFunc(ns, func(n api.Node) bool { return n.State != api.NodeOnline || time.Since(n.LastSeen) > 12*time.Second })
 }
 
 // 停掉主控制面，30 秒内备用接管；再切换数据库。推理全程不中断。对应 G2 关口。

@@ -69,7 +69,7 @@ func newCluster(t testing.TB, edit func(*Config)) *cluster {
 	}
 	c.gw = "http://" + gln.Addr().String()
 	_ = gln.Close()
-	cfg := Config{DataDir: c.dir, DatabaseURL: testdb.URL(t), PublicURL: "https://" + c.addr, GatewayURL: c.gw, Tick: 100 * time.Millisecond}
+	cfg := Config{DataDir: c.dir, DatabaseURL: testdb.URL(t), PublicURL: "https://" + c.addr, GatewayURL: c.gw, Tick: 100 * time.Millisecond, ReconnectGrace: 2 * time.Second}
 	if edit != nil {
 		edit(&cfg)
 	}
@@ -200,6 +200,7 @@ func (c *cluster) node(cfg simnode.Config) *simnode.Node {
 	var tok api.NodeToken
 	c.admin.ok("POST", "/node-tokens", nil, &tok)
 	cfg.Server, cfg.Fingerprint, cfg.Token = c.addr, c.s.ca.Fingerprint(), tok.Token
+	cfg.Heartbeat = min(3*time.Second, c.s.cfg.LostAfter*5/14) // 判失联的时间调短时，心跳按真实的比例跟着变密
 	n, err := simnode.Join(context.Background(), cfg)
 	if err != nil {
 		c.t.Fatal(err)

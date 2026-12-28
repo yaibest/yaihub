@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/store"
 )
 
@@ -21,14 +20,9 @@ func (s *Server) loadWorld(ctx context.Context, q store.Querier) (*World, error)
 	if err != nil {
 		return nil, err
 	}
-	began := s.startedAt()
 	for i := range nodes {
 		n := &nodes[i]
 		n.LastSeen = s.nodes.lastSeen(n.Name, n.LastSeen)
-		// 控制面刚启动时节点还没来得及重连，不能立刻判失联。
-		if n.State != api.NodeLost && (n.LastSeen == nil || n.LastSeen.Before(began)) {
-			n.LastSeen = &began
-		}
 		w.Nodes[n.Name] = n
 	}
 	if err := attachPools(ctx, q, slices.Collect(maps.Values(w.Nodes))...); err != nil {

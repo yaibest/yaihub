@@ -59,7 +59,8 @@ func (s *Server) reconcile(ctx context.Context) error {
 		if w, err = s.loadWorld(ctx, tx); err != nil {
 			return err
 		}
-		p := &Planner{W: w, LostAfter: s.cfg.LostAfter}
+		p := &Planner{W: w, LostAfter: s.cfg.LostAfter, Grace: s.cfg.ReconnectGrace}
+		p.Since, p.Events = s.watch.trust(w, s.cfg.LostAfter)
 		p.Run()
 		events = p.Events
 		if _, err = saveWorld(ctx, tx, w); err != nil {

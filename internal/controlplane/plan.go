@@ -33,6 +33,8 @@ type PlanEvent struct {
 type Planner struct {
 	W         *World
 	LostAfter time.Duration
+	Since     time.Time     // 控制面从这时起能正常收到消息：刚启动、停住过、断过网都会重新算
+	Grace     time.Duration // 从 Since 起还没有消息的节点，等这么久再判失联
 	Events    []PlanEvent
 }
 
@@ -71,6 +73,14 @@ func (p *Planner) Run() {
 	p.reap()
 }
 
+// silent 判断该不该算失联。控制面刚启动或刚恢复时，还没重连上的节点多等一会儿。
+func (p *Planner) silent(n *Node) bool {
+	if n.LastSeen == nil || n.LastSeen.Before(p.Since) {
+		return p.W.Now.Sub(p.Since) > p.Grace
+	}
+	return p.W.Now.Sub(*n.LastSeen) > p.LostAfter
+}
+
 // nodes 判断节点失联。
 func (p *Planner) nodes() {
 	wait := defaultMigrateAfter
@@ -81,7 +91,7 @@ func (p *Planner) nodes() {
 		n := p.W.Nodes[name]
 		fresh := n.LastSeen != nil && p.W.Now.Sub(*n.LastSeen) <= p.LostAfter
 		switch {
-		case !fresh && n.State != api.NodeLost:
+		case n.State != api.NodeLost && p.silent(n):
 			now := p.W.Now
 			at := now.Add(wait)
 			n.State, n.LostAt, n.MigrateAfter, n.dirty = api.NodeLost, &now, &at, true

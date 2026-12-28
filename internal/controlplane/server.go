@@ -54,7 +54,9 @@ type Config struct {
 	// 下面几项用于测试，零值表示默认。
 	Tick      time.Duration
 	LostAfter time.Duration
-	Hub       *http.Client // 访问模型源
+	// ReconnectGrace 是控制面刚启动或刚恢复时，给还没重连上的节点多久。
+	ReconnectGrace time.Duration
+	Hub            *http.Client // 访问模型源
 
 	// VoiceStore 是音色的存放位置，空表示数据目录；格式见 objstore.Open。
 	VoiceStore string
@@ -82,6 +84,7 @@ type Server struct {
 	logins   *loginGuard
 	kick     chan struct{}
 	lead     atomic.Pointer[leadership]
+	watch    watch
 	epoch    atomic.Uint64
 
 	playgroundKey string
@@ -106,6 +109,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	if cfg.LostAfter == 0 {
 		cfg.LostAfter = defaultLostAfter
+	}
+	if cfg.ReconnectGrace == 0 {
+		cfg.ReconnectGrace = defaultReconnectGrace
 	}
 	if cfg.AdvertiseURL == "" {
 		cfg.AdvertiseURL = cfg.PublicURL
@@ -318,7 +324,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tc *tls.Config) err
 		BaseContext: func(net.Listener) context.Context { return ctx }, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug)}
 	var wg sync.WaitGroup
 	// 调和、清理、告警、指标都由主实例做。
-	jobs := []func(context.Context){s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop}
+	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop}
 	wg.Go(func() { s.leaderLoop(ctx, jobs) })
 	wg.Go(func() { s.presenceLoop(ctx) })
 	go func() {

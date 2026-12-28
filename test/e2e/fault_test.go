@@ -75,6 +75,30 @@ func TestFaultControlPlaneDown(t *testing.T) {
 	}
 }
 
+// 控制面停住（虚拟机暂停、主机卡死）又恢复：不能因为自己没收到心跳，就把好好的节点判成失联。
+func TestFaultControlPlaneFrozen(t *testing.T) {
+	a := deploy(t, "cp-frozen", 2, 1, "")
+	start := time.Now().Add(-time.Second)
+	box := project + "-server-1"
+	t.Cleanup(func() { _, _ = docker("unpause", box) })
+	a.during(func() {
+		for range 2 {
+			if out, err := docker("pause", box); err != nil {
+				t.Fatal(out)
+			}
+			time.Sleep(40 * time.Second)
+			if out, err := docker("unpause", box); err != nil {
+				t.Fatal(out)
+			}
+			eventually(t, 60*time.Second, "节点都在线", allOnline)
+			time.Sleep(5 * time.Second)
+		}
+	})
+	if event(t, "NodeLost", start) {
+		t.Error("误判了节点失联")
+	}
+}
+
 // 设备插件卡住：节点代理继续工作并产生事件，已有副本不受影响；恢复后有恢复事件。
 func TestFaultPluginHang(t *testing.T) {
 	a := deploy(t, "plugin-hang", 1, 1, "")
