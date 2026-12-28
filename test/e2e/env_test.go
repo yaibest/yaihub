@@ -319,19 +319,29 @@ func (a *app) chat() error {
 }
 
 func (a *app) ask(body string) error {
+	_, err := a.send(body)
+	return err
+}
+
+// who 发一个请求，返回由哪个部署处理。
+func (a *app) who() (string, error) {
+	return a.send(`{"model":"` + a.name + `","messages":[{"role":"user","content":"hi"}]}`)
+}
+
+func (a *app) send(body string) (string, error) {
 	req, _ := http.NewRequest("POST", gateway+"/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+a.key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("%d %s", resp.StatusCode, b)
+		return "", fmt.Errorf("%d %s", resp.StatusCode, b)
 	}
-	return err
+	return resp.Header.Get("X-Yaihub-Target"), err
 }
 
 // during 在 f 执行期间持续发请求，返回总数；有一个失败就算测试失败。
