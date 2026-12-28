@@ -116,7 +116,7 @@
 | 1A-M4 | 进行中 | README 已写 | 对比结论和 U1–U6 实测数据为空 |
 | 1A-N1 | 进行中 | 步骤和 2026-12-24 的真机记录见 [易用性测试](../dev/usability-tests.md#记录) | 由没用过的人实测；真拔网线；只有新版引擎支持的模型 |
 | 1A-N2 | 完成 | `make faults`：KillAgent、ControlPlaneDown、DiskFull、PluginHang、DockerRestart、CardDrop、EngineHang、NodeLost 全部通过；请求零失败，NodeLost 在 15.4 秒判定失联 | 用的是假引擎、假设备 |
-| 1A-N3 | 搁置 | — | 需要连续 72 小时的环境 |
+| 1A-N3 | 进行中 | 三轮 17 分钟的试跑，见 [长稳测试](#长稳测试)；正式的 72 小时在 67 上跑 | 72 小时的结果；用的是假引擎、假设备 |
 | 1A-N4 | 完成 | `TestScale`（规模超过 20 节点、160 卡、100 副本，见 1B-14） | — |
 | 1A-N5 | 待开始 | — | 等项目负责人确认 |
 
@@ -191,6 +191,22 @@
 | 2-I2 | 完成 | 识别能不能看图 → `TestVision`、`TestVisionOnService`；体验页选图、拖入、缩小，调用代码 → 控制台测试和浏览器实测，生成的 curl 真的跑过。真机：4090 D 上部署 Qwen3-VL-2B-Instruct-FP8，形状和颜色回答正确，并发 6 路 18 次全部成功。**显存**：用“均衡”档原样部署 Qwen3.5-0.8B，不限制图片大小，推荐 5.5 GiB，峰值 5.86 GiB，低估约 6%；12 张不同的 1600 万像素图片（每张 16384 token）、并发 4 路，全部答对 → `TestRecommendTiers` | Qwen3-VL-2B 那次限制了图片大小：默认大小约需 7 GiB，机器放不下，只看了启动日志。8B 没有测 |
 | 2-I3 | 完成 | 真机（5070 Ti，和别人的程序共享一张卡，Qwen3-TTS-12Hz-0.6B）：<br>**整段**：wav、mp3 都正常返回<br>**流式**：首块 52–101 毫秒<br>**音色**：第一次使用时自动注册，副本重启后不用任何操作就能再用<br>**压测**：并发 1、2、4 共 60 个请求，0 出错，实时率中位数 0.36–0.37<br>**显存**：推荐至少 4.7 GiB，实际 4.4 GiB<br>过程中改了内置的 vLLM-Omni 配置，见 [S-04](../spikes/s04-engines.md#vllm-omni-v0340) → `TestOmniStageBudget`、`TestEngineStatsMissing`、`TestGatewayMetricsOptional`、`TestWeightSize`、`TestDiagnose` | 压测工具和副本在同一台机器，每档 20 秒，数字只作参考；没有人听过克隆的声音像不像；没有测整卡独占和其他语音模型 |
 | 2-I4 | 完成 | 搜索、推荐、部署、限额、用量、压测的提示 → `TestImageGeneration`；估算 → `TestRecommendImage`、`TestWeightSize`；限额退回、两个网关共享、表单里的地址 → `TestImages`、`TestImageLimitShared`、`TestImageFormAddress`；重复的权重不下载 → `TestSelectFiles`；引擎配置和配方 → `TestImageEngine`；界面 → `playground.test.tsx`、`easy.test.tsx`、`phase2.test.tsx`。真机（RTX 3090，浏览器和 API）：<br>**FLUX.2-klein-4B**：按推荐部署，下载 14.9 GiB（跳过重复的 7.2 GiB），3 分半就绪；体验页文生图 2.6 秒，改图 5.3 秒，图片下载下来能打开；合并两张参考图成功；估算 19.9 GiB，实际 19.5 GiB<br>**Z-Image-Turbo**：一张卡放不下，在界面上按推荐部署，生成部分自动放到内存；估算 13.6 GiB，实际 14.5 GiB<br>**限额**：上限 5 张，要 3 张成功，再要 3 张返回 429，写错尺寸的不占名额，再要 2 张成功<br>**安全**：参考图写内网地址返回 400；对话接口不放行<br>**用量**：张数和请求对得上；界面给的 curl 和 Python 例子（OpenAI 官方客户端）能跑 | 经平台没有测多张卡、量化和 Hugging Face 来源 |
+
+## 长稳测试
+
+做法和通过的标准见 [长稳测试](../dev/soak.md)。在 67 上跑，用假引擎，不占显卡。
+
+| 轮次 | 时长 | 结果 |
+|---|---|---|
+| 试跑 1，2026-12-28 | 17 分钟，20 次故障 | **没通过**，发现第一个问题 |
+| 试跑 2，2026-12-28 | 17 分钟，20 次故障 | 通过，但看记录发现了第二个问题。之后把标准收紧：有的故障期间，一个请求都不能失败 |
+| 试跑 3，2026-12-28 | 17 分钟，21 次故障 | 通过。3.2 万个请求；不该影响推理的 12 次故障，期间没有一个请求失败，也没有误判失联；不在故障期间的失败是 0 |
+| 正式 | 72 小时 | 进行中 |
+
+发现的两个问题都会影响线上，都已修好：
+
+- **数据库重启后，网关再也收不到新配置**（PR #12）。控制面丢掉主实例身份时，网关的连接没有真正断开。网关看着还连着，但新密钥一直 401，副本列表也不再更新，直到网关或控制面重启。现在连接会马上断开重连。测试：`TestGatewayAfterReelection`。
+- **控制面停住过，恢复后误判全部节点失联**（PR #13）。网关跟着摘掉全部副本，4 个请求报 503。现在给节点时间重连，见 [02](../design/02-architecture.md#故障处理)。测试：`TestControlPlaneStallKeepsServing`、`TestNodeLossTiming`、`TestFaultControlPlaneFrozen`。
 
 ## 压测逐条
 

@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -38,6 +39,7 @@ var (
 	serverPort  = env("YAIHUB_E2E_SERVER_PORT", "28180")
 	gatewayPort = env("YAIHUB_E2E_GATEWAY_PORT", "28100")
 	subnet      = env("YAIHUB_E2E_SUBNET", "10.213.78")
+	cards       = env("YAIHUB_E2E_CARDS", "4") // 每个节点模拟几张卡
 	first       = "https://127.0.0.1:" + serverPort
 	second      = "https://127.0.0.1:28181" // 只有高可用环境里有
 	gateway     = "http://127.0.0.1:" + gatewayPort
@@ -63,7 +65,7 @@ func run(m *testing.M) int {
 		_ = os.Setenv("COMPOSE_FILE", "compose.yaml:compose.ha.yaml")
 		_ = os.Setenv("SERVER2_PORT", "28181")
 	}
-	envs := append(os.Environ(), "PROJECT="+project, "SERVER_PORT="+serverPort, "GATEWAY_PORT="+gatewayPort, "SUBNET="+subnet)
+	envs := append(os.Environ(), "PROJECT="+project, "SERVER_PORT="+serverPort, "GATEWAY_PORT="+gatewayPort, "SUBNET="+subnet, "GPUS="+cards)
 	script := func(arg string) error {
 		c := exec.Command("./env.sh", arg)
 		c.Env = envs
@@ -119,7 +121,7 @@ func setup() error {
 	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		var ns []api.Node
 		if _, b, err := call("GET", "/nodes", nil); err == nil && json.Unmarshal(b, &ns) == nil && len(ns) == 2 &&
-			!slices.ContainsFunc(ns, func(n api.Node) bool { return n.State != api.NodeOnline || len(n.Devices) != 4 }) {
+			!slices.ContainsFunc(ns, func(n api.Node) bool { return n.State != api.NodeOnline || strconv.Itoa(len(n.Devices)) != cards }) {
 			return nil
 		}
 	}
@@ -210,7 +212,7 @@ func sh(t *testing.T, node, script string) string {
 // gpus 改写节点上假设备插件的配置，下一次采集立即生效。
 func gpus(t *testing.T, node, extra string) {
 	t.Helper()
-	sh(t, node, `echo '{"vendor":"fake","count":4`+extra+`}' > /var/lib/yaihub/fake.tmp && mv /var/lib/yaihub/fake.tmp /var/lib/yaihub/fake.json`)
+	sh(t, node, `echo '{"vendor":"fake","count":`+cards+extra+`}' > /var/lib/yaihub/fake.tmp && mv /var/lib/yaihub/fake.tmp /var/lib/yaihub/fake.json`)
 }
 
 type app struct {

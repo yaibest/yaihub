@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# 长稳测试时叠加：限制资源。测试机上还有别的业务，就算真有泄漏也不能拖垮它们。
+services:
+  postgres: { mem_limit: 2g, cpus: 2 }
+  server: { mem_limit: 2g, cpus: 2 }
+  gateway: { mem_limit: 2g, cpus: 2 }
+  node1: { mem_limit: 6g, cpus: 4 }
+  node2: { mem_limit: 6g, cpus: 4 }

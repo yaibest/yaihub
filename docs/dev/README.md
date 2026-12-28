@@ -36,6 +36,7 @@ make images && make dev
 | `go test -tags integration -timeout 30m -parallel 4 ./internal/node` | 真实的节点代理，在 dind 里 |
 | `make e2e` | 整套系统，从 YAML 到推理请求 |
 | `make faults` | 故障注入 |
+| `make soak` | 72 小时长稳，见 [长稳测试](soak.md) |
 | `YAIHUB_SCALE=large go test ./internal/controlplane -run Scale` | 模拟 200 个节点 |
 | `test/perf/gateway` | 网关延迟，方法见 [S-05](../spikes/s05-gateway-baseline.md) |
 | `tools/scan.sh` | 物料清单和漏洞扫描 |
