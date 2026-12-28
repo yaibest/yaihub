@@ -4,7 +4,8 @@
 
 - 引擎版本只是数据：一份 YAML 描述“用哪个镜像、需要什么硬件、怎么启动、怎么判断就绪、怎么读指标”。
 - 平台不认识模型，只认识引擎版本。
-- 内置引擎版本放在仓库的 `catalog/engines/` 目录里，随安装包分发，离线也能用。控制面可以从远程地址刷新目录，但必须是签名过的目录，默认关闭，刷新内容经人确认后才生效。用户随时可以新增自己的引擎版本，或者在部署时直接改镜像标签。
+- 内置引擎版本放在仓库的 `catalog/engines/` 目录里，随安装包分发，离线也能用。用户随时可以新增自己的引擎版本，或者在部署时直接改镜像标签。
+- 目录不用等平台发版就能更新，见 [更新目录](#更新目录)。
 
 ## 引擎版本格式
 
@@ -14,6 +15,7 @@ engine: vllm                       # 所属引擎
 title: vLLM                        # 界面上的名字和说明（可选）
 description: 通用大语言模型引擎
 name: v0.35.0                      # 版本名，只是名字，平台不拿它比较大小
+version: 0.35.0                    # 引擎的版本号（可选），只用来判断够不够新，能不能跑官方配方要求的模型
 image: vllm/vllm-openai:v0.35.0    # 换版本通常只改这一行；创建修订时解析并固定为摘要
 command: []                        # 覆盖镜像入口（可选），vllm 镜像入口已是 vllm serve
 
@@ -38,6 +40,9 @@ multi_node:                        # 跨节点成员的额外参数（第 2 阶�
   all: ["--nnodes={{nnodes}}", "--node-rank={{node_rank}}", "--master-addr={{master_addr}}", "--master-port={{dist_port}}"]
   non_leader: [--headless]         # 非 0 号成员追加
   serve_from: leader               # 哪些成员对外提供推理接口：leader（0 号）或 all
+  dp:                              # 只按数据并行拆到多台时，改用这一组（可选）
+    all: ["--data-parallel-size-local={{local_dp}}", "--data-parallel-address={{master_addr}}", "--data-parallel-start-rank={{start_rank}}", --data-parallel-hybrid-lb]
+    serve_from: all                # 每台机器各自对外服务
 
 aliases:                           # 合并参数时视为同一个参数
   --tensor-parallel-size: [-tp]
@@ -49,6 +54,14 @@ params:                            # 控制台参数表单的字段（可选）�
     flag: --max-model-len
     type: tokens                   # tokens、int、float、bool、enum、text
     suggest: [auto, "8192", "32768"]
+    sized: true                    # 取值由卡决定：用官方命令部署时，由平台重新算，不照抄
+
+import:                            # 怎样认出这个引擎的启动命令（可选）
+  commands: [vllm serve]
+  model: [--model]
+  code_args: [--tool-parser-plugin, --middleware, --worker-cls]   # 会加载别的代码，要用户勾选信任；示例没有列全
+  ignore_args: [--allowed-local-media-path]   # 官方命令里要去掉的参数
+  ignore_env: [VLLM_USE_RUST_FRONTEND]        # 官方命令里要去掉的环境变量：会改变下面声明的指标和接口
 
 remote_code_args: [--trust-remote-code]  # 部署打开 trustRemoteCode 时追加（可选）
 
@@ -124,6 +137,7 @@ voices:                            # 引擎的音色接口（可选）；不写�
 | `{{tp}}` `{{pp}}` `{{dp}}` | 并行布局里的张量、流水线、数据并行度 |
 | `{{device_count}}` | 这个成员分到的设备数 |
 | `{{nnodes}}` `{{node_rank}}` | 副本的成员数和本成员的编号 |
+| `{{local_dp}}` `{{start_rank}}` | 按数据并行拆开时，本成员负责几份、从第几份开始 |
 | `{{master_addr}}` `{{dist_port}}` | 0 号成员的地址和分配给这个副本的分布式通信端口 |
 | `{{memory_fraction}}` | 显存预算减去额外显存，再除以设备总显存，保留两位小数 |
 | `{{memory_fraction_free}}` | 显存预算减去额外显存，再除以启动前空闲的显存，保留两位小数；SGLang 的 `--mem-fraction-static` 这样算 |
@@ -142,7 +156,7 @@ voices:                            # 引擎的音色接口（可选）；不写�
 
 ### 参数表单
 
-`import` 描述怎样认出这个引擎的启动命令，用于 [从命令导入](15-easy-deploy.md#从命令导入)；不写时只能按镜像名认。
+`import` 描述怎样认出这个引擎的启动命令，用于 [从命令导入](15-easy-deploy.md#从命令导入) 和 [官方配方](15-easy-deploy.md#6-官方配方和命令直接部署)；不写时只能按镜像名认。其中 `code_args`、`ignore_args`、`ignore_env` 只管从命令和官方配方带来的内容；用户自己写在 `args` 里的，照旧原样透传。
 
 `params` 描述控制台表单里有哪些常用参数。表单只是 `args` 的另一种显示，存下来的仍是 `args`，设计见 [15](15-easy-deploy.md#4-参数表单和预设)。
 
@@ -157,6 +171,7 @@ voices:                            # 引擎的音色接口（可选）；不写�
 | `min`、`max` | 建议范围，超出只提示 |
 | `inverted` | 只用于 `bool`：参数的含义和 `key` 相反，例如用 `--disable-x` 表示 `x` |
 | `portable` | 默认 `true`。含义和别的引擎不完全相同的写 `false`，换引擎时不带过去 |
+| `sized` | 取值由卡决定的写 `true`，例如上下文长度、并发、单批 token 数、显存占比。`layout_args`、`memory_budget_args` 里的参数不用标，一律由平台算 |
 
 ### LoRA 适配器
 
@@ -196,6 +211,19 @@ extras:
 - 指标可以只映射一部分。没有 `running` 和 `generated_tokens` 就不做卡死检测；没有 `waiting` 和 `running`，网关按在途请求数选副本；控制台里显示“—”。
 - vLLM 跨节点时 `--master-port` 默认 29501，数据并行默认 29500；同一台机器上有多个副本时必须用 `{{dist_port}}` 覆盖，否则会冲突。
 
+## 更新目录
+
+草案（2026-12-28），等项目负责人确认。现在远程刷新只更新引擎版本，模型配方、诊断规则、压测工具都要等平台发版。
+
+| 内容 | 从哪里更新 | 怎么保证可信 |
+|---|---|---|
+| 引擎版本、内置的模型配方、诊断规则、压测工具 | 项目发布的目录，一个签名过的文件 | 验签，默认关闭；列出改了什么，管理员确认后才生效 |
+| [官方配方](15-easy-deploy.md#从哪里取) | 引擎项目的网站，每天一次 | 不验签，所以只当作建议：每次部署都要人确认，也影响不了已有的部署 |
+
+- 没有外网时，两种都能用 `yaihub catalog import <文件>` 导入。
+- 已有的部署保存了自己的快照，更新目录不影响它们。
+- 目录里有新的引擎版本时，在引擎页提示，不自动下载镜像。
+
 ## 模型识别（只提示，不拦截）
 
 创建部署时，控制面读取模型的 `config.json` 等元数据，得到：
@@ -211,7 +239,7 @@ extras:
 
 副本失败时，节点代理读取容器的日志，按规则归类，保存最多 200 行：最后一段，加上最早一处报错的前后文。引擎有多个进程时，根因在最早的报错里，后面多是其他进程跟着退出。
 
-规则也是数据，放在 `catalog/diagnosis/`，可以不发版更新。
+规则也是数据，放在 `catalog/diagnosis/`，更新办法见 [更新目录](#更新目录)。
 
 | 归类 | 典型日志特征 | 给用户的建议 |
 |---|---|---|
