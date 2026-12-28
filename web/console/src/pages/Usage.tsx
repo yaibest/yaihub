@@ -2,10 +2,10 @@
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { api, apiPage, download } from '../api/client.ts'
-import { useServices } from '../api/hooks.ts'
+import { useCurrency, useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { UsageGroup, UsageRow } from '../api/types.ts'
-import { axis, dateTime, num, percent } from '../lib/format.ts'
+import { axis, dateTime, money, num, percent } from '../lib/format.ts'
 import { useCan } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
 import { byService, byTime, sumUsage, usageName, type UsageSum } from '../lib/usage.ts'
@@ -85,6 +85,7 @@ export function UsagePage() {
 }
 
 function Overview({ rows, total, unit }: { rows: readonly UsageRow[]; total: UsageSum; unit: string }) {
+  const currency = useCurrency()
   return (
     <>
       <Metrics>
@@ -92,24 +93,27 @@ function Overview({ rows, total, unit }: { rows: readonly UsageRow[]; total: Usa
         <Metric label="输入 token" value={axis(total.inputTokens)} unit="个" foot={total.cachedTokens ? `缓存命中 ${percent(total.cachedTokens / total.inputTokens)}` : undefined} />
         <Metric label="输出 token" value={axis(total.outputTokens)} unit="个" foot={total.reasoningTokens ? `推理占 ${percent(total.reasoningTokens / total.outputTokens)}` : undefined} />
         {total.images > 0 && <Metric label="生成图片" value={num(total.images)} unit="张" />}
+        {total.cost > 0 && <Metric label="成本" value={money(total.cost)} unit={currency} foot="按请求当时的单价" />}
         <Metric label="错误率" value={percent(total.requests ? total.errors / total.requests : 0, 2)} />
       </Metrics>
       <LineChart title="请求数" unit={`次，${unit}`} lines={byService(rows).slice(0, 5).map((s) => ({ name: s.name, points: byTime(s.rows, (r) => r.requests) }))} />
       <LineChart title="token" unit={unit} lines={[{ name: '输入', points: byTime(rows, (r) => r.inputTokens) }, { name: '输出', points: byTime(rows, (r) => r.outputTokens) }]} />
       {total.images > 0 && <LineChart title="生成图片" unit={`张，${unit}`} lines={[{ name: '图片', points: byTime(rows, (r) => r.images ?? 0) }]} />}
+      {total.cost > 0 && <LineChart title="成本" unit={`${currency}，${unit}`} lines={byService(rows.filter((r) => r.cost)).slice(0, 5).map((s) => ({ name: s.name, points: byTime(s.rows, (r) => r.cost ?? 0) }))} />}
     </>
   )
 }
 
 /** 一段时间里各用了多少，用得多的在前面。all 是这段时间一共用了多少，用来算占比。 */
 function Totals({ items, count, by, all, searching }: { items: readonly UsageRow[]; count: number; by: UsageGroup; all: UsageSum; searching: boolean }) {
+  const currency = useCurrency()
   const first = items[0]
   if (!first) {
     if (by !== 'endUser') return <Empty>这段时间没有请求</Empty>
     return <Empty>{searching ? '这段时间没有这个最终用户的请求' : <>还没有记录。先在<a href={href('keys')}>API 密钥</a>里编辑一把密钥，打开“统计最终用户”。</>}</Empty>
   }
-  const has = (column: 'cachedTokens' | 'reasoningTokens' | 'images') => items.some((r) => r[column])
-  const [cached, reasoning, images] = [has('cachedTokens'), has('reasoningTokens'), has('images')]
+  const has = (column: 'cachedTokens' | 'reasoningTokens' | 'images' | 'cost') => items.some((r) => r[column])
+  const [cached, reasoning, images, cost] = [has('cachedTokens'), has('reasoningTokens'), has('images'), has('cost')]
   const tokens = all.inputTokens + all.outputTokens
   const share = (r: UsageRow) => (tokens ? (r.inputTokens + r.outputTokens) / tokens : r.requests / Math.max(1, all.requests))
   const shares = by !== 'endUser' // 最终用户按整天记，和上面的总数对不上
@@ -123,7 +127,7 @@ function Totals({ items, count, by, all, searching }: { items: readonly UsageRow
       )}
       <div className="data-table">
         <table>
-          <thead><tr><th>{GROUPS[by]}</th><th className="num">请求</th>{shares && <th>{tokens ? 'token 占比' : '请求占比'}</th>}<th className="num">输入 token</th>{cached && <th className="num">缓存命中</th>}<th className="num">输出 token</th>{reasoning && <th className="num">其中推理</th>}{images && <th className="num">图片</th>}<th className="num">错误</th></tr></thead>
+          <thead><tr><th>{GROUPS[by]}</th><th className="num">请求</th>{shares && <th>{tokens ? 'token 占比' : '请求占比'}</th>}<th className="num">输入 token</th>{cached && <th className="num">缓存命中</th>}<th className="num">输出 token</th>{reasoning && <th className="num">其中推理</th>}{images && <th className="num">图片</th>}{cost && <th className="num">成本（{currency}）</th>}<th className="num">错误</th></tr></thead>
           <tbody>
             {items.map((r) => {
               const name = usageName(r, by)
@@ -137,6 +141,7 @@ function Totals({ items, count, by, all, searching }: { items: readonly UsageRow
                   <td className="num">{num(r.outputTokens)}</td>
                   {reasoning && <td className="num">{r.reasoningTokens ? num(r.reasoningTokens) : <span className="muted">—</span>}</td>}
                   {images && <td className="num">{num(r.images ?? 0)}</td>}
+                  {cost && <td className="num">{r.cost ? money(r.cost) : <span className="muted">—</span>}</td>}
                   <td className="num">{num(r.errors)}</td>
                 </tr>
               )

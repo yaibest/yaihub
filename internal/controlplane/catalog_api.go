@@ -235,6 +235,9 @@ func checkService(ctx context.Context, q store.Querier, name string, sp *api.Ser
 	if total == 0 {
 		return invalid("至少一个部署的分流权重要大于 0")
 	}
+	if err := checkPrice(sp.Price); err != nil {
+		return err
+	}
 	for k, v := range map[string]string{"streamIdleTimeout": sp.StreamIdleTimeout, "requestTimeout": sp.RequestTimeout} {
 		if v != "" {
 			if d, err := time.ParseDuration(v); err != nil || d < time.Second {
@@ -400,7 +403,7 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 		}
 		x.RequestsPerMinute, x.TtftP95 = s.metrics.serviceRecent(v.Name)
 		if plainUser(ctx) != nil { // 使用者看不到它由哪些部署提供
-			x = api.Service{Name: x.Name, Project: x.Project, Version: x.Version, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{}}, State: x.State, Kind: x.Kind, Vision: x.Vision, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
+			x = api.Service{Name: x.Name, Project: x.Project, Version: x.Version, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{}, Price: v.Spec.Price}, State: x.State, Kind: x.Kind, Vision: x.Vision, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
 		}
 		out = append(out, x)
 	}

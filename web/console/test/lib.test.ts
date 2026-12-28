@@ -160,7 +160,7 @@ describe('其他', () => {
   })
   it('用量相加，没有的列算 0；请求多的服务排前面', () => {
     const row = { time: '2026-01-01T00:00:00Z', service: 's', requests: 2, inputTokens: 3, outputTokens: 4, images: 5, errors: 1 }
-    expect(sumUsage([row, { ...row, cachedTokens: 2 }])).toEqual({ requests: 4, inputTokens: 6, cachedTokens: 2, outputTokens: 8, reasoningTokens: 0, images: 10, errors: 2 })
+    expect(sumUsage([row, { ...row, cachedTokens: 2 }])).toEqual({ requests: 4, inputTokens: 6, cachedTokens: 2, outputTokens: 8, reasoningTokens: 0, images: 10, cost: 0, errors: 2 })
     expect(byService([row, { ...row, service: 'busy', requests: 9 }, row]).map((s) => [s.name, s.rows.length])).toEqual([['busy', 1], ['s', 2]])
   })
   it('汇总表里空的那一行写明是什么', () => {

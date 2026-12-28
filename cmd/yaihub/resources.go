@@ -363,6 +363,36 @@ func init() {
 		return s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, nil)
 	})})
 
+	var price api.ServicePrice
+	var none bool
+	register(command{"service price", "名称 [--input 元 --output 元]", "看或改服务的单价，用来算内部成本；只影响以后的请求", remote(1, 1, func(f *flag.FlagSet) {
+		price = api.ServicePrice{}
+		f.Float64Var(&price.Input, "input", 0, "每百万输入 token 多少钱")
+		f.Func("cached-input", "每百万命中缓存的输入 token 多少钱；默认和 --input 一样", func(s string) error {
+			v, err := strconv.ParseFloat(s, 64)
+			price.CachedInput = &v
+			return err
+		})
+		f.Float64Var(&price.Output, "output", 0, "每百万输出 token 多少钱")
+		f.Float64Var(&price.Image, "image", 0, "每张图片多少钱")
+		f.BoolVar(&none, "none", false, "去掉单价，不再算成本")
+	}, func(ctx context.Context, s *session, p []string) error {
+		var v api.Service
+		if err := s.call(ctx, "GET", "/services/"+esc(p[0]), nil, &v); err != nil {
+			return err
+		}
+		if set := price != (api.ServicePrice{}); set || none {
+			if v.Spec.Price = nil; !none {
+				v.Spec.Price = &price
+			}
+			if err := s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, &v); err != nil {
+				return err
+			}
+		}
+		fmt.Println(priceText(v.Spec.Price))
+		return nil
+	})})
+
 	register(command{"service rm", "名称", "删除服务，不影响部署", remote(1, 1, nil, func(ctx context.Context, s *session, p []string) error {
 		return s.call(ctx, "DELETE", "/services/"+esc(p[0]), nil, nil)
 	})})

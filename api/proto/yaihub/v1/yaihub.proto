@@ -320,6 +320,7 @@ message RequestRecord {
   int64 reasoning_tokens = 18;    // 输出里用于推理的，引擎给了才有
   string end_user = 19;           // 最终用户，密钥打开了统计才有；空表示请求里没有写
   bool by_end_user = 20;          // 密钥打开了最终用户统计
+  int64 cost = 21;                // 按当时的单价算出的成本，货币的十亿分之一；服务没填单价时是 0
 }
 message GatewayStats {
   int64 snapshot_version = 1;
@@ -370,6 +371,7 @@ message QuotaAmount {
   int64 tokens = 1;
   int64 requests = 2;
   int64 images = 3;
+  int64 cost = 4;                 // 货币的十亿分之一
 }
 // 一个额度对象用了多少。规则见设计 17“只有一本账”。
 message QuotaUsed {
@@ -391,6 +393,7 @@ message GwQuota {
   int64 tokens = 2;
   int64 requests = 3;
   int64 images = 4;
+  int64 cost = 5;                 // 货币的十亿分之一
 }
 // 控制面每 10 秒告诉网关一次。网关据此发现自己“连着但收不到新配置”，断开重连。
 message SnapshotStatus {
@@ -417,6 +420,7 @@ message GatewaySnapshot {
   string time_zone = 16;          // 额度的一天从哪里的 0 点开始，IANA 名字
   int32 gateways_away = 17;       // 断开了、又没有正常退出的网关，限流和额度要替它们留一份
   bytes end_user_key = 18;        // 算最终用户的哈希用的密钥，由主密钥推出，不会变
+  string currency = 19;           // 写在成本后面的货币
 }
 // 项目的上限，0 表示不限。
 message GwProject {
@@ -443,6 +447,14 @@ message GwService {
   int64 created_unix = 5;
   string routing = 6;             // 空或 least_inflight、least_load
   string project = 7;
+  GwPrice price = 8;              // 没填单价时为空
+}
+// 单价：前三项按每百万 token，图片按张。
+message GwPrice {
+  double input = 1;
+  double cached_input = 2;        // 没有单独填时和 input 一样
+  double output = 3;
+  double image = 4;
 }
 message GwTarget {
   string deployment = 1;

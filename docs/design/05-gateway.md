@@ -119,4 +119,5 @@
 - 失败的和慢的请求另有一条能按编号查的记录，见 [19](19-observability.md#3-请求记录访问日志追踪)。
 - Anthropic 接口的输入 token 数包含缓存命中和写入的部分。
 - 密钥打开了统计的，另按最终用户记一份，从哪里取、怎么存见 [17](17-distribution.md#5-看得更细的用量)。
-- 成本，以及怎么和 LiteLLM、new-api 对接，见 [17](17-distribution.md#5-看得更细的用量)（还没实现）。
+- 服务填了单价的，成本由网关算好，和这份用量一起存，见 [17](17-distribution.md#5-看得更细的用量)。
+- 怎么和 LiteLLM、new-api 对接，见 [17](17-distribution.md#7-对接-litellm-和-new-api)（还没实现）。

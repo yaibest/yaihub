@@ -150,7 +150,7 @@ describe('管理员', () => {
     expect(await keys.findByText('控制台体验 · zhang')).toBeTruthy()
     expect(row(keys, '客服系统')).toBeTruthy()
     await choose(user, screen.getByLabelText('使用人'), 'lin')
-    await waitFor(() => expect(calls.at(-1)?.path).toContain('user=lin'))
+    await waitFor(() => expect(calls.filter((c) => c.path.startsWith('/usage?')).at(-1)?.path).toContain('user=lin'))
     await waitFor(async () => expect((await panel('谁用得多')).queryByText('客服系统')).toBeNull())
     unmount()
     openApp('admin', '#/requests?user=lin')

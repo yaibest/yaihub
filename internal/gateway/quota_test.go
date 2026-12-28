@@ -239,6 +239,59 @@ func TestQuotaImages(t *testing.T) { // 2-L3
 	draw(1, 429, "已用完")
 }
 
+// 成本按请求当时的单价算；额度用完后，只停填了单价的服务。
+func TestQuotaCost(t *testing.T) { // 2-L5
+	g := quotaRig(t, nil, nil, &pb.GwQuota{Cost: wire.ToCost(0.01), Monthly: true})
+	status := http.StatusOK
+	h := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if strings.Contains(r.URL.Path, "images") {
+			_, _ = io.WriteString(w, `{"data":[{"b64_json":"AAAA"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":100,"prompt_tokens_details":{"cached_tokens":600}}}`)
+	}))
+	g.replica("dep", h)
+	g.snap.Services = append(g.snap.Services, &pb.GwService{Name: "free", Project: "red", Targets: g.snap.Services[0].Targets})
+	g.snap.Currency = "CNY"
+	price := func(p *pb.GwPrice) { g.snap.Services[0].Price = p; g.p.Apply(g.snap) }
+	cost := func(path, body string, want int, money float64) {
+		t.Helper()
+		s, b, _ := g.do("POST", path, body)
+		if s != want {
+			t.Fatalf("%d %s", s, b)
+		}
+		if r := g.last(); r.Cost != wire.ToCost(money) {
+			t.Errorf("成本 %d，应为 %f", r.Cost, money)
+		}
+	}
+	const chat, svc, free = "/v1/chat/completions", `{"model":"svc","messages":[]}`, `{"model":"free","messages":[]}`
+	cost(chat, svc, 200, 0) // 还没填单价
+	price(&pb.GwPrice{Input: 2, CachedInput: 0.5, Output: 8})
+	cost(chat, svc, 200, 400*2e-6+600*0.5e-6+100*8e-6) // 0.0019
+	cost(chat, free, 200, 0)
+	price(&pb.GwPrice{Input: 0.001, CachedInput: 0.001}) // 改价只影响以后的
+	cost(chat, svc, 200, 1e-6)
+	price(&pb.GwPrice{Image: 0.003})
+	cost("/v1/images/generations", `{"model":"svc","prompt":"a cat","n":2}`, 200, 0.006)
+	status = http.StatusBadRequest
+	cost(chat, svc, 400, 0)
+	status = http.StatusOK
+	if n := g.p.quotas.own["project/red"][today(g.p.quotas)][wire.InCost]; n != wire.ToCost(0.0019+1e-6+0.006) {
+		t.Errorf("一共记了 %d", n)
+	}
+	cost("/v1/images/generations", `{"model":"svc","prompt":"a cat","n":1}`, 200, 0.003) // 还剩 0.002，够不够要花完才知道
+	n := g.count()
+	if s, b := g.chat(); s != 429 || code(b) != "insufficient_quota" || !strings.Contains(b, "项目 red 这个月的成本额度 0.01 CNY 已用完") {
+		t.Errorf("%d %s", s, b)
+	}
+	if g.count() != n {
+		t.Error("平台拒绝的不算用量")
+	}
+	cost(chat, free, 200, 0)
+}
+
 // 哪些算、哪些不算，见设计 17 的表。
 func TestWhatCounts(t *testing.T) { // 2-L3
 	prompt := `{"model":"svc","messages":[{"role":"user","content":"` + strings.Repeat("a", 4000) + `"}]`

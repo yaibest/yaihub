@@ -63,11 +63,12 @@ type quotaRow struct {
 	Tokens   int64     `db:"tokens"`
 	Requests int64     `db:"requests"`
 	Images   int64     `db:"images"`
+	Cost     int64     `db:"cost"`
 }
 
 // put 计入数据库里的一行；不是现在这个周期的不管。同一个周期里已用量只会变大，小的是晚读到的旧数。
 func (u quotaUse) put(r *quotaRow) quotaUse {
-	n := wire.Amounts{r.Tokens, r.Requests, r.Images}
+	n := wire.Amounts{r.Tokens, r.Requests, r.Images, r.Cost}
 	switch start := r.Start.Format(time.DateOnly); {
 	case r.Period == "day" && start == u.day:
 		u.today = u.today.Max(n)
@@ -107,6 +108,7 @@ type ledger struct {
 
 	mu      sync.Mutex
 	zone    *time.Location
+	money   string                 // 写在成本后面的货币
 	quotas  map[string]*pb.GwQuota // 项目、密钥，和单独定过额度的人
 	people  map[string]*pb.GwQuota // 项目 → 每个人的默认额度
 	used    map[string]quotaUse
@@ -189,7 +191,7 @@ func (l *ledger) limit(snap *pb.GatewaySnapshot) (moved bool) {
 		l.clear()
 		l.hurry()
 	}
-	l.ready, l.quotas, l.people, l.zone = true, quotas, people, zone
+	l.ready, l.quotas, l.people, l.zone, l.money = true, quotas, people, zone, wire.Currency(snap.Currency)
 	return moved
 }
 
@@ -528,14 +530,16 @@ func (l *ledger) near() []quotaAlert {
 		}
 		for i := range limit {
 			mark := fmt.Sprintf("%s %d %d", period, i, limit[i])
-			if limit[i] <= 0 || used[i]*100 < limit[i]*quotaWarn || l.alerted[k+" "+mark] {
+			part := float64(used[i]) / float64(max(1, limit[i])) * 100 // 成本的数很大，先乘会溢出
+			if limit[i] <= 0 || part < quotaWarn || l.alerted[k+" "+mark] {
 				continue
 			}
 			l.alerted[k+" "+mark] = true
 			next := wire.NextPeriod(time.Now().In(l.zone), q.GetMonthly()).Format("2006-01-02 15:04")
-			text := fmt.Sprintf("%s的%s已经用了 %d%%（%d / %d），%s 重新开始算", wire.PeriodName(q.GetMonthly()), wire.AmountNames[i], used[i]*100/limit[i], used[i], limit[i], next)
+			most := wire.AmountText(i, limit[i], l.money)
+			text := fmt.Sprintf("%s的%s已经用了 %d%%（%s / %s），%s 重新开始算", wire.PeriodName(q.GetMonthly()), wire.AmountNames[i], int(part), strings.TrimSuffix(wire.AmountText(i, used[i], l.money), " "+l.money), most, next)
 			if used[i] >= limit[i] {
-				text = fmt.Sprintf("%s的%s %d 已经用完，新的请求会被拒绝，%s 恢复", wire.PeriodName(q.GetMonthly()), wire.AmountNames[i], limit[i], next)
+				text = fmt.Sprintf("%s的%s %s 已经用完，新的请求会被拒绝，%s 恢复", wire.PeriodName(q.GetMonthly()), wire.AmountNames[i], most, next)
 			}
 			out = append(out, quotaAlert{k, mark, text})
 		}
@@ -594,7 +598,7 @@ func charges(rs []*pb.RequestRecord, at func(*pb.RequestRecord) time.Time, zone 
 	}
 	out := make([]quotaRow, 0, len(sums))
 	for k, n := range sums {
-		out = append(out, quotaRow{k.subject, k.period, k.start, n[wire.InTokens], n[wire.InRequests], n[wire.InImages]})
+		out = append(out, quotaRow{k.subject, k.period, k.start, n[wire.InTokens], n[wire.InRequests], n[wire.InImages], n[wire.InCost]})
 	}
 	slices.SortFunc(out, func(a, b quotaRow) int {
 		return strings.Compare(a.Start.Format(time.DateOnly)+a.Period+a.Subject, b.Start.Format(time.DateOnly)+b.Period+b.Subject)
@@ -605,10 +609,10 @@ func charges(rs []*pb.RequestRecord, at func(*pb.RequestRecord) time.Time, zone 
 // queueCharges 把一批用量加到账上，执行完以后 out 里是最新的已用量。
 func queueCharges(b *pgx.Batch, rows []quotaRow, out *[]quotaRow) {
 	for _, r := range rows {
-		b.Queue(`INSERT INTO quota_usage AS t (period, start, subject, tokens, requests, images) VALUES ($1,$2,$3,$4,$5,$6)
-			ON CONFLICT (start, period, subject) DO UPDATE SET tokens=t.tokens+excluded.tokens, requests=t.requests+excluded.requests, images=t.images+excluded.images RETURNING tokens, requests, images`,
-			r.Period, r.Start, r.Subject, r.Tokens, r.Requests, r.Images).QueryRow(func(row pgx.Row) error {
-			if err := row.Scan(&r.Tokens, &r.Requests, &r.Images); err != nil {
+		b.Queue(`INSERT INTO quota_usage AS t (period, start, subject, tokens, requests, images, cost) VALUES ($1,$2,$3,$4,$5,$6,$7)
+			ON CONFLICT (start, period, subject) DO UPDATE SET tokens=t.tokens+excluded.tokens, requests=t.requests+excluded.requests, images=t.images+excluded.images, cost=t.cost+excluded.cost RETURNING tokens, requests, images, cost`,
+			r.Period, r.Start, r.Subject, r.Tokens, r.Requests, r.Images, r.Cost).QueryRow(func(row pgx.Row) error {
+			if err := row.Scan(&r.Tokens, &r.Requests, &r.Images, &r.Cost); err != nil {
 				return err
 			}
 			*out = append(*out, r)
@@ -623,11 +627,11 @@ func rebuildLedger(ctx context.Context, tx pgx.Tx, zone string) error {
 		return err
 	}
 	_, err := tx.Exec(ctx, `WITH u AS (
-			SELECT (minute AT TIME ZONE $1)::date AS day, input_tokens+output_tokens AS tokens, requests-errors AS requests, images,
+			SELECT (minute AT TIME ZONE $1)::date AS day, input_tokens+output_tokens AS tokens, requests-errors AS requests, images, cost,
 				array_remove(ARRAY[CASE WHEN project<>'' THEN 'project/'||project END, CASE WHEN project<>'' AND person<>'' THEN 'person/'||project||'/'||person END,
 					CASE WHEN key_id<>'' AND key_id NOT LIKE 'playground/%' THEN 'key/'||key_id END], NULL) AS subjects
 			FROM usage_minutes WHERE minute>now()-interval '33 days')
-		INSERT INTO quota_usage (period, start, subject, tokens, requests, images)
-			SELECT p, date_trunc(p, day)::date, s, sum(tokens), sum(requests), sum(images) FROM u, unnest(subjects) s, unnest(ARRAY['day', 'month']) p GROUP BY 1, 2, 3`, zone)
+		INSERT INTO quota_usage (period, start, subject, tokens, requests, images, cost)
+			SELECT p, date_trunc(p, day)::date, s, sum(tokens), sum(requests), sum(images), sum(cost) FROM u, unnest(subjects) s, unnest(ARRAY['day', 'month']) p GROUP BY 1, 2, 3`, zone)
 	return err
 }

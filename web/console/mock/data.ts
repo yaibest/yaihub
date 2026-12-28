@@ -265,7 +265,7 @@ export function createState(now = Date.now()): MockState {
     levels: [level(1, 120, 0.7, true, 'ramp'), level(8, 210, 4.9, true, 'ramp'), level(32, 480, 15.2, true, 'ramp'), level(64, 930, 22.8, true, 'verify'), level(96, 2400, 24.1, false, 'refine')], safeLevel: 3,
     capacity: { concurrency: 64, requestRate: 22.8, outputTokenRate: 5837, tokenRate: 29184 }, bottleneck: { kind: 'memory', title: '显存（KV 缓存）', suggestion: 'KV 缓存先用满。增加每副本的卡数，或减小上下文长度。' }, profileId: `p-${id}`, command: 'guidellm benchmark --rate-type concurrent --rate 64 …', ...extra,
   })
-  const service = (name: string, kind: string, targets: Service['spec']['targets'], rpm: number, state: Service['state'] = 'available', readyReplicas = 2, vision?: boolean): Service => ({ name, vision, project: ['asr', 'tts'].includes(kind) ? 'speech' : 'default', version: 2, spec: { targets }, state, readyReplicas, kind, balancing: '最少在途请求', requestsPerMinute: rpm, ttftP95: kind === 'chat' ? 312 : undefined, createdAt: at(86400 * 20) })
+  const service = (name: string, kind: string, targets: Service['spec']['targets'], rpm: number, state: Service['state'] = 'available', readyReplicas = 2, vision?: boolean, price?: Service['spec']['price']): Service => ({ name, vision, project: ['asr', 'tts'].includes(kind) ? 'speech' : 'default', version: 2, spec: { targets, price }, state, readyReplicas, kind, balancing: '最少在途请求', requestsPerMinute: rpm, ttftP95: kind === 'chat' ? 312 : undefined, createdAt: at(86400 * 20) })
   return {
     users: [
       { name: 'admin', role: 'admin', password: 'yaihub123', createdAt: at(86400 * 40), lastLoginAt: at(300) },
@@ -284,12 +284,12 @@ export function createState(now = Date.now()): MockState {
     ],
     nodes, deployments, replicas, revisions, models, engines, versions,
     services: [
-      service('qwen4', 'chat', [{ deployment: 'qwen4-35b-a3b', weight: 100 }], 412, 'available', 2, true),
+      service('qwen4', 'chat', [{ deployment: 'qwen4-35b-a3b', weight: 100 }], 412, 'available', 2, true, { input: 2, cachedInput: 0.5, output: 8 }),
       service('chat-default', 'chat', [{ deployment: 'qwen4-35b-a3b', weight: 90 }, { deployment: 'qwen3.8-27b', weight: 10 }], 1260, 'available', 4),
       service('glm-5.3-flash', 'chat', [{ deployment: 'glm-5.3-flash', weight: 100 }], 88, 'partial', 1),
       service('asr', 'asr', [{ deployment: 'qwen3-asr-1.7b', weight: 100 }], 96),
       service('tts', 'tts', [{ deployment: 'qwen3-tts-1.7b', weight: 100 }], 41, 'available', 1),
-      service('image', 'image', [{ deployment: 'flux.2-klein-4b', weight: 100 }], 6, 'available', 1),
+      service('image', 'image', [{ deployment: 'flux.2-klein-4b', weight: 100 }], 6, 'available', 1, undefined, { image: 0.06 }),
       service('embed', 'embedding', [{ deployment: 'qwen3-embedding-8b', weight: 100 }], 730, 'available', 1),
       service('deepseek', 'chat', [{ deployment: 'deepseek-r1', weight: 100 }], 0, 'unavailable', 0, false),
     ],
@@ -321,7 +321,7 @@ export function createState(now = Date.now()): MockState {
     ],
     people: { 'default/zhang': { used: 9_120_000 }, 'default/lin': { used: 17_300_000 }, 'default/mei': { used: 41_000_000, quota: { period: 'month', tokens: 80_000_000 } } },
     projects: [
-      { name: 'default', version: 1, selfService: true, description: '默认项目', deviceQuota: 0, pools: [], quota: { period: 'month', tokens: 500_000_000, images: 2000 }, quotaUsed: { tokens: 212_400_000, requests: 81_204, images: 1720, resetsAt }, personQuota: { period: 'month', tokens: 20_000_000 }, createdAt: at(86400 * 40) },
+      { name: 'default', version: 1, selfService: true, description: '默认项目', deviceQuota: 0, pools: [], quota: { period: 'month', tokens: 500_000_000, images: 2000, cost: 1200 }, quotaUsed: { tokens: 212_400_000, requests: 81_204, images: 1720, cost: 486.3, resetsAt }, personQuota: { period: 'month', tokens: 20_000_000 }, createdAt: at(86400 * 40) },
       { name: 'speech', version: 3, selfService: true, description: '语音业务', deviceQuota: 5, pools: ['default', 'prod'], limits: { rpm: 6000, maxSessions: 200 }, createdAt: at(86400 * 20) },
     ],
     pools: [

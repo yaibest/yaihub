@@ -13,6 +13,8 @@ export const useEngines = () => useQuery('engines', () => api('get', '/engines')
 export const usePresets = () => useQuery('presets', () => api('get', '/presets'), 0)
 export const useSecrets = () => useQuery('secrets', () => api('get', '/secrets'), 0)
 export const useSettings = () => useQuery('settings', () => api('get', '/settings'), 0)
+/** 成本后面写的货币。平台不换算，只是一个标签。 */
+export const useCurrency = (): string => useSettings().data?.currency || '元'
 export const useProjects = () => useQuery('projects', () => api('get', '/projects'), 30_000)
 export const usePools = () => useQuery('pools', () => api('get', '/pools'), 30_000)
 export const useVoices = () => useQuery('voices', () => api('get', '/voices'), 30_000)

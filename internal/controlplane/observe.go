@@ -286,7 +286,7 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 	for _, r := range in.Records {
 		at := when(r)
 		if failed(r.Status) { // 没有成功的不算 token 和图片，和额度一致
-			r.InputTokens, r.OutputTokens, r.CachedTokens, r.ReasoningTokens, r.Images = 0, 0, 0, 0, 0
+			r.InputTokens, r.OutputTokens, r.CachedTokens, r.ReasoningTokens, r.Images, r.Cost = 0, 0, 0, 0, 0, 0
 		}
 		users.add(at.In(zone), r)
 		k := key{at.Unix() / 60, r.KeyId, r.Service, r.Project, r.Deployment}
@@ -342,12 +342,12 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 		})
 		for _, k := range order {
 			a := sums[k]
-			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images, project, person, target, cached_tokens, reasoning_tokens) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images, project, person, target, cached_tokens, reasoning_tokens, cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 				ON CONFLICT (minute, key_id, service, project, target) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, output_tokens=t.output_tokens+excluded.output_tokens, errors=t.errors+excluded.errors, images=t.images+excluded.images,
-				cached_tokens=t.cached_tokens+excluded.cached_tokens, reasoning_tokens=t.reasoning_tokens+excluded.reasoning_tokens,
+				cached_tokens=t.cached_tokens+excluded.cached_tokens, reasoning_tokens=t.reasoning_tokens+excluded.reasoning_tokens, cost=t.cost+excluded.cost,
 				ttft_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.ttft_hist, excluded.ttft_hist) WITH ORDINALITY AS u(a,b,i)),
 				latency_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.latency_hist, excluded.latency_hist) WITH ORDINALITY AS u(a,b,i))`,
-				time.Unix(k.minute*60, 0), k.id, k.service, a.requests, a.in, a.out, a.errors, a.ttft[:], a.latency[:], a.images, k.project, a.person, k.target, a.cached, a.reasoning)
+				time.Unix(k.minute*60, 0), k.id, k.service, a.requests, a.in, a.out, a.errors, a.ttft[:], a.latency[:], a.images, k.project, a.person, k.target, a.cached, a.reasoning, a.cost)
 			if a.last.After(used[k.id]) {
 				used[k.id] = a.last
 			}

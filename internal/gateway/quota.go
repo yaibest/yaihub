@@ -72,6 +72,7 @@ type quotaBook struct {
 
 	mu    sync.Mutex
 	zone  *time.Location
+	money string    // 写在成本后面的货币
 	heard time.Time // 最近一次听到控制面报已用量，零值表示断开了
 	used  map[string]*pb.QuotaUsed
 	own   spending
@@ -121,10 +122,10 @@ func (b *quotaBook) save() {
 	}
 }
 
-func (b *quotaBook) setZone(name string) {
+func (b *quotaBook) setUnits(zone, currency string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.zone = wire.Zone(name)
+	b.zone, b.money = wire.Zone(zone), wire.Currency(currency)
 }
 
 // add 记下一个刚完成、还没报上去的请求。
@@ -250,7 +251,7 @@ func (b *quotaBook) left(l *layer, limit amounts, today string, f fleet, online 
 func (b *quotaBook) exhausted(l *layer, kind int, limit, left, want, held int64, now time.Time, online bool) *apiError {
 	monthly := l.quota.GetMonthly()
 	period, reset := wire.PeriodName(monthly), wire.NextPeriod(now.In(b.zone), monthly)
-	text := fmt.Sprintf("%s%s的%s %d 已用完", l.title, period, wire.AmountNames[kind], limit)
+	text := fmt.Sprintf("%s%s的%s %s 已用完", l.title, period, wire.AmountNames[kind], wire.AmountText(kind, limit, b.money))
 	if kind == wire.InImages && left > 0 {
 		text = fmt.Sprintf("%s%s的%s %d 只剩 %d 张，这次要生成 %d 张", l.title, period, wire.AmountNames[kind], limit, left, want)
 	}
@@ -258,7 +259,7 @@ func (b *quotaBook) exhausted(l *layer, kind int, limit, left, want, held int64,
 	case !online:
 		text += "（网关暂时联系不上控制面，只能用剩余额度里自己的那一份）"
 	case held > 0:
-		text += fmt.Sprintf("（有网关断开了，替它留着 %d）", held)
+		text += fmt.Sprintf("（有网关断开了，替它留着 %s）", wire.AmountText(kind, held, b.money))
 	}
 	return &apiError{status: http.StatusTooManyRequests, typ: "insufficient_quota", code: "insufficient_quota", final: true,
 		text: fmt.Sprintf("%s。%s（%s）恢复；急用请%s", text, reset.Format("2006-01-02 15:04"), b.zone, l.ask)}

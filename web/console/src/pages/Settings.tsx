@@ -48,6 +48,7 @@ function Platform({ current, reload }: TabProps) {
     gatewaySources: fromLines(base.gatewaySources),
     mediaDomains: fromLines(base.mediaDomains),
     timeZone: base.timeZone ?? '',
+    currency: base.currency ?? '',
     migrateAfterSeconds: String(base.migrateAfterSeconds ?? ''),
     maxParallelDownloads: String(base.maxParallelDownloads ?? ''),
     auditRetentionDays: String(base.auditRetentionDays ?? ''),
@@ -73,6 +74,7 @@ function Platform({ current, reload }: TabProps) {
     gatewaySources: toLines(f.gatewaySources),
     mediaDomains: toLines(f.mediaDomains),
     timeZone: f.timeZone.trim() || undefined,
+    currency: f.currency.trim() || undefined,
     migrateAfterSeconds: int(f.migrateAfterSeconds),
     maxParallelDownloads: int(f.maxParallelDownloads),
     auditRetentionDays: int(f.auditRetentionDays),
@@ -95,11 +97,12 @@ function Platform({ current, reload }: TabProps) {
         <Field label="允许请求里的图片、视频、音频来自哪些域名（每行一个）" hint="留空时，调用方要把文件转成 base64 放进请求。填了以后，引擎会去这些域名下载，请只填信任的。"><Textarea disabled={!allowed} value={f.mediaDomains} placeholder="img.example.com" onChange={(e) => setF({ ...f, mediaDomains: e.target.value })} /></Field>
         <Gateways />
       </FormSection>
-      <FormSection title="额度与用量" note="额度在项目、成员和密钥上分别定，这里只定一天从几点开始。">
+      <FormSection title="额度与用量" note="额度在项目、成员和密钥上分别定，单价在服务上定。">
         <Field label="时区" hint="额度的一天和一个月、用量按天汇总，都从这个时区的零点开始。改了以后，这个月已经用掉的会按新的重新算。">
           <Input list="time-zones" autoComplete="off" disabled={!allowed} placeholder="Asia/Shanghai" value={f.timeZone} onChange={(e) => setF({ ...f, timeZone: e.target.value })} />
         </Field>
         <datalist id="time-zones">{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z} />)}</datalist>
+        {input('货币', 'currency', '元', 'text', '写在单价和成本后面，最长 8 个字。只是一个标签，改了不会换算以前的数字。')}
       </FormSection>
       <FormSection title="故障与下载" note="留空时使用输入框里灰色的默认值，下同。">
         <div className="grid2">

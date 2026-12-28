@@ -2,12 +2,13 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
-import { useDeployments, useServices } from '../api/hooks.ts'
+import { useCurrency, useDeployments, useServices } from '../api/hooks.ts'
 import { refreshAll } from '../api/query.ts'
 import type { Deployment, Service } from '../api/types.ts'
 import { NAME_RULE } from '../lib/deploymentForm.ts'
 import { kindLabel, num } from '../lib/format.ts'
 import { useCan } from '../lib/permissions.ts'
+import { fromPriceForm, priceText, toPriceForm, type PriceForm } from '../lib/price.ts'
 import { href } from '../lib/router.ts'
 import { curlFor, pythonFor, useGatewayUrl } from '../lib/snippets.ts'
 import { Btn, Code, Empty, Load, MenuItem, Note, PageHead, RowMenu, seriesClass } from '../ui/basic.tsx'
@@ -31,9 +32,10 @@ export function ServicesPage() {
   const services = useServices()
   const deployments = useDeployments().data ?? []
   const platform = useCan('platform.read') // 使用者看不到服务由哪些部署提供
+  const currency = useCurrency()
   const { many, filter } = useProjectScope()
   const match = useSearch()
-  const [open, setOpen] = useState<{ edit?: Service; code?: Service; create?: boolean }>({})
+  const [open, setOpen] = useState<{ edit?: Service; price?: Service; code?: Service; create?: boolean }>({})
   const close = () => setOpen({})
   const colorOf = (name: string) => deployments.find((d) => d.name === name)?.color
   const remove = async (s: Service) => {
@@ -56,11 +58,12 @@ export function ServicesPage() {
           <ListTable items={filter(items).filter((s) => match(s.name, ...s.spec.targets.map((t) => t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : platform ? '还没有服务。新建部署时会顺带创建一个。' : '你的项目里还没有服务'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th>{platform && <th>分流到</th>}<th>状态</th>{platform && <><th className="num">请求/分钟</th><th className="num">P95 首 token</th></>}<th className="actions"><span className="sr-only">操作</span></th></tr>}>
             {(s) => {
               const share = shares(s.spec.targets.map((t) => t.weight))
+              const price = priceText(s.spec.price, currency)
               return (
                 <tr key={s.name}>
                   <td><code className="strong nowrap">{s.name}</code></td>
                   {many && <td className="small">{s.project}</td>}
-                  <td><span className="tag">{kindLabel(s.kind)}</span>{s.vision && <span className="tag ml-1.5">能看图</span>}</td>
+                  <td><span className="tag">{kindLabel(s.kind)}</span>{s.vision && <span className="tag ml-1.5">能看图</span>}{price && <div className="small muted mt-1">{price}</div>}</td>
                   {platform && <td>
                     <div className="bars mb-1.5 w-44" aria-hidden>
                       {s.spec.targets.map((t, i) => <span key={targetKey(t.deployment, t.adapter)} className={seriesClass(colorOf(t.deployment))} style={{ width: `${share[i]}%` }} />)}
@@ -78,6 +81,7 @@ export function ServicesPage() {
                   <td className="actions">
                     <RowMenu name={s.name}>
                       {platform && <MenuItem need="service.write" onClick={() => setOpen({ edit: s })}>调整分流</MenuItem>}
+                      {platform && <MenuItem need="service.write" onClick={() => setOpen({ price: s })}>单价</MenuItem>}
                       <MenuItem onClick={() => setOpen({ code: s })}>调用代码</MenuItem>
                       <MenuItem to={`${href('playground')}?service=${encodeURIComponent(s.name)}`}>体验</MenuItem>
                       {platform && <MenuItem danger need="service.write" onClick={() => remove(s)}>删除</MenuItem>}
@@ -90,6 +94,7 @@ export function ServicesPage() {
         )}
       </Load>
       {open.code && <SnippetDialog service={open.code} onClose={close} />}
+      {open.price && <PriceDialog service={open.price} onClose={close} />}
       {(open.create || open.edit) && <ServiceDialog service={open.edit} deployments={deployments} onClose={close} />}
     </>
   )
@@ -104,6 +109,35 @@ export function SnippetDialog({ service, onClose }: { service: Service; onClose:
       <h3 className="subhead">curl</h3><div className="mt"><Code text={curlFor(gateway, service.name, service.kind, input)} /></div>
       <h3 className="subhead">Python</h3><div className="mt"><Code text={pythonFor(gateway, service.name, service.kind, input)} /></div>
       <ModalFoot><Btn onClick={onClose}>关闭</Btn></ModalFoot>
+    </Modal>
+  )
+}
+
+/** 单价：用来算内部成本，都空着就不算。 */
+function PriceDialog({ service, onClose }: { service: Service; onClose: () => void }) {
+  const currency = useCurrency()
+  const [form, setForm] = useState(() => toPriceForm(service.spec.price))
+  const price = service.spec.price
+  const tokens = service.kind !== 'image' || Boolean(price?.input || price?.cachedInput || price?.output)
+  const image = service.kind === 'image' || Boolean(price?.image)
+  const input = (key: keyof PriceForm, label: string, placeholder = '不算', hint?: string) => (
+    <Field label={`${label}（${currency}）`} hint={hint}><Input type="number" min={0} max={100_000} step="any" placeholder={placeholder} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></Field>
+  )
+  const save = async () => {
+    const body = { name: service.name, version: service.version, project: service.project, spec: { ...service.spec, price: fromPriceForm(form) } }
+    if (await act(() => api('put', '/services/{name}', { path: { name: service.name }, body }), '单价已保存，几秒内生效', () => { refreshAll(); onClose() })) onClose()
+  }
+  return (
+    <Modal title={<>单价：<code>{service.name}</code></>} onClose={onClose}>
+      <p className="hint">用来在用量里算内部成本，也能按成本定额度。每个请求按当时的单价算好存下，改了只影响以后的。都空着就不算成本。</p>
+      <div className="grid2">
+        {tokens && input('input', '每百万输入 token')}
+        {tokens && input('cachedInput', '每百万命中缓存的输入 token', form.input || '和输入一样')}
+        {tokens && input('output', '每百万输出 token')}
+        {image && input('image', '每张图片')}
+      </div>
+      {(service.kind === 'asr' || service.kind === 'tts') && <Note>语音服务要引擎报告了 token 数，才算得出成本。在用量里看得到它有没有 token 数。</Note>}
+      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="service.write" onClick={save}>保存</Btn></ModalFoot>
     </Modal>
   )
 }

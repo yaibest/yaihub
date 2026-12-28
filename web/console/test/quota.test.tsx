@@ -20,13 +20,14 @@ const project = (name: string) => mock.state.projects.find((p) => p.name === nam
 
 describe('额度的写法', () => {
   it('没填的不写，全空就是不限', () => {
-    expect(quotaText({ period: 'month', tokens: 1_000_000, images: 3 })).toBe('每月 100万 token，3 张图片')
-    expect(quotaText({ period: 'day', requests: 20 })).toBe('每天 20 个请求')
-    expect([quotaText({}), quotaText(undefined), quotaText(null)]).toEqual(['不限', '不限', '不限'])
+    expect(quotaText({ period: 'month', tokens: 1_000_000, images: 3, cost: 12.5 }, '元')).toBe('每月 100万 token，3 张图片，成本 12.5 元')
+    expect(quotaText({ period: 'day', requests: 20 }, '元')).toBe('每天 20 个请求')
+    expect([{}, undefined, null].map((q) => quotaText(q, '元'))).toEqual(['不限', '不限', '不限'])
   })
-  it('三个数都是 0 就不交周期；负数和小数改成能用的', () => {
+  it('几个数都是 0 就不交周期；负数和小数改成能用的', () => {
     expect(fromQuotaForm(toQuotaForm(undefined))).toEqual({})
-    expect(fromQuotaForm({ period: 'day', tokens: '12.9', requests: '-3', images: '' })).toEqual({ period: 'day', tokens: 12, requests: 0, images: 0 })
+    expect(fromQuotaForm({ period: 'day', tokens: '12.9', requests: '-3', images: '', cost: '0' })).toEqual({ period: 'day', tokens: 12, requests: 0, images: 0 })
+    expect(fromQuotaForm({ period: 'month', tokens: '', requests: '', images: '', cost: '0.5' })).toEqual({ period: 'month', tokens: 0, requests: 0, images: 0, cost: 0.5 })
   })
 })
 
