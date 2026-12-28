@@ -314,7 +314,7 @@ paths:
     get: { operationId: getSettings, tags: [settings], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, default: { $ref: '#/components/responses/Error' } } }
     put: { operationId: updateSettings, tags: [settings], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /settings/test:
-    post: { operationId: testSetting, tags: [settings], summary: 用已保存的设置试一次登录配置、推送渠道或日志外送, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SettingTest' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CheckResult' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: testSetting, tags: [settings], summary: 用已保存的设置试一次登录配置、推送渠道、日志外送或追踪, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SettingTest' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CheckResult' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /settings/deliveries:
     get: { operationId: listDeliveries, tags: [settings], summary: 推送渠道和日志外送的状态, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DeliveryStatus' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /backup:
@@ -1219,6 +1219,8 @@ components:
         shapeRetentionDays: { type: integer, description: 默认 7 }
         slowFirstTokenSeconds: { type: number, format: double, description: 流式请求的首 token 超过多少秒算慢，默认 5 }
         slowRequestSeconds: { type: number, format: double, description: 非流式请求的总时间超过多少秒算慢，默认 60 }
+        accessLog: { type: boolean, description: 网关把全部请求写到标准输出，每个请求一行 JSON，内容和请求记录一样，没有提示词和回答 }
+        tracing: { $ref: '#/components/schemas/TracingSettings' }
         capacitySafetyPercent: { type: integer, description: 扩容建议按安全容量的百分之多少计算，默认 80 }
         channels: { type: array, items: { $ref: '#/components/schemas/Channel' } }
         logSinks: { type: array, items: { $ref: '#/components/schemas/LogSink' } }
@@ -1228,6 +1230,14 @@ components:
         recipesOff: { type: boolean, description: 不联网更新引擎官方配方，只用现有的 }
         recipesUrl: { type: string, description: 引擎官方配方的镜像地址；空表示官网 }
         backup: { $ref: '#/components/schemas/BackupSettings' }
+    TracingSettings:
+      type: object
+      additionalProperties: false
+      description: 把请求经过的每一步发到自己的 OpenTelemetry 收集器
+      properties:
+        address: { type: string, description: '收集器的 OTLP/HTTP 地址，例如 http://otel.example.com:4318；空表示关。网关要能访问它' }
+        headerSecret: { type: string, description: 作为 Authorization 头的凭据名 }
+        percent: { type: number, format: double, description: 调用方没有带 traceparent 时抽多少来记，0 到 100；0 表示只记调用方带来的。调用方带了就跟着它的决定 }
     BackupSettings:
       type: object
       additionalProperties: false
@@ -1288,7 +1298,7 @@ components:
     OidcSettings: { type: object, required: [issuer, clientId], additionalProperties: false, properties: { enabled: { type: boolean }, title: { type: string, description: 登录按钮上的文字 }, issuer: { type: string }, clientId: { type: string }, clientSecret: { type: string, description: 凭据名；公共客户端可以不填 }, scopes: { type: array, items: { type: string }, description: 默认 openid profile email }, usernameClaim: { type: string, description: 默认 preferred_username }, groupsClaim: { type: string, description: 默认 groups } } }
     LdapSettings: { type: object, required: [url, baseDn], additionalProperties: false, properties: { enabled: { type: boolean }, url: { type: string, description: 'ldaps:// 或 ldap://；后者必须支持 StartTLS' }, bindDn: { type: string, description: 查找用户用的账号 }, bindSecret: { type: string, description: 凭据名 }, baseDn: { type: string }, userFilter: { type: string, description: '默认 (&(objectClass=person)(uid={username}))；AD 用 sAMAccountName' }, usernameAttribute: { type: string, description: 默认 uid }, groupAttribute: { type: string, description: 用户条目上列出所在组的属性，默认 memberOf }, groupBaseDn: { type: string, description: 填了就改为在这里查组 }, groupFilter: { type: string, description: '默认 (member={dn})' } } }
     Identity: { type: object, additionalProperties: false, description: 企业账号登录。本地账号始终可用, properties: { oidc: { $ref: '#/components/schemas/OidcSettings' }, ldap: { $ref: '#/components/schemas/LdapSettings' }, groupRules: { type: array, items: { $ref: '#/components/schemas/GroupRule' } }, defaultRole: { type: string, enum: ['', user, viewer, operator], x-enum-varnames: [NoDefaultRole, DefaultUser, DefaultViewer, DefaultOperator], description: 没有匹配任何用户组时的角色；空表示不允许登录 }, defaultProjects: { type: array, items: { type: string }, description: 用默认角色进来的人加入哪些项目 }, idleDays: { type: integer, description: 多少天没登录就暂停他的个人密钥，0 表示默认的 30 } } }
-    SettingTest: { type: object, required: [target], additionalProperties: false, properties: { target: { type: string, enum: [oidc, ldap, channel, logSink] }, name: { type: string, description: 渠道或外送目标的名字；LDAP 时是要查找的用户名 } } }
+    SettingTest: { type: object, required: [target], additionalProperties: false, properties: { target: { type: string, enum: [oidc, ldap, channel, logSink, tracing] }, name: { type: string, description: 渠道或外送目标的名字；LDAP 时是要查找的用户名 } } }
     DeliveryStatus: { type: object, required: [target, name, pending], properties: { target: { type: string, enum: [channel, logSink] }, name: { type: string }, pending: { type: integer, format: int64 }, failed: { type: integer, format: int64, description: 放弃的条数 }, lastError: { type: string } } }
     EffectiveSetting: { type: object, required: [key, value, source], properties: { key: { type: string }, value: { type: string }, source: { type: string, description: 'default、global、pool、node、deployment' } } }
     Event: { type: object, required: [id, time, level, object, reason, message], properties: { project: { type: string, description: 所属项目 }, id: { type: integer, format: int64 }, time: { type: string, format: date-time }, level: { $ref: '#/components/schemas/Level' }, object: { type: string }, reason: { type: string }, message: { type: string }, actor: { type: string } } }

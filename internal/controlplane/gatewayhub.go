@@ -461,7 +461,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 	set := s.globalSettings()
 	all, away := s.gateways.fleet()
 	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(all, 1)), GatewaysAway: int32(away), TimeZone: wire.Zone(set.TimeZone).String(), Currency: wire.Currency(set.Currency), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), EndUserKey: s.endUserKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
-		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000)}
+		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000), AccessLog: set.AccessLog}
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -531,7 +531,8 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 	if snap.Externals, err = s.snapshotExternals(ctx, svcs); err != nil {
 		return nil, err
 	}
-	if len(snap.Externals) > 0 {
+	snap.Tracing = s.tracing(ctx, &set.Tracing)
+	if len(snap.Externals) > 0 || snap.Tracing != nil {
 		snap.Egress = s.egress(ctx)
 	}
 	keys, err := store.Many[apiKey](ctx, s.db, fmt.Sprintf(`SELECT k.*, `+pausedWhen+` AS paused FROM api_keys k LEFT JOIN users u ON u.name=k.person WHERE NOT k.revoked ORDER BY k.id`, s.idle()))
@@ -539,7 +540,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		return nil, err
 	}
 	for _, k := range keys {
-		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions), Quota: quotaPB(k.Quota), Person: k.Person, EndUsers: endUsersPB[k.EndUsers], Priority: priorityPB[k.Priority]} //nolint:gosec // 已校验上限
+		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions), Quota: quotaPB(k.Quota), Person: k.Person, EndUsers: endUsersPB[k.EndUsers], Priority: priorityPB[k.Priority], Name: k.Name} //nolint:gosec // 已校验上限
 		if k.ExpiresAt != nil {
 			g.ExpiresUnix = k.ExpiresAt.Unix()
 		}

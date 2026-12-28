@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"cmp"
 	"crypto/rand"
 	"net/http"
 	"regexp"
@@ -53,6 +54,7 @@ type steps struct {
 	at    string
 	since time.Time
 	spent map[string]time.Duration
+	trace *trace // 要记追踪时，每一步什么时候开始也留着
 }
 
 func (s *steps) enter(stage string, now time.Time) {
@@ -66,6 +68,9 @@ func (s *steps) enter(stage string, now time.Time) {
 		s.spent[s.at] += now.Sub(s.since)
 	}
 	s.at, s.since = stage, now
+	if s.trace != nil {
+		s.trace.marks = append(s.trace.marks, mark{stage: stage, at: now})
+	}
 }
 
 // slowest 是用时最长的一步。流式请求只比较首 token 之前的：之后要多久取决于回答的长度。
@@ -86,12 +91,15 @@ func (x *exchange) benchmarking() bool {
 	return x.who != nil && x.who.key != nil && x.who.key.Benchmark
 }
 
-// log 记下失败的和慢的请求。没有提示词和回答；错误信息里可能带着请求的内容，所以只记错误代码。
-func (x *exchange) log() {
-	if x.p.log == nil || x.status == 0 || x.benchmarking() {
+// done 在请求结束时记请求记录、访问日志、追踪和指标。
+// 都没有提示词和回答；错误信息里可能带着请求的内容，所以只记错误代码。
+func (x *exchange) done() {
+	defer x.measure()
+	if x.benchmarking() {
 		return
 	}
-	total := x.p.now().Sub(x.start)
+	end := x.p.now()
+	total := end.Sub(x.start)
 	first, slow := total, total > x.cfg.slowRequest
 	if x.stream {
 		if !x.firstByte.IsZero() {
@@ -100,10 +108,12 @@ func (x *exchange) log() {
 		slow = first > x.cfg.slowFirstToken
 	}
 	stage, failed := x.steps.at, x.code != ""
-	if !failed && !slow {
+	keep := x.p.log != nil && x.status != 0 && (failed || slow)
+	every := x.p.access != nil && x.cfg.accessLog
+	if !keep && !every && x.steps.trace == nil {
 		return
 	}
-	x.enter("")
+	x.steps.enter("", end)
 	switch {
 	case !failed:
 		stage = x.steps.slowest(x.stream)
@@ -111,7 +121,7 @@ func (x *exchange) log() {
 		stage = stageWait // 引擎的错误已经转给调用方，不是在返回途中断的
 	}
 	r := &pb.RequestLog{
-		UnixMs: x.start.UnixMilli(), Id: x.id, Service: x.service, Endpoint: clean(x.r.URL.EscapedPath()), Attempts: x.attempts, Status: int32(x.status), Code: x.code, Stage: stage, //nolint:gosec // HTTP 状态码
+		UnixMs: x.start.UnixMilli(), Id: x.id, Service: x.service, Endpoint: clean(x.r.URL.EscapedPath()), Attempts: x.attempts, Status: int32(cmp.Or(x.status, http.StatusOK)), Code: x.code, Stage: stage, //nolint:gosec // HTTP 状态码
 		Stages: map[string]float64{}, LatencyMs: ms(total), InputTokens: x.used.in, OutputTokens: x.used.out, Stream: x.stream,
 	}
 	for k, d := range x.steps.spent {
@@ -129,7 +139,15 @@ func (x *exchange) log() {
 	if x.lease != nil {
 		r.Deployment, r.ReplicaId, r.ReplicaIndex = x.lease.deployment, x.lease.recorded(), x.lease.index
 	}
-	x.p.log(r)
+	if every {
+		x.p.access.add(x, r)
+	}
+	if x.steps.trace != nil {
+		x.p.tracer.add(x.spans(r, end))
+	}
+	if keep {
+		x.p.log(r)
+	}
 }
 
 // clean 把调用方写的内容变成能存进数据库的样子。

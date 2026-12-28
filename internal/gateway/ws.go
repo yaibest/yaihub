@@ -150,6 +150,7 @@ func (x *exchange) wsDial(l *lease) (*http.Response, bool, error) {
 		return nil, false, err
 	}
 	req.Header = head
+	x.traceSend(head, l)
 	req.Header.Del("Sec-Websocket-Extensions")
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")

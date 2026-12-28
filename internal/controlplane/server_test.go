@@ -45,6 +45,7 @@ type cluster struct {
 	addr  string
 	admin *client
 	gw    string
+	extra func(*gateway.Config) // 启动网关前再改一改
 }
 
 type client struct {
@@ -203,8 +204,12 @@ func (c *cluster) startGateway() {
 	ready := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- gateway.Run(ctx, gateway.Config{ID: "gw-1", Listen: strings.TrimPrefix(c.gw, "http://"), Server: "https://" + c.addr,
-			CAFile: filepath.Join(c.dir, "gateway", "ca.crt"), TokenFile: filepath.Join(c.dir, "gateway", "token"), DataDir: c.t.TempDir(), OnListen: func(net.Addr) { close(ready) }})
+		cfg := gateway.Config{ID: "gw-1", Listen: strings.TrimPrefix(c.gw, "http://"), Server: "https://" + c.addr,
+			CAFile: filepath.Join(c.dir, "gateway", "ca.crt"), TokenFile: filepath.Join(c.dir, "gateway", "token"), DataDir: c.t.TempDir(), OnListen: func(net.Addr) { close(ready) }}
+		if c.extra != nil {
+			c.extra(&cfg)
+		}
+		done <- gateway.Run(ctx, cfg)
 	}()
 	select {
 	case <-ready:

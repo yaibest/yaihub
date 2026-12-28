@@ -5,20 +5,20 @@ import { api, upload } from '../api/client.ts'
 import { useSecrets } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { Secret, SecretType } from '../api/types.ts'
-import { fromLines, toLines, badPair } from '../lib/text.ts'
+import { badPair, compact, fromLines, toLines } from '../lib/text.ts'
 import { useCan } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
 import { Ago, Btn, Load, MenuItem, Note, PageHead, RowMenu, Tabs } from '../ui/basic.tsx'
 import { Check, Field, Input, Select, Textarea, Toolbar } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
-import { EnvSettingsForm, fromEnvForm, toEnvForm } from '../ui/EnvSettingsForm.tsx'
+import { EnvSettingsForm, fromEnvForm, SecretSelect, toEnvForm } from '../ui/EnvSettingsForm.tsx'
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
 import { ENABLED, NOTE, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 import { BackupTab } from './SettingsBackup.tsx'
 import { DeliveryTab } from './SettingsDelivery.tsx'
 import { ExternalTab } from './SettingsExternal.tsx'
-import { GlobalSettingsForm, saveSettings as save, type TabProps } from './settingsTab.tsx'
+import { GlobalSettingsForm, saveSettings as save, TestButton, type TabProps } from './settingsTab.tsx'
 import { FormPage, FormSection } from '../ui/form-page.tsx'
 
 const TABS = [['platform', '平台'], ['environment', '环境配置'], ['secrets', '凭据'], ['external', '外部来源'], ['delivery', '通知与外送'], ['backup', '备份']] as const
@@ -66,13 +66,25 @@ function Platform({ current, reload }: TabProps) {
     catalogPublicKey: base.catalogPublicKey ?? '',
     recipes: !base.recipesOff,
     recipesUrl: base.recipesUrl ?? '',
+    accessLog: base.accessLog ?? false,
+    tracingAddress: base.tracing?.address ?? '',
+    tracingSecret: base.tracing?.headerSecret ?? '',
+    tracingPercent: String(base.tracing?.address ? (base.tracing.percent ?? 0) : 10),
   })
+  const secrets = useSecrets().data ?? []
   const [opened] = useState(() => JSON.stringify(f))
-  const input = (label: string, key: Exclude<keyof typeof f, 'recipes'>, placeholder: string, type = 'text', hint?: string) => (
-    <Field label={label} hint={hint}><Input type={type} min={type === 'number' ? 0 : undefined} step={key.startsWith('slow') ? 'any' : undefined} disabled={!allowed} placeholder={placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
+  const input = (label: string, key: Exclude<keyof typeof f, 'recipes' | 'accessLog'>, placeholder: string, type = 'text', hint?: string) => (
+    <Field label={label} hint={hint}><Input type={type} min={type === 'number' ? 0 : undefined} step={key.startsWith('slow') || key === 'tracingPercent' ? 'any' : undefined} disabled={!allowed} placeholder={placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
   )
   const int = (value: string) => (value.trim() === '' ? undefined : Math.max(0, Math.floor(Number(value))))
-  const noKey = Boolean(f.catalogUrl.trim()) && !f.catalogPublicKey.trim()
+  const traced = Boolean(f.tracingAddress.trim())
+  const problem = f.catalogUrl.trim() && !f.catalogPublicKey.trim()
+    ? '填了远程目录的地址，就要一起填签名公钥。'
+    : traced && !/^https?:\/\/\S+$/.test(f.tracingAddress.trim())
+      ? '追踪收集器的地址要以 http:// 或 https:// 开头。'
+      : traced && !(f.tracingPercent.trim() && Number(f.tracingPercent) >= 0 && Number(f.tracingPercent) <= 100)
+        ? '抽多少来记要填 0–100。'
+        : undefined
   const submit = () => save(base, {
     gatewayAddress: f.gatewayAddress.trim() || undefined,
     gatewaySources: toLines(f.gatewaySources),
@@ -92,9 +104,11 @@ function Platform({ current, reload }: TabProps) {
     catalogPublicKey: f.catalogPublicKey.trim() || undefined,
     recipesOff: !f.recipes || undefined,
     recipesUrl: f.recipesUrl.trim() || undefined,
+    accessLog: f.accessLog || undefined,
+    tracing: traced ? compact({ address: f.tracingAddress.trim(), headerSecret: f.tracingSecret, percent: Number(f.tracingPercent) || undefined }) : undefined,
   }, reload)
   return (
-    <FormPage dirty={JSON.stringify(f) !== opened} problem={noKey ? '填了远程目录的地址，就要一起填签名公钥。' : undefined} need="settings.write" onSave={submit} onReset={reload}>
+    <FormPage dirty={JSON.stringify(f) !== opened} problem={problem} need="settings.write" onSave={submit} onReset={reload}>
       <FormSection title="网关" note="调用方从哪里访问，副本端口对谁开放。">
         {input('调用方访问网关的地址', 'gatewayAddress', 'https://ai.example.corp:8000', 'text', '用在示例代码里。')}
         <Field label="额外允许访问副本端口的来源（每行一个）" hint="节点防火墙默认只放行网关。"><Textarea disabled={!allowed} value={f.gatewaySources} placeholder="10.0.9.0/24" onChange={(e) => setF({ ...f, gatewaySources: e.target.value })} /></Field>
@@ -126,6 +140,20 @@ function Platform({ current, reload }: TabProps) {
           {input('流式请求：首 token 超过多少秒', 'slowFirstTokenSeconds', '5', 'number')}
           {input('非流式请求：总时间超过多少秒', 'slowRequestSeconds', '60', 'number')}
         </div>
+      </FormSection>
+      <FormSection title="访问日志和追踪" note="交给公司自己的日志系统和追踪系统。都没有提示词和回答，也不用重启网关。">
+        <Check checked={f.accessLog} disabled={!allowed} onChange={(accessLog) => setF({ ...f, accessLog })}>网关把全部请求写到标准输出</Check>
+        <p className="hint">每个请求一行 JSON，内容和请求记录一样。</p>
+        {input('追踪收集器的地址（留空为关闭）', 'tracingAddress', 'http://otel.example.corp:4318', 'text', 'OpenTelemetry 收集器的 HTTP 端口，一般是 4318。追踪由网关发出，网关所在的机器要能访问它。')}
+        {traced && (
+          <>
+            <div className="grid2">
+              {input('抽多少来记（%）', 'tracingPercent', '10', 'number', '调用方自己带了 traceparent 的，跟着它的决定。0 表示只记调用方带来的。')}
+              <SecretSelect label="Authorization 头的凭据" disabled={!allowed} value={f.tracingSecret} type={['token', 'opaque']} secrets={secrets} onChange={(tracingSecret) => setF({ ...f, tracingSecret })} />
+            </div>
+            <div className="mt"><TestButton target="tracing" dirty={JSON.stringify(f) !== opened} label="检查能否连上" /></div>
+          </>
+        )}
       </FormSection>
       <FormSection title="数据保留">
         <div className="grid2">
