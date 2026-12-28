@@ -22,11 +22,11 @@ const (
 
 // watch 记录控制面从什么时候起，能正常收到节点的消息。
 //
-// 收不到心跳，可能是节点坏了，也可能是控制面自己停住、断网或者刚启动。后几种不能算节点失联：
+// 收不到心跳，可能是节点坏了，也可能是控制面自己停住、断网或者刚启动。后几种不能马上算节点失联：
 // 引擎和网关都好好的，判了失联，网关反而会把全部副本摘掉。
 type watch struct {
 	mu    sync.Mutex
-	since time.Time // 从这时起，收不到消息才怪节点
+	since time.Time // 从这时起能正常收到消息
 	tick  time.Time
 	quiet time.Time // 从这时起，全部节点都没有消息；零值表示没有这种情况
 	told  bool      // 这一次安静已经写过事件
@@ -64,10 +64,10 @@ func (x *watch) loop(ctx context.Context) {
 	}
 }
 
-// hold 在每次判断失联之前调用，返回这一次是不是先不判断。
-// 一台节点没有消息，是它的问题；两台以上同时没有消息，多半是控制面自己断网。
-func (x *watch) hold(w *World, lostAfter, grace time.Duration) (bool, []PlanEvent) {
-	x.check(w.Now)
+// trust 在每次判断失联之前调用，返回控制面从什么时候起能正常收到消息：从那以后还没有消息的节点，要给它时间重连。
+// 一台节点没有消息，是它的问题；两台以上同时没有消息，多半是控制面自己断网，这时返回现在，谁都不判。
+func (x *watch) trust(w *World, lostAfter time.Duration) (since time.Time, events []PlanEvent) {
+	since = x.check(w.Now)
 	online, heard := 0, time.Time{}
 	for _, n := range w.Nodes {
 		if n.State == api.NodeLost {
@@ -80,24 +80,24 @@ func (x *watch) hold(w *World, lostAfter, grace time.Duration) (bool, []PlanEven
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	silence := w.Now.Sub(heard)
 	// 判失联要 14 秒，8 秒没有消息就算安静：心跳每 5 秒一次，各节点到期的时间会错开这么多。
-	if online < 2 || w.Now.Sub(heard) <= lostAfter*4/7 {
-		told := x.told
-		x.quiet, x.told = time.Time{}, false
-		if told {
-			return w.Now.Sub(x.since) < grace, []PlanEvent{{api.LevelGood, "cluster", "NodesHeard", "又能收到节点的消息了"}}
+	if online < 2 || silence <= lostAfter*4/7 {
+		if x.told {
+			events = []PlanEvent{{api.LevelGood, "cluster", "NodesHeard", "又能收到节点的消息了"}}
 		}
-		return w.Now.Sub(x.since) < grace, nil
+		x.quiet, x.told = time.Time{}, false
+		return since, events
 	}
-	if w.Now.Sub(heard) > lostAfter { // 连接多半已经断了，恢复后要给它们时间重连
+	if silence > lostAfter { // 连接多半已经断了，恢复后要给它们时间重连
 		x.since = w.Now
 	}
 	if x.quiet.IsZero() {
 		x.quiet = w.Now
 	}
-	if x.told || w.Now.Sub(x.quiet) <= isolatedAfter {
-		return true, nil
+	if !x.told && w.Now.Sub(x.quiet) > isolatedAfter {
+		x.told = true
+		events = []PlanEvent{{api.LevelCritical, "cluster", "NodesSilent", "同时收不到全部节点的消息，多半是控制面自己断网了。网关继续按原来的副本列表转发；请检查控制节点的网络"}}
 	}
-	x.told = true
-	return true, []PlanEvent{{api.LevelCritical, "cluster", "NodesSilent", "同时收不到全部节点的消息，多半是控制面自己断网了。网关继续按原来的副本列表转发；请检查控制节点的网络"}}
+	return w.Now, events
 }

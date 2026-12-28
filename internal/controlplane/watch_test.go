@@ -5,6 +5,8 @@ package controlplane
 import (
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,13 +17,6 @@ import (
 func TestWatch(t *testing.T) {
 	t0 := time.Now()
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
-	world := func(now time.Time, seen ...time.Time) *World {
-		w := &World{Now: now, Nodes: map[string]*Node{}}
-		for i, x := range seen {
-			w.Nodes[string(rune('a'+i))] = &Node{State: api.NodeOnline, LastSeen: &x}
-		}
-		return w
-	}
 	var x watch
 	x.begin(t0)
 	for i := 1; i < 100; i++ {
@@ -37,52 +32,75 @@ func TestWatch(t *testing.T) {
 	if wall := t0.Round(0).Add(time.Minute); !x.check(wall).Equal(wall) {
 		t.Fatal("主机休眠过却没有重新开始")
 	}
+}
 
-	const lost, grace = 14 * time.Second, 30 * time.Second
-	x.begin(t0)
-	clock := 0
-	hold := func(w *World) (bool, []PlanEvent) { // 时钟每秒走一次，一直走到 w.Now
-		for ; at(clock).Before(w.Now); clock++ {
-			x.check(at(clock))
-		}
-		return x.hold(w, lost, grace)
-	}
-	if h, _ := hold(world(at(29), at(29))); !h {
-		t.Fatal("刚启动时先不判断")
-	}
-	if h, es := hold(world(at(31), at(17), at(26))); h || es != nil {
-		t.Fatalf("还有节点在说话：%v %v", h, es)
-	}
-	if h, _ := hold(world(at(100), at(1))); h {
-		t.Fatal("只有一台节点时，没消息就是它的问题")
-	}
-	w := world(at(100), at(1), at(1))
-	w.Nodes["b"].State = api.NodeLost
-	if h, _ := hold(w); h {
-		t.Fatal("早就失联的不算，只剩一台")
-	}
-	// 一台真的坏了，另一台的心跳只是晚到：等它一说话就判，不再另外等。
-	if h, _ := hold(world(at(110), at(95), at(101))); !h {
-		t.Fatal("都没有消息时先不判断")
-	}
-	if h, _ := hold(world(at(111), at(95), at(111))); h {
-		t.Fatal("心跳晚到不应当重新计时")
-	}
-	var all []PlanEvent
-	for i := 120; i < 170; i++ {
-		h, es := hold(world(at(i), at(111), at(110)))
-		if all = append(all, es...); !h {
-			t.Fatalf("两台同时没消息，应当按控制面断网处理：第 %d 秒", i)
-		}
-	}
-	if len(all) != 1 || all[0].Level != api.LevelCritical {
-		t.Fatalf("断网久了应当说一次：%+v", all)
-	}
-	if h, es := hold(world(at(170), at(170), at(110))); !h || len(es) != 1 || es[0].Level != api.LevelGood {
-		t.Fatalf("一台回来之后，给另一台时间重连：%v %+v", h, es)
-	}
-	if h, _ := hold(world(at(200), at(200), at(110))); h {
-		t.Fatal("等够了就要判")
+// 一秒一秒模拟 5 分钟：节点每 5 秒一次心跳，14 秒没有心跳判失联，控制面刚恢复时宽限 30 秒。
+func TestNodeLossTiming(t *testing.T) {
+	type spans [][2]int // 从第几秒到第几秒有心跳
+	always := spans{{0, 300}}
+	for _, c := range []struct {
+		name   string
+		stall  [2]int // 控制面在这段时间里停住
+		nodes  []spans
+		lost   []int // 各节点第几秒判失联，0 表示没有判
+		events string
+	}{
+		{"都正常", [2]int{}, []spans{always, always}, []int{0, 0}, ""},
+		{"断了一台", [2]int{}, []spans{{{0, 100}}, always}, []int{115, 0}, ""},
+		{"三台断了两台", [2]int{}, []spans{{{0, 100}}, {{0, 100}}, always}, []int{115, 115, 0}, ""},
+		{"只有一台，断了", [2]int{}, []spans{{{0, 100}}}, []int{115}, ""},
+		{"断了一台，另一台的心跳晚到", [2]int{}, []spans{{{0, 100}}, {{0, 105}, {117, 300}}}, []int{117, 0}, ""},
+		{"先断一台，剩下的一台后来也断了", [2]int{}, []spans{{{0, 100}}, {{0, 200}}}, []int{115, 215}, ""},
+		{"控制面启动后，有一台一直没连上", [2]int{}, []spans{nil, always}, []int{31, 0}, ""},
+		{"控制面启动后连上，马上又断了", [2]int{}, []spans{{{0, 5}}, always}, []int{20, 0}, ""},
+		{"控制面停住，都重连了", [2]int{100, 160}, []spans{{{0, 100}, {165, 300}}, {{0, 100}, {167, 300}}}, []int{0, 0}, ""},
+		{"控制面停住，只有一台节点", [2]int{100, 160}, []spans{{{0, 100}, {180, 300}}}, []int{0}, ""},
+		{"控制面停住，有一台重连后真的断了", [2]int{100, 160}, []spans{{{0, 100}, {165, 170}}, {{0, 100}, {165, 300}}}, []int{185, 0}, ""},
+		{"控制面停住，有一台没有回来", [2]int{100, 160}, []spans{{{0, 100}}, {{0, 100}, {165, 300}}}, []int{195, 0}, ""},
+		{"控制面断网，都回来了", [2]int{}, []spans{{{0, 100}, {200, 300}}, {{0, 102}, {203, 300}}}, []int{0, 0}, "NodesSilent NodesHeard"},
+		{"控制面断网，有一台没有回来", [2]int{}, []spans{{{0, 100}}, {{0, 100}, {200, 300}}}, []int{230, 0}, "NodesSilent NodesHeard"},
+		{"控制面断网，时间很短", [2]int{}, []spans{{{0, 100}, {120, 300}}, {{0, 102}, {121, 300}}}, []int{0, 0}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t0 := time.Now()
+			at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+			before := at(-60) // 上一次运行时留下的
+			w := &World{Nodes: map[string]*Node{}}
+			for i := range c.nodes {
+				w.Nodes[strconv.Itoa(i)] = &Node{Name: strconv.Itoa(i), State: api.NodeOnline, LastSeen: &before}
+			}
+			lost, events := make([]int, len(c.nodes)), []string{}
+			var x watch
+			x.begin(t0)
+			for s := range 300 {
+				if s > c.stall[0] && s < c.stall[1] {
+					continue
+				}
+				w.Now = at(s)
+				for i, n := range c.nodes {
+					for _, r := range n {
+						if s >= r[0] && s <= r[1] && (s-r[0])%5 == 0 {
+							now := w.Now
+							w.Nodes[strconv.Itoa(i)].LastSeen = &now
+						}
+					}
+				}
+				p := &Planner{W: w, LostAfter: 14 * time.Second, Grace: 30 * time.Second}
+				p.Since, p.Events = x.trust(w, p.LostAfter)
+				for _, e := range p.Events {
+					events = append(events, e.Reason)
+				}
+				p.nodes()
+				for i := range lost {
+					if w.Nodes[strconv.Itoa(i)].State == api.NodeLost && lost[i] == 0 {
+						lost[i] = s
+					}
+				}
+			}
+			if !slices.Equal(lost, c.lost) || strings.Join(events, " ") != c.events {
+				t.Errorf("判失联的时间 %v，应当是 %v；事件 %v，应当是 %q", lost, c.lost, events, c.events)
+			}
+		})
 	}
 }
 

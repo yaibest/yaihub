@@ -54,7 +54,7 @@ type Config struct {
 	// 下面几项用于测试，零值表示默认。
 	Tick      time.Duration
 	LostAfter time.Duration
-	// ReconnectGrace 是控制面刚启动或刚恢复时，多久之内不判断节点失联。
+	// ReconnectGrace 是控制面刚启动或刚恢复时，给还没重连上的节点多久。
 	ReconnectGrace time.Duration
 	Hub            *http.Client // 访问模型源
 
