@@ -1,6 +1,6 @@
 # 19 可观测与自动化接入
 
-状态：2026-12-28 项目负责人确认，已实现第 1、2 节和第 3 节的请求记录，其余还没做。任务和进度见 [第 2 阶段 K 组](../plan/phase-2.md#k-可观测与接入)。节点一侧的指标和日志见 [13](13-node-agent.md#8-监控)，事件、推送渠道、日志外送见 [02](02-architecture.md#可观测)，本文只写还缺的部分。
+状态：2026-12-28 项目负责人确认，已实现第 1、2、4 节和第 3 节的请求记录，其余还没做。任务和进度见 [第 2 阶段 K 组](../plan/phase-2.md#k-可观测与接入)。节点一侧的指标和日志见 [13](13-node-agent.md#8-监控)，事件、推送渠道、日志外送见 [02](02-architecture.md#可观测)，本文只写还缺的部分。
 
 **结论：一个请求慢了或失败了，能查到是哪一个、卡在哪一步；公司已有的监控、发布流水线、备份系统，不写代码就能接上。**
 
@@ -32,7 +32,7 @@
 
 | 网关的指标 | 标签 | 含义 |
 |---|---|---|
-| `yaihub_gateway_requests_total` | `service`、`deployment`、`result` | 请求数。`result` 是 `ok` 或错误代码，和请求记录里的一样；被限流、密钥不对的也在里面 |
+| `yaihub_gateway_requests_total` | `service`、`deployment`、`result`、`status` | 请求数。`result` 是 `ok` 或错误代码，和请求记录里的一样；`status` 是状态码的大类，例如 `4xx`，用来分开是调用方的错还是服务的错。被限流、密钥不对的也在里面 |
 | `yaihub_gateway_first_token_seconds` | `service`、`deployment` | 流式请求首 token 延迟的分布 |
 | `yaihub_gateway_request_seconds` | 同上 | 成功请求总时间的分布，不含实时会话 |
 | `yaihub_gateway_tokens_total` | 同上，加 `direction` | 输入、输出的 token 数 |
@@ -40,16 +40,19 @@
 | `yaihub_gateway_sessions` | `service` | 实时会话数 |
 | `yaihub_gateway_waiting_requests` | | 在网关里排队、还没发给副本的 |
 | `yaihub_gateway_connected` | | 是否连着控制面 |
+| `yaihub_gateway_certificate_expiry_timestamp_seconds` | | 对外证书什么时候到期，用了证书才有 |
 | `yaihub_gateway_snapshot_timestamp_seconds` | | 现在的配置对应什么时候的状态，见下面 |
 
 | 控制面的指标 | 标签 | 含义 |
 |---|---|---|
-| `yaihub_server_leader` | | 是不是主实例。下面除了数据库的两项，都只有主实例有 |
+| `yaihub_server_leader` | | 是不是主实例。下面除了数据库的两项和证书，都只有主实例有 |
 | `yaihub_server_database_up`、`_database_seconds` | | 能不能访问数据库；抓取时执行一条最简单的查询用了多久 |
 | `yaihub_server_node_online` | `node` | 节点是不是连着 |
 | `yaihub_server_gateways_online` | | 连着的网关数 |
 | `yaihub_server_reconcile_seconds` | | 调和一次用多久的分布 |
 | `yaihub_server_snapshot_timestamp_seconds` | | 最近一次成功生成快照的时间 |
+| `yaihub_server_backup_timestamp_seconds` | | 上次备份成功的时间，备份过才有 |
+| `yaihub_server_certificate_expiry_timestamp_seconds` | `certificate` | 证书什么时候到期：`console` 是控制台用的企业证书，`ca` 是平台内部的 CA |
 | `yaihub_server_push_backlog`、`_ship_backlog` | `channel`；`sink`、`stream` | 推送和外送还没送出去的条数 |
 
 **快照太旧要能发现，能自己恢复。** 控制面每 10 秒告诉网关两件事：现在的快照版本，和最近一次成功生成快照的时间。
@@ -92,11 +95,27 @@
 
 ## 4. 现成的看板和告警
 
-放在仓库的 `deploy/monitoring/`，导入就能用：
+放在仓库的 [deploy/monitoring](../../deploy/monitoring)，导入就能用，步骤见 [安装指南](../guide/install.md#监控)。
 
 - Grafana 看板三张：总览、服务、节点。
-- Prometheus 告警规则：首 token 变慢、错误率高、网关的快照太旧、节点失联、卡故障、磁盘快满、备份超过两天没成功、证书快到期。
-- CI 检查规则的语法，并用假引擎的数据跑一遍，防止改了指标名却忘了改看板。
+- 一组 Prometheus 告警规则，见下表。门槛写在规则文件里，用户自己改。
+- 每次提交都检查规则的语法，用假数据跑规则的测试，并核对看板用到的指标代码里都有。合并后按安装指南起一个真的 Prometheus，用假引擎的数据跑一遍。
+
+| 告警 | 什么时候 | 级别 |
+|---|---|---|
+| 没有主控制面 | 持续 1 分钟 | 严重 |
+| 抓不到网关或控制面 | 持续 2 分钟 | 严重 |
+| 网关的快照太旧 | 超过 2 分钟，见 [第 1 节](#1-指标) | 严重 |
+| 节点失联 | 持续 1 分钟 | 严重 |
+| 卡故障 | 持续 1 分钟 | 严重 |
+| 服务的错误率高 | 5 分钟内超过 5%，持续 5 分钟。调用方自己的错（4xx）不算 | 严重 |
+| 服务的首 token 变慢 | 5 分钟内的 P95 超过 5 秒，持续 5 分钟 | 警告 |
+| 磁盘快满 | 用了 90% 以上，持续 10 分钟。平台到 85% 会自己清理，到 90% 说明清理不出来 | 警告 |
+| 备份太旧 | 超过两天没成功。从来没备份过的不告警 | 警告 |
+| 证书快到期 | 不到 14 天 | 警告 |
+
+- 前两条不能省：节点失联、备份太旧等指标只有主控制面有，主控制面没了，这些告警会跟着消失，看着反而一切正常。
+- 错误率和首 token 两条，请求太少（每分钟不到 3 个）时不算，免得半夜一个请求失败就告警。
 
 没有 Prometheus 的用户不受影响，控制台和推送渠道照常。
 

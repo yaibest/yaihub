@@ -25,6 +25,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with: { version: v2.15 }
       - run: go test -race ./...
+      - run: make monitoring
       - run: go test -run TestLimitMemory ./internal/plugin # 和竞态检测冲突，单独跑
   generated:
     runs-on: ubuntu-latest

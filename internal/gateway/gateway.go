@@ -77,6 +77,11 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.QuietFor = quietFor
 	}
 	l := &link{cfg: cfg, proxy: proxy, usage: usage}
+	if cfg.TLSCert != "" {
+		if l.cert, err = loadCertificate(cfg.TLSCert, cfg.TLSKey); err != nil {
+			return err
+		}
+	}
 	var metrics *scrape.Endpoint
 	if cfg.MetricsListen != "" { // 先监听，连上控制面时要报端口
 		g := scrape.NewRegistry()
@@ -103,14 +108,9 @@ func Run(ctx context.Context, cfg Config) error {
 	defer wg.Wait()
 	defer stop()
 	scheme := "http"
-	if cfg.TLSCert != "" {
-		cert, err := loadCertificate(cfg.TLSCert, cfg.TLSKey)
-		if err != nil {
-			_ = ln.Close()
-			return err
-		}
-		wg.Go(func() { cert.watch(background, cfg.CertCheck) })
-		srv.TLSConfig, scheme = cert.config(), "https"
+	if l.cert != nil {
+		wg.Go(func() { l.cert.watch(background, cfg.CertCheck) })
+		srv.TLSConfig, scheme = l.cert.config(), "https"
 	}
 	wg.Go(func() { l.run(background) })
 	if metrics != nil {

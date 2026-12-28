@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+# Prometheus 告警规则。放进 rule_files 就能用；门槛按自己的情况改。
+# 指标的含义见 docs/design/19-observability.md#1-指标
+groups:
+  - name: yaihub-platform
+    interval: 15s
+    rules:
+      - alert: YaihubNoLeader
+        expr: absent(yaihub_server_leader == 1)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: 没有主控制面
+          description: 已有的副本和推理不受影响，但不能部署、修改，也不会自动恢复出错的副本。先看控制面在不在运行、能不能连上数据库。
+
+      - alert: YaihubTargetDown
+        expr: up{gateway!=""} == 0 or up{server!=""} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: '抓不到{{ if $labels.gateway }}网关 {{ $labels.gateway }}{{ else }}控制面 {{ $labels.server }}{{ end }}的指标'
+          description: 进程可能停了，或 Prometheus 到它的网络不通。
+
+      - alert: YaihubSnapshotStale
+        expr: time() - yaihub_gateway_snapshot_timestamp_seconds > 120
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: '网关 {{ $labels.gateway }} 用的是旧配置'
+          description: '停在 {{ $value | humanizeDuration }}以前。推理照常，但之后改的部署、服务、密钥没有生效。看网关是否连着控制面，再看控制面的日志。'
+
+      - alert: YaihubNodeOffline
+        expr: yaihub_server_node_online == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: '节点 {{ $labels.node }} 失联'
+          description: 机器或网络出了问题。上面的副本会按部署的设置迁移到别的节点。
+
+      - alert: YaihubDeviceFaulty
+        expr: yaihub_device_healthy == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: '节点 {{ $labels.node }} 的 {{ $labels.index }} 号卡不正常'
+          description: '{{ $labels.model }}，状态 {{ $labels.health }}，UUID {{ $labels.uuid }}。处理硬件之后，在节点详情里手动恢复。'
+
+      - alert: YaihubDiskAlmostFull
+        expr: yaihub_node_disk_used_bytes / yaihub_node_disk_total_bytes > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: '节点 {{ $labels.node }} 放模型的磁盘用了 {{ $value | humanizePercentage }}'
+          description: 平台在用到 85% 时会清理没人用的模型和镜像，到了 90% 说明清理不出来。删掉不用的部署，或换大一点的磁盘。
+
+      - alert: YaihubBackupOld
+        expr: time() - yaihub_server_backup_timestamp_seconds > 2 * 86400
+        labels: { severity: warning }
+        annotations:
+          summary: '已经 {{ $value | humanizeDuration }}没有成功备份'
+          description: 从来没有备份过的不会告警。
+
+      - alert: YaihubCertificateExpiring
+        expr: (yaihub_server_certificate_expiry_timestamp_seconds or yaihub_gateway_certificate_expiry_timestamp_seconds) - time() < 14 * 86400
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ if $labels.gateway }}网关 {{ $labels.gateway }}{{ else }}控制面 {{ $labels.server }}{{ end }}的证书还有 {{ $value | humanizeDuration }}到期'
+          description: 覆盖数据目录 tls 里的文件就行，不用重启。
+
+  - name: yaihub-services
+    interval: 15s
+    rules:
+      - alert: YaihubFirstTokenSlow
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(yaihub_gateway_first_token_seconds_bucket[5m]))) > 5
+          and sum by (service) (rate(yaihub_gateway_first_token_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: '服务 {{ $labels.service }} 的首 token 变慢'
+          description: '最近 5 分钟的 P95 是 {{ $value | humanizeDuration }}。看副本是不是在排队，要不要加副本。'
+
+      # 调用方自己的错（4xx）不算。流式返回到一半断掉的算，它的状态码是 200。
+      - alert: YaihubErrorRateHigh
+        expr: |
+          sum by (service) (rate(yaihub_gateway_requests_total{result!="ok",status!="4xx"}[5m]))
+            / sum by (service) (rate(yaihub_gateway_requests_total[5m])) > 0.05
+          and sum by (service) (rate(yaihub_gateway_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: '服务 {{ $labels.service }} 有 {{ $value | humanizePercentage }} 的请求失败'
+          description: 控制台的“请求记录”里能看到每一个失败的请求由谁处理、卡在哪一步。

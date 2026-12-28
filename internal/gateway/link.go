@@ -61,6 +61,7 @@ type link struct {
 	cfg   Config
 	proxy *Proxy
 	usage *recorder
+	cert  *certificate // 对外证书，没有时为空
 	term  term
 	built atomic.Int64 // 现在的配置对应控制面什么时候的状态，Unix 毫秒
 	port  func() int32 // 指标端点的端口

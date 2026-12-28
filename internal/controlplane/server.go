@@ -71,6 +71,7 @@ type Server struct {
 	cfg      Config
 	db       *store.DB
 	ca       *pki.CA
+	cert     *pki.Reloader // 企业证书，没有时为空
 	box      *sealed.Box
 	catalog  atomic.Pointer[catalogSet]
 	presets  []api.Preset
@@ -280,13 +281,13 @@ func (s *Server) tlsConfig() (*tls.Config, error) {
 	if err := issue(); err != nil {
 		return nil, err
 	}
-	var custom *pki.Reloader
 	if s.cfg.TLSCert != "" {
 		var err error
-		if custom, err = pki.NewReloader(s.cfg.TLSCert, s.cfg.TLSKey); err != nil {
+		if s.cert, err = pki.NewReloader(s.cfg.TLSCert, s.cfg.TLSKey); err != nil {
 			return nil, err
 		}
 	}
+	custom := s.cert
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"},
 		ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: s.ca.Pool(),

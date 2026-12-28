@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION
 TEST_DB_PORT ?= 25439
 export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres
 
-.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha soak-images soak
+.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit monitoring test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha soak-images soak
 
 all: build
 
@@ -72,6 +72,10 @@ release-images: console bin-linux
 images: release-images
 	docker build -q -f deploy/images/fake-engine.Dockerfile -t $(REGISTRY)-fake-engine:$(IMAGE_TAG) bin
 	docker build -q -f deploy/images/node-dev.Dockerfile --build-arg BASE=$(REGISTRY)-node:$(IMAGE_TAG) -t $(REGISTRY)-node-dev:$(IMAGE_TAG) bin
+
+## 检查 Prometheus 告警规则的语法，再用假数据跑一遍规则的测试
+monitoring:
+	docker run --rm -v "$(CURDIR)/deploy/monitoring:/rules:ro" --workdir /rules --entrypoint sh prom/prometheus:v3.17.0 -c 'promtool check rules alerts.yaml && promtool test rules alerts_test.yaml'
 
 ## 起停整套开发环境（先 make images）
 dev:

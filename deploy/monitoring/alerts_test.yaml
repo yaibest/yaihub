@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+# 每条规则该响的时候响、不该响的时候不响。运行：make monitoring
+rule_files: [alerts.yaml]
+evaluation_interval: 15s
+tests:
+  - name: 一切正常，配置三天没改，不告警
+    interval: 1m
+    input_series:
+      - { series: 'yaihub_server_leader{server="a"}', values: '1x4320' }
+      - { series: 'yaihub_server_leader{server="b"}', values: '0x4320' }
+      - { series: 'up{server="a"}', values: '1x4320' }
+      - { series: 'up{gateway="gw"}', values: '1x4320' }
+      - { series: 'yaihub_gateway_snapshot_timestamp_seconds{gateway="gw"}', values: '0+60x4320' } # 配置没变，时间照样前移
+      - { series: 'yaihub_server_node_online{node="n1"}', values: '1x4320' }
+      - { series: 'yaihub_device_healthy{node="n1",index="0"}', values: '1x4320' }
+      - { series: 'yaihub_server_certificate_expiry_timestamp_seconds{server="a",certificate="ca"}', values: '600000000x4320' }
+      - { series: 'yaihub_gateway_requests_total{service="qwen",result="ok",status="2xx"}', values: '0+600x4320' }
+      - { series: 'yaihub_gateway_requests_total{service="qwen",result="replica_error",status="4xx"}', values: '0+300x4320' } # 调用方的错
+      - { series: 'yaihub_gateway_first_token_seconds_bucket{service="qwen",le="5"}', values: '0+600x4320' }
+      - { series: 'yaihub_gateway_first_token_seconds_bucket{service="qwen",le="+Inf"}', values: '0+600x4320' }
+      - { series: 'yaihub_gateway_first_token_seconds_count{service="qwen"}', values: '0+600x4320' }
+    promql_expr_test:
+      - { expr: 'count(ALERTS)', eval_time: 3d, exp_samples: [] }
+
+  - name: 一直生成不出快照，三分钟内告警
+    interval: 15s
+    input_series:
+      - { series: 'yaihub_server_leader{server="a"}', values: '1x40' }
+      - { series: 'yaihub_gateway_snapshot_timestamp_seconds{gateway="gw"}', values: '0+15x8 120x32' } # 第 2 分钟停住
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 4m, exp_samples: [{ value: 0 }] }
+      - { expr: 'ALERTS{alertname="YaihubSnapshotStale",alertstate="firing"}', eval_time: 5m, exp_samples: [{ labels: 'ALERTS{alertname="YaihubSnapshotStale",alertstate="firing",gateway="gw",severity="critical"}', value: 1 }] }
+
+  - name: 控制面都不在了
+    interval: 15s
+    input_series:
+      - { series: 'yaihub_server_leader{server="a"}', values: '1x4 stale' }
+      - { series: 'up{server="a"}', values: '1x4 0x40' }
+      - { series: 'up{gateway="gw"}', values: '1x44' }
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 4m
+        exp_samples: [{ labels: '{alertname="YaihubNoLeader"}', value: 1 }, { labels: '{alertname="YaihubTargetDown"}', value: 1 }]
+
+  - name: 节点失联、卡故障、磁盘快满
+    interval: 1m
+    input_series:
+      - { series: 'yaihub_server_leader{server="a"}', values: '1x30' }
+      - { series: 'yaihub_server_node_online{node="n1"}', values: '1 0x29' }
+      - { series: 'yaihub_server_node_online{node="n2"}', values: '1x30' }
+      - { series: 'yaihub_device_healthy{node="n2",index="3",model="H200",health="xid",uuid="GPU-1"}', values: '0x30' }
+      - { series: 'yaihub_node_disk_used_bytes{node="n2"}', values: '95x30' }
+      - { series: 'yaihub_node_disk_total_bytes{node="n2"}', values: '100x30' }
+      - { series: 'yaihub_node_disk_used_bytes{node="n1"}', values: '86x30' }
+      - { series: 'yaihub_node_disk_total_bytes{node="n1"}', values: '100x30' }
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: YaihubNodeOffline
+        exp_alerts:
+          - exp_labels: { node: n1, severity: critical }
+            exp_annotations: { summary: 节点 n1 失联, description: 机器或网络出了问题。上面的副本会按部署的设置迁移到别的节点。 }
+      - eval_time: 15m
+        alertname: YaihubDeviceFaulty
+        exp_alerts:
+          - exp_labels: { node: n2, index: "3", model: H200, health: xid, uuid: GPU-1, severity: critical }
+            exp_annotations: { summary: 节点 n2 的 3 号卡不正常, description: H200，状态 xid，UUID GPU-1。处理硬件之后，在节点详情里手动恢复。 }
+      - eval_time: 15m
+        alertname: YaihubDiskAlmostFull
+        exp_alerts:
+          - exp_labels: { node: n2, severity: warning }
+            exp_annotations: { summary: 节点 n2 放模型的磁盘用了 95%, description: 平台在用到 85% 时会清理没人用的模型和镜像，到了 90% 说明清理不出来。删掉不用的部署，或换大一点的磁盘。 }
+
+  - name: 很久没备份、证书快到期
+    interval: 1h
+    input_series:
+      - { series: 'yaihub_server_leader{server="a"}', values: '1x100' }
+      - { series: 'yaihub_server_backup_timestamp_seconds{server="a"}', values: '3600x100' }
+      - { series: 'yaihub_server_certificate_expiry_timestamp_seconds{server="a",certificate="console"}', values: '1300000x100' }
+      - { series: 'yaihub_gateway_certificate_expiry_timestamp_seconds{gateway="gw"}', values: '1300000x100' }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="YaihubBackupOld"}) or vector(0)', eval_time: 48h, exp_samples: [{ value: 0 }] }
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 50h
+        exp_samples: [{ labels: '{alertname="YaihubBackupOld"}', value: 1 }, { labels: '{alertname="YaihubCertificateExpiring"}', value: 2 }]
+
+  - name: 首 token 变慢、错误率高
+    interval: 1m
+    input_series:
+      - { series: 'yaihub_server_leader{server="a"}', values: '1x30' }
+      - { series: 'yaihub_gateway_first_token_seconds_bucket{service="slow",le="5"}', values: '0+10x30' }
+      - { series: 'yaihub_gateway_first_token_seconds_bucket{service="slow",le="10"}', values: '0+60x30' }
+      - { series: 'yaihub_gateway_first_token_seconds_bucket{service="slow",le="+Inf"}', values: '0+60x30' }
+      - { series: 'yaihub_gateway_first_token_seconds_count{service="slow"}', values: '0+60x30' }
+      - { series: 'yaihub_gateway_requests_total{service="bad",result="ok",status="2xx"}', values: '0+80x30' }
+      - { series: 'yaihub_gateway_requests_total{service="bad",result="replica_unreachable",status="5xx"}', values: '0+10x30' }
+      - { series: 'yaihub_gateway_requests_total{service="bad",result="replica_disconnected",status="2xx"}', values: '0+10x30' } # 返回到一半断掉
+      - { series: 'yaihub_gateway_requests_total{service="rare",result="replica_unreachable",status="5xx"}', values: '0+1x30' } # 一分钟才一个，不告警
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 20m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="YaihubFirstTokenSlow",alertstate="firing",service="slow",severity="warning"}', value: 1 }
+          - { labels: 'ALERTS{alertname="YaihubErrorRateHigh",alertstate="firing",service="bad",severity="critical"}', value: 1 }

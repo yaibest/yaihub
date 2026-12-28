@@ -200,6 +200,7 @@
 | 2-K1 | 完成 | 指标令牌能取服务发现列表，不能访问别的接口，错的令牌被拒绝 → `TestPrometheusDiscovery`；用同一个令牌取列表，再逐个抓到两个节点 → `TestE2EPrometheus`；真正的 Prometheus 原样用安装指南里的配置，只换了地址，两个节点都是 `up` | — |
 | 2-K2 | 完成 | 合规的沿用、不合规的换新的 → `TestRequestID`；响应头、错误信息、网关日志、转给引擎的、记录里是同一个编号，每一种失败停在哪一步、哪个副本，记录里没有请求的内容 → `TestRequestLog`；实时会话 → `TestSessionLog`；引擎日志里也是同一个编号 → 假引擎的测试；另用真的 vLLM v0.35.0（CPU 版，Qwen3-0.6B）经网关核对：编号一致，日志里搜不到提示词；一把密钥刷错误、同时有很多慢请求时，别人失败的照样记下 → `TestLogCaps`；上报后马上按编号查得到，别的项目的人看不到，401 只有管理员看得到 → `TestRequestLogs`、`TestPermissions`；断开后补上、重复上报不重复、太旧的不要 → `TestSaveRequests`；7 天后清掉 → `TestPartitionRetention`；外送 → `TestLogSinks`；命令行 → `TestEveryCommand`；页面 → `phase2.test.tsx`，看过桌面和手机宽度的截图 | SGLang 没有这个开关，记在需求池 |
 | 2-K3 | 完成 | 服务发现列出节点、网关、控制面，令牌不对的拒绝，指标都有 → `TestPrometheusDiscovery`；整套环境里用同一个令牌逐个抓到两个节点、网关、控制面 → `TestE2EPrometheus`；标签里没有密钥、最终用户、请求编号和写错的服务名，删掉的服务不留序列 → `TestMeters`；推不到网关、连接还好好的 → 自己重连，新密钥生效 → `TestGatewayRecoversFromSilence`，很久没消息、版本没收到、旧版控制面三种情况 → `TestReconnectWhenBehind`；按默认间隔最多 20 秒发现版本不对，30 秒发现没有消息；一直生成不出快照时超过 2 分钟记事件，配置没变时时间照样前移、不误报 → `TestSnapshotStale` | Prometheus 的告警规则在 2-K4 |
+| 2-K4 | 完成 | 照安装指南里的配置起一个真的 Prometheus，导入规则：每条都能算，一切正常时不告警；三张看板的每条查询都能执行，用到的指标都抓得到 → `TestE2EMonitoring`，合并后由 CI 跑；看板用了代码里没有的指标就失败（试过改一个指标名）、每条规则都有说明和测试 → `test/monitoring`；规则的语法，和每条规则什么时候告警、什么时候不告警 → `make monitoring`，每次提交都跑；备份时间、证书到期时间 → `TestPrometheusDiscovery`、`TestCustomCertificate`、`TestCertificateExpiry`；三张看板在 Grafana 13.2.9 里导入，浅色和深色都看过 | 假设备插件不报每个副本占的显存，这一项要在真机上看 |
 
 ## 长稳测试
 

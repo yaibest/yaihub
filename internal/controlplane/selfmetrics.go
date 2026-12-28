@@ -79,6 +79,8 @@ var (
 	descSnapshot      = prometheus.NewDesc("yaihub_server_snapshot_timestamp_seconds", "最近一次成功生成网关配置的时间，只有主控制面有", nil, nil)
 	descNodeOnline    = prometheus.NewDesc("yaihub_server_node_online", "节点是不是连着，只有主控制面有", []string{"node"}, nil)
 	descGateways      = prometheus.NewDesc("yaihub_server_gateways_online", "连着的网关数，只有主控制面有", nil, nil)
+	descBackup        = prometheus.NewDesc("yaihub_server_backup_timestamp_seconds", "上次备份成功的时间，从来没有备份过时没有这一项。只有主控制面有", nil, nil)
+	descCert          = prometheus.NewDesc("yaihub_server_certificate_expiry_timestamp_seconds", "证书什么时候到期：console 是控制台用的企业证书，ca 是平台内部的 CA", []string{"certificate"}, nil)
 	descPushBacklog   = prometheus.NewDesc("yaihub_server_push_backlog", "推送渠道还没送出去的事件数，只有主控制面有", []string{"channel"}, nil)
 	descShipBacklog   = prometheus.NewDesc("yaihub_server_ship_backlog", "日志外送目标还没送出去的条数，只有主控制面有", []string{"sink", "stream"}, nil)
 	reconcileBuckets  = []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30}
@@ -90,7 +92,7 @@ type serverMeters struct{ s *Server }
 
 // Describe 实现 prometheus.Collector。
 func (serverMeters) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descLeader, descDatabaseUp, descDatabase, descSnapshot, descNodeOnline, descGateways, descPushBacklog, descShipBacklog} {
+	for _, d := range []*prometheus.Desc{descLeader, descDatabaseUp, descDatabase, descSnapshot, descNodeOnline, descGateways, descBackup, descCert, descPushBacklog, descShipBacklog} {
 		ch <- d
 	}
 }
@@ -117,6 +119,12 @@ func (m serverMeters) Collect(ch chan<- prometheus.Metric) {
 		_, n := s.gateways.inflight()
 		gauge(descGateways, float64(n))
 	}
+	gauge(descCert, float64(s.ca.Cert.NotAfter.Unix()), "ca")
+	if s.cert != nil {
+		if c, err := s.cert.Get(); err == nil {
+			gauge(descCert, float64(c.Leaf.NotAfter.Unix()), "console")
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), scrapeTimeout)
 	defer cancel()
 	start := time.Now()
@@ -131,6 +139,7 @@ func (m serverMeters) Collect(ch chan<- prometheus.Metric) {
 	}
 	online := s.nodes.online()
 	s.count(ctx, `SELECT name, '', 0 FROM nodes`, func(node, _ string, _ int64) { flag(descNodeOnline, slices.Contains(online, node), node) })
+	s.count(ctx, `SELECT '', '', extract(epoch FROM backed_up_at)::bigint FROM cluster WHERE backed_up_at IS NOT NULL`, func(_, _ string, at int64) { gauge(descBackup, float64(at)) })
 	for _, c := range s.globalSettings().Channels { // 没有积压的也要有，才看得出是 0 还是没配置
 		s.count(ctx, `SELECT $1::text, '', count(*) FROM deliveries WHERE channel=$1 AND NOT done`, func(channel, _ string, n int64) { gauge(descPushBacklog, float64(n), channel) }, c.Name)
 	}

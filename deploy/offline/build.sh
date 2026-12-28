@@ -31,6 +31,7 @@ docker save -o "$d/images/node.tar" "ghcr.io/yaibest/yaihub-node:$version"
 # shellcheck disable=SC2086 # 每个引擎镜像是一个参数
 [ -z "$engines" ] || docker save -o "$d/images/engines.tar" $engines
 cp "$root/deploy/compose/compose.yaml" "$root/deploy/compose/install.sh" "$root/deploy/offline/README.md" "$d/"
+cp -R "$root/deploy/monitoring" "$d/"
 cp "$root/bin/linux-$arch/yaihub" "$d/yaihub"
 printf 'YAIHUB_IMAGE=ghcr.io/yaibest/yaihub-server:%s\nYAIHUB_NODE_IMAGE=ghcr.io/yaibest/yaihub-node:%s\n' "$version" "$version" > "$d/versions.env"
 (cd "$d" && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)
