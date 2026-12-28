@@ -146,7 +146,8 @@ func benchCluster(t *testing.T, replicas int) (*cluster, *loadTool) {
 	c.startGateway()
 	tool := newLoadTool()
 	slow := func(e *engine.Config) {
-		e.TTFT, e.TokenInterval, e.MaxRunning = 30*time.Millisecond, 5*time.Millisecond, 4
+		// 一个请求约 0.2 秒：太短的话，机器慢时网关的开销占比大，拐点会测偏。
+		e.TTFT, e.TokenInterval, e.MaxRunning = 90*time.Millisecond, 15*time.Millisecond, 4
 	}
 	c.node(simnode.Config{Name: "gpu-01", Devices: 4, Engines: true, Metrics: true, Engine: slow, Command: tool.command})
 	c.deploy("demo", replicas)
