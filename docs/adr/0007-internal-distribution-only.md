@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # 只做内部分发，不做对外售卖
