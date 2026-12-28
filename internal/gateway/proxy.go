@@ -86,6 +86,9 @@ var anthropicTypes = map[int]string{
 	http.StatusServiceUnavailable: "overloaded_error", http.StatusGatewayTimeout: "timeout_error",
 }
 
+// pathCounting 只数 token，不生成内容。
+const pathCounting = "/v1/messages/count_tokens"
+
 func isMessages(path string) bool {
 	return path == "/v1/messages" || strings.HasPrefix(path, "/v1/messages/")
 }
