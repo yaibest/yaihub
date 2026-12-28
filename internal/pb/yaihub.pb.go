@@ -4511,6 +4511,7 @@ type GwKey struct {
 	Tpm              int64                  `protobuf:"varint,8,opt,name=tpm,proto3" json:"tpm,omitempty"`                                                   // 每分钟 token 数
 	MaxSessions      int32                  `protobuf:"varint,9,opt,name=max_sessions,json=maxSessions,proto3" json:"max_sessions,omitempty"`                // 同时进行的实时会话数
 	Ipm              int64                  `protobuf:"varint,10,opt,name=ipm,proto3" json:"ipm,omitempty"`                                                  // 每分钟图片张数
+	Paused           string                 `protobuf:"bytes,11,opt,name=paused,proto3" json:"paused,omitempty"`                                             // 个人密钥暂停的原因，原样告诉调用方；空表示没有暂停。暂停时 expires_unix 是 1，旧版网关会当成过期
 	Benchmark        bool                   `protobuf:"varint,20,opt,name=benchmark,proto3" json:"benchmark,omitempty"`                                      // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
 	BenchmarkReplica string                 `protobuf:"bytes,21,opt,name=benchmark_replica,json=benchmarkReplica,proto3" json:"benchmark_replica,omitempty"` // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 	unknownFields    protoimpl.UnknownFields
@@ -4615,6 +4616,13 @@ func (x *GwKey) GetIpm() int64 {
 		return x.Ipm
 	}
 	return 0
+}
+
+func (x *GwKey) GetPaused() string {
+	if x != nil {
+		return x.Paused
+	}
+	return ""
 }
 
 func (x *GwKey) GetBenchmark() bool {
@@ -5072,7 +5080,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"audioField\x12#\n" +
 	"\rconsent_field\x18\x05 \x01(\tR\fconsentField\x12\x1d\n" +
 	"\n" +
-	"text_field\x18\x06 \x01(\tR\ttextField\"\xcb\x02\n" +
+	"text_field\x18\x06 \x01(\tR\ttextField\"\xe3\x02\n" +
 	"\x05GwKey\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12\x1a\n" +
@@ -5084,7 +5092,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x03tpm\x18\b \x01(\x03R\x03tpm\x12!\n" +
 	"\fmax_sessions\x18\t \x01(\x05R\vmaxSessions\x12\x10\n" +
 	"\x03ipm\x18\n" +
-	" \x01(\x03R\x03ipm\x12\x1c\n" +
+	" \x01(\x03R\x03ipm\x12\x16\n" +
+	"\x06paused\x18\v \x01(\tR\x06paused\x12\x1c\n" +
 	"\tbenchmark\x18\x14 \x01(\bR\tbenchmark\x12+\n" +
 	"\x11benchmark_replica\x18\x15 \x01(\tR\x10benchmarkReplica2\xc3\x01\n" +
 	"\vNodeService\x127\n" +

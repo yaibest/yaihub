@@ -392,6 +392,7 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 		Project string    `db:"project"`
 		Req     int64     `db:"requests"`
 		In      int64     `db:"input_tokens"`
+		Person  string    `db:"person"`
 		Out     int64     `db:"output_tokens"`
 		Images  int64     `db:"images"`
 		Errs    int64     `db:"errors"`
@@ -412,24 +413,34 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 	if p.Since.IsZero() {
 		p.Since = p.Until.Add(-24 * time.Hour)
 	}
+	own, err := s.keysOf(r.Context(), actor(r.Context()))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	of, err := s.keysOf(r.Context(), p.User)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	// 直方图逐桶相加：把每一行拆成 (桶号, 计数) 再汇总。
 	rows, err := store.Many[row](r.Context(), s.db, `WITH u AS (
 			SELECT date_trunc($1, minute) AS t, * FROM usage_minutes WHERE minute>=$2 AND minute<$3 AND ($4='' OR key_id=$4) AND ($5='' OR service=$5)
 				-- 看得到密钥或服务之一就看得到这一行；自己的总看得到
-				AND ($6::text[] IS NULL OR key_id IN (SELECT id FROM api_keys WHERE project=ANY($6)) OR service IN (SELECT name FROM services WHERE project=ANY($6)) OR key_id=$8) AND ($9='' OR key_id=$9)
+				AND ($6::text[] IS NULL OR key_id IN (SELECT id FROM api_keys WHERE project=ANY($6)) OR service IN (SELECT name FROM services WHERE project=ANY($6)) OR key_id=ANY($8)) AND ($9::text[] IS NULL OR key_id=ANY($9))
 				AND ($7='' OR coalesce((SELECT project FROM api_keys WHERE id=key_id), (SELECT project FROM services WHERE name=service), '')=$7)),
 		h AS (SELECT t, key_id, service, i, sum(a) AS a, sum(b) AS b FROM u, unnest(ttft_hist, latency_hist) WITH ORDINALITY AS x(a,b,i) GROUP BY t, key_id, service, i),
 		hh AS (SELECT t, key_id, service, array_agg(a::bigint ORDER BY i) AS ttft, array_agg(b::bigint ORDER BY i) AS latency FROM h GROUP BY t, key_id, service),
 		g AS (SELECT t, key_id, service, sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens, sum(images)::bigint AS images, sum(errors)::bigint AS errors FROM u GROUP BY t, key_id, service)
-		SELECT g.*, hh.ttft, hh.latency, coalesce(k.name,'') AS key_name, coalesce(k.project, v.project, '') AS project FROM g JOIN hh USING (t, key_id, service) LEFT JOIN api_keys k ON k.id=g.key_id LEFT JOIN services v ON v.name=g.service ORDER BY t DESC, service, key_id LIMIT 10000`,
-		st, p.Since, p.Until, p.Key, p.Service, managedScope(r.Context()), p.Project, ownKey(r.Context()), personKey(p.User))
+		SELECT g.*, hh.ttft, hh.latency, coalesce(k.name,'') AS key_name, coalesce(k.person,'') AS person, coalesce(k.project, v.project, '') AS project FROM g JOIN hh USING (t, key_id, service) LEFT JOIN api_keys k ON k.id=g.key_id LEFT JOIN services v ON v.name=g.service ORDER BY t DESC, service, key_id LIMIT 10000`,
+		st, p.Since, p.Until, p.Key, p.Service, managedScope(r.Context()), p.Project, own, of)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	out := make([]api.UsageRow, len(rows))
 	for i, x := range rows {
-		name, person := keyTitle(cmp.Or(x.Key, oldPlaygroundID), x.KeyName)
+		name, person := keyTitle(cmp.Or(x.Key, oldPlaygroundID), x.KeyName, x.Person)
 		out[i] = api.UsageRow{Time: x.Time, Key: x.Key, KeyName: name, User: person, Service: x.Service, Project: x.Project, Requests: x.Req, InputTokens: x.In, OutputTokens: x.Out, Images: x.Images, Errors: x.Errs,
 			TtftP50: quantile(x.Ttft, .5), TtftP95: quantile(x.Ttft, .95), LatencyP50: quantile(x.Latency, .5), LatencyP95: quantile(x.Latency, .95)}
 	}
@@ -518,6 +529,11 @@ func (s *Server) overview(ctx context.Context) (api.Overview, error) {
 	}
 	if _, n := s.gateways.inflight(); n == 0 && time.Since(s.startedAt()) > 30*time.Second {
 		add(api.LevelSerious, "gateway", "没有网关连接", "已有网关会按本地快照继续服务，但新的改动不会生效。请检查网关进程", time.Time{})
+	}
+	if u := auditOf(ctx).user; u != nil && u.Role == api.RoleAdmin && s.globalSettings().Identity.Ldap.Enabled { // 别人处理不了，也不该看到名单
+		if d, err := s.directoryState(ctx); err == nil && len(d.Held) > 0 {
+			add(api.LevelSerious, "directory", fmt.Sprintf("有 %d 个人的密钥要停掉，等你确认", len(d.Held)), "和 LDAP 核对出来的人太多，先没有动。多半是查找条件改错了", deref(d.CheckedAt))
+		}
 	}
 	sortAttention(out.Attention)
 	es, err := store.Many[event](ctx, s.db, `SELECT * FROM events WHERE $1::text[] IS NULL OR project='' OR project=ANY($1) ORDER BY time DESC, id DESC LIMIT 20`, scopeOf(ctx))

@@ -36,6 +36,7 @@ type Project struct {
 	IPM         int64     `db:"ipm"`
 	MaxSessions int       `db:"max_sessions"`
 	MaxInflight int       `db:"max_inflight"`
+	SelfService bool      `db:"self_service"`
 	CreatedAt   time.Time `db:"created_at"`
 	UpdatedAt   time.Time `db:"updated_at"`
 }
@@ -121,17 +122,6 @@ func managedScope(ctx context.Context) []string {
 	return scopeOf(ctx)
 }
 
-// ownKey 是当前用户自己在体验页里的请求的密钥编号，自己的总是看得到。
-func ownKey(ctx context.Context) string { return wire.PersonKeyID(actor(ctx)) }
-
-// personKey 是按使用人筛选时要找的密钥编号；不筛选时为空。
-func personKey(name string) string {
-	if name == "" {
-		return ""
-	}
-	return wire.PersonKeyID(name)
-}
-
 // resolveProject 决定对象属于哪个项目。old 是已有对象的项目，新建时为空。
 func resolveProject(ctx context.Context, q store.Querier, want, old string) (string, error) {
 	if old != "" {
@@ -174,7 +164,7 @@ func checkSecretProject(ctx context.Context, q store.Querier, project string, sp
 	return nil
 }
 
-// objectProject 查事件所属的项目。集群事件返回空；查不到归属的返回“-”，只有管理员能看到。
+// objectProject 查事件所属的项目。集群事件返回空；查不到归属的、说到具体的人的返回“-”，只有管理员能看到。
 const objectProject = `SELECT CASE split_part($1::text,'/',1)
 	WHEN 'deployment' THEN coalesce((SELECT project FROM deployments WHERE name=split_part($1,'/',2)), last.project, '-')
 	WHEN 'service' THEN coalesce((SELECT project FROM services WHERE name=substr($1, 9)), last.project, '-')
@@ -183,6 +173,7 @@ const objectProject = `SELECT CASE split_part($1::text,'/',1)
 	WHEN 'voice' THEN coalesce((SELECT project FROM voices WHERE lower(name)=lower(substr($1, 7))), last.project, '-')
 	WHEN 'preset' THEN coalesce((SELECT project FROM presets WHERE name=substr($1, 8)), last.project, '-')
 	WHEN 'project' THEN split_part($1,'/',2)
+	WHEN 'user' THEN '-' WHEN 'directory' THEN '-'
 	ELSE '' END
 	FROM (SELECT (SELECT project FROM events WHERE object=$1 ORDER BY time DESC LIMIT 1) AS project) last`
 
@@ -327,13 +318,12 @@ const (
 	playgroundName  = "控制台体验"
 )
 
-// keyTitle 补上体验页的名字和使用人。
-func keyTitle(id, name string) (title, person string) {
-	person = wire.PersonOf(id)
-	if person != "" || id == oldPlaygroundID {
-		return playgroundName, person
+// keyTitle 补上体验页的名字和使用人。person 是个人密钥的主人。
+func keyTitle(id, name, person string) (string, string) {
+	if p := wire.PersonOf(id); p != "" || id == oldPlaygroundID {
+		return playgroundName, p
 	}
-	return name, ""
+	return name, person
 }
 
 // ---------- 接口 ----------
@@ -375,7 +365,7 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 	for i := range rows {
 		p := &rows[i]
 		v := api.Project{Name: p.Name, Version: p.Version, Description: p.Description, DeviceQuota: p.DeviceQuota, DevicesUsed: p.Used, Pools: p.Pools, Limits: p.limits(),
-			Deployments: p.Deployments, Services: p.Services, ApiKeys: p.Keys, Secrets: p.Secrets, Members: []api.ProjectMember{}, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+			Deployments: p.Deployments, Services: p.Services, ApiKeys: p.Keys, Secrets: p.Secrets, Members: []api.ProjectMember{}, SelfService: p.SelfService, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 		for _, m := range ms {
 			if m.Project == p.Name {
 				v.Members = append(v.Members, api.ProjectMember{User: m.User, Role: m.Role, FromGroup: m.Group, Admin: m.Admin, Disabled: m.Off})
@@ -389,9 +379,9 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 	return out, nil
 }
 
-// trimProject 只留下使用者该看到的：名字和说明。项目管理员要管成员和密钥，再加上这两样和项目的上限。
+// trimProject 只留下使用者该看到的：名字、说明，和能不能自己建密钥。项目管理员要管成员和密钥，再加上这两样和项目的上限。
 func trimProject(v api.Project, manages bool) api.Project {
-	out := api.Project{Name: v.Name, Version: v.Version, Description: v.Description, Pools: []string{}, Members: []api.ProjectMember{}, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
+	out := api.Project{Name: v.Name, Version: v.Version, Description: v.Description, Pools: []string{}, Members: []api.ProjectMember{}, SelfService: v.SelfService, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
 	if manages {
 		out.Members, out.Limits, out.ApiKeys, out.Services = v.Members, v.Limits, v.ApiKeys, v.Services
 	}
@@ -540,6 +530,7 @@ func (s *Server) SetProjectMember(w http.ResponseWriter, r *http.Request, name, 
 		}
 		auditOf(ctx).detail = detail
 		s.emit(ctx, api.LevelInfo, "project/"+name, reason, detail)
+		s.wake() // 他的个人密钥跟着变
 		return s.projectView(ctx, name)
 	}()
 	reply(w, r, http.StatusOK, out, err)
@@ -576,6 +567,7 @@ func (s *Server) RemoveProjectMember(w http.ResponseWriter, r *http.Request, nam
 	}()
 	if err == nil {
 		s.emit(ctx, api.LevelInfo, "project/"+name, "MemberRemoved", "移出成员 "+member)
+		s.wake()
 	}
 	noContent(w, r, err)
 }
@@ -767,6 +759,13 @@ func (s *Server) MoveToProject(w http.ResponseWriter, r *http.Request, name stri
 					}
 					moved = append(moved, k.object+n)
 				}
+			}
+			var mine []string
+			if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(name), '{}') FROM api_keys WHERE id=ANY($1) AND person<>''`, nonNil(in.ApiKeys)).Scan(&mine); err != nil {
+				return err
+			}
+			if len(mine) > 0 {
+				return invalid("%s 是个人密钥，不能换项目。让他到新项目里自己建一把", mine[0])
 			}
 			return checkSameProject(ctx, tx)
 		})

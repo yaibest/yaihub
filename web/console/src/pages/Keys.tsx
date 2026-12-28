@@ -8,6 +8,7 @@ import type { ApiKey } from '../api/types.ts'
 import { useNow } from '../lib/clock.ts'
 import { dateTime, num } from '../lib/format.ts'
 import { useUser } from '../lib/permissions.ts'
+import { href } from '../lib/router.ts'
 import { Ago, Btn, Code, Load, MenuItem, Note, PageHead, RowMenu } from '../ui/basic.tsx'
 import { Check, Field, Input, Search, Toolbar, useSearch } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
@@ -18,6 +19,16 @@ import { ListTable } from '../ui/table.tsx'
 /** 没有设置的不写；全都没有时写“不限”。 */
 export const keyLimits = (k: Pick<ApiKey, 'rpm' | 'tpm' | 'ipm' | 'maxInflight' | 'maxSessions'>): string =>
   [k.rpm && `${num(k.rpm)} 请求/分钟`, k.tpm && `${num(k.tpm)} token/分钟`, k.ipm && `${num(k.ipm)} 张图片/分钟`, k.maxInflight && `在途 ${num(k.maxInflight)}`, k.maxSessions && `会话 ${num(k.maxSessions)}`].filter(Boolean).join('，') || '不限'
+
+export function KeyStatus({ of: k, now }: { of: ApiKey; now: number }) {
+  if (k.revoked) return <Status info={{ ...DISABLED, text: '已吊销' }} />
+  if (k.expiresAt && Date.parse(k.expiresAt) < now) return <Status info={{ ...WARN, text: '已过期' }} />
+  if (k.paused) return <><Status info={{ ...WARN, text: '已暂停' }} /><div className="small muted wrap">{k.paused}</div></>
+  return <Status info={ENABLED} />
+}
+
+/** many 为真时要写明只限本项目。 */
+export const servicesText = (k: ApiKey, many: boolean): string => (k.services?.length ? k.services.join('、') : many ? '本项目的全部服务' : '全部服务')
 
 export function KeysPage() {
   const query = useQuery('api-keys', () => api('get', '/api-keys'))
@@ -36,31 +47,28 @@ export function KeysPage() {
   }
   return (
     <>
-      <PageHead title="API 密钥" sub={<>调用方用 <code>Authorization: Bearer 密钥</code> 访问服务。密钥只在创建时显示一次。</>}>
+      <PageHead title="API 密钥" sub={<>调用方用 <code>Authorization: Bearer 密钥</code> 访问服务。应用密钥在这里建，不跟着人失效；个人密钥由本人在“我的密钥”里建，人走了就停。</>}>
         <Btn kind="primary" icon={Plus} need="key.write" onClick={() => setEditing('new')}>新建密钥</Btn>
       </PageHead>
-      <Toolbar><Search label="搜索名称、归属人" /><ProjectFilter /></Toolbar>
+      <Toolbar><Search label="搜索名称、归属人、个人或应用" /><ProjectFilter /></Toolbar>
       <Load query={query}>
         {(items) => (
-          <ListTable items={filter(items).filter((k) => match(k.name, k.owner, k.project, k.prefix))} unit="个密钥" empty={items.length ? '没有符合条件的密钥' : '还没有 API 密钥'} head={<tr><th>名称</th>{many && <th>项目</th>}<th>密钥</th><th>状态</th><th>可访问的服务</th><th>限额</th><th>归属人</th><th>有效期</th><th>最近使用</th><th className="num">今日请求</th><th className="actions"><span className="sr-only">操作</span></th></tr>}>
-            {(k) => {
-              const expired = Boolean(k.expiresAt) && Date.parse(k.expiresAt ?? '') < now
-              return (
-                <tr key={k.id}>
-                  <td className="strong nowrap">{k.name}</td>
-                  {many && <td className="small">{k.project}</td>}
-                  <td className="mono small nowrap">{k.prefix}…</td>
-                  <td><Status info={k.revoked ? { ...DISABLED, text: '已吊销' } : expired ? { ...WARN, text: '已过期' } : ENABLED} /></td>
-                  <td className="small">{k.services?.length ? k.services.join('、') : many ? '本项目的全部服务' : '全部服务'}</td>
-                  <td className="wrap">{keyLimits(k)}</td>
-                  <td className="small">{k.owner || <span className="muted">未指定</span>}</td>
-                  <td className="small muted nowrap">{k.expiresAt ? dateTime(k.expiresAt).slice(0, 10) : '长期'}</td>
-                  <td className="small nowrap">{k.lastUsedAt ? <Ago at={k.lastUsedAt} /> : <span className="muted">从未使用</span>}</td>
-                  <td className="num">{num(k.requestsToday)}</td>
-                  <td className="actions">{!k.revoked && <RowMenu name={k.name}><MenuItem need="key.write" project={k.project} onClick={() => setEditing(k)}>编辑</MenuItem><MenuItem danger need="key.write" project={k.project} onClick={() => revoke(k)}>吊销</MenuItem></RowMenu>}</td>
-                </tr>
-              )
-            }}
+          <ListTable items={filter(items).filter((k) => match(k.name, k.owner, k.project, k.prefix, k.person ? '个人密钥' : '应用密钥'))} unit="个密钥" empty={items.length ? '没有符合条件的密钥' : '还没有 API 密钥'} head={<tr><th>名称</th>{many && <th>项目</th>}<th>密钥</th><th>状态</th><th>可访问的服务</th><th>限额</th><th>归属人</th><th>有效期</th><th>最近使用</th><th className="num">今日请求</th><th className="actions"><span className="sr-only">操作</span></th></tr>}>
+            {(k) => (
+              <tr key={k.id}>
+                <td className="strong nowrap">{k.name}{k.person && <span className="tag ml-1.5">个人</span>}</td>
+                {many && <td className="small">{k.project}</td>}
+                <td className="mono small nowrap">{k.prefix}…</td>
+                <td><KeyStatus of={k} now={now} /></td>
+                <td className="small">{servicesText(k, many)}</td>
+                <td className="wrap">{keyLimits(k)}</td>
+                <td className="small">{k.owner || <span className="muted">未指定</span>}</td>
+                <td className="small muted nowrap">{k.expiresAt ? dateTime(k.expiresAt).slice(0, 10) : '长期'}</td>
+                <td className="small nowrap">{k.lastUsedAt ? <Ago at={k.lastUsedAt} /> : <span className="muted">从未使用</span>}</td>
+                <td className="num">{num(k.requestsToday ?? 0)}</td>
+                <td className="actions">{!k.revoked && <RowMenu name={k.name}><MenuItem need="key.write" project={k.project} onClick={() => setEditing(k)}>编辑</MenuItem><MenuItem danger need="key.write" project={k.project} onClick={() => revoke(k)}>吊销</MenuItem></RowMenu>}</td>
+              </tr>
+            )}
           </ListTable>
         )}
       </Load>
@@ -80,6 +88,7 @@ const toDay = (at: string | null | undefined): string => {
 export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () => void }) {
   const services = useServices().data ?? []
   const user = useUser()
+  const personal = Boolean(current?.person) // 只能收紧，不能换人、不能变成长期
   const [name, setName] = useState(current?.name ?? '')
   const [owner, setOwner] = useState(current?.owner ?? user.name)
   const [day, setDay] = useState(toDay(current?.expiresAt))
@@ -126,11 +135,12 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
   }
   return (
     <Modal title={current ? `编辑 ${current.name}` : '新建 API 密钥'} onClose={onClose}>
+      {!current && <p className="hint">这是给应用用的密钥，不会因为有人离开而停。自己用的，到<a href={href('my-keys')}>我的密钥</a>里建。</p>}
       <div className="grid2">
         <Field label="名称"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="客服系统" /></Field>
-        <Field label="归属人"><Input value={owner} onChange={(e) => setOwner(e.target.value)} /></Field>
-        <Field label="有效期至（留空为长期）"><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
-        <ProjectField value={project} onChange={(next) => { setProject(next); setChosen([]) }} fixed={Boolean(current)} need="key.write" />
+        <Field label="归属人" hint={personal ? '个人密钥只归本人，不能改。' : undefined}><Input disabled={personal} value={owner} onChange={(e) => setOwner(e.target.value)} /></Field>
+        <Field label={personal ? '有效期至（最长 1 年）' : '有效期至（留空为长期）'}><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+        <ProjectField value={project} onChange={(next) => { setProject(next); setChosen([]) }} fixed={Boolean(current)} hint={personal ? '个人密钥不能换项目。' : undefined} need="key.write" />
       </div>
       <h3 className="subhead">限额（0 为不限）</h3>
       <div className="grid2">
@@ -142,7 +152,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       </div>
       <Check checked={some} onChange={setSome}>只允许访问指定的服务</Check>
       {some && <div className="inset">{names.map((n) => <Check key={n} checked={chosen.includes(n)} onChange={(on) => setChosen(on ? [...chosen, n] : chosen.filter((x) => x !== n))}>{n}</Check>)}{names.length === 0 && '还没有服务'}</div>}
-      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="key.write" project={project} disabled={!name.trim() || (some && chosen.length === 0)} onClick={save}>{current ? '保存' : '创建'}</Btn></ModalFoot>
+      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="key.write" project={project} disabled={!name.trim() || (personal && !day) || (some && chosen.length === 0)} onClick={save}>{current ? '保存' : '创建'}</Btn></ModalFoot>
     </Modal>
   )
 }

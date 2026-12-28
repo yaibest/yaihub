@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 开发和测试用的假数据：正常、失败、失联、滚动更新、等待资源都有。
 import type {
-  ApiKey, AuditLog, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
+  ApiKey, AuditLog, DirectoryCheck, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, ServiceAccount, User, Voice,
   CatalogStatus, Preset, Tuning, UpstreamRecipes,
 } from '../src/api/types.ts'
@@ -33,6 +33,7 @@ export interface MockState {
   keys: ApiKey[]
   secrets: Secret[]
   settings: GlobalSettings
+  directory: DirectoryCheck
   audit: AuditLog[]
   requests: RequestLog[]
   events: PlatformEvent[]
@@ -286,6 +287,8 @@ export function createState(now = Date.now()): MockState {
       { id: 'k1', name: '客服系统', project: 'default', prefix: 'yk_7e2b', version: 1, rpm: 6000, tpm: 2_000_000, maxSessions: 100, services: ['qwen4', 'asr', 'tts'], owner: 'zhang', maxInflight: 64, createdAt: at(86400 * 30), lastUsedAt: at(3), requestsToday: 18432 },
       { id: 'k2', name: '知识库', project: 'default', prefix: 'yk_c41d', version: 1, services: [], owner: 'admin', maxInflight: 0, createdAt: at(86400 * 25), lastUsedAt: at(40), requestsToday: 9210, expiresAt: new Date(now + 86400_000 * 90).toISOString() },
       { id: 'k3', name: '旧版脚本', project: 'default', prefix: 'yk_09af', version: 1, services: ['embed'], owner: 'wang', maxInflight: 4, createdAt: at(86400 * 60), lastUsedAt: at(86400 * 9), requestsToday: 0, expiresAt: at(86400 * 2) },
+      { id: 'k5', name: '林的笔记本', project: 'default', person: 'lin', owner: 'lin', prefix: 'yk_31fa', version: 1, services: [], createdAt: at(86400 * 85), lastUsedAt: at(600), requestsToday: 42, expiresAt: at(-86400 * 4.5) },
+      { id: 'k6', name: '会议转写', project: 'speech', person: 'wang', owner: 'wang', prefix: 'yk_88d2', version: 1, services: ['asr'], createdAt: at(86400 * 40), lastUsedAt: at(86400 * 15), requestsToday: 0, expiresAt: at(-86400 * 50), paused: 'wang 的账号已停用。请找管理员' },
       { id: 'k4', name: '测试', project: 'speech', prefix: 'yk_b3e0', version: 2, revoked: true, services: [], createdAt: at(86400 * 50), requestsToday: 0 },
     ],
     secrets: [
@@ -302,13 +305,14 @@ export function createState(now = Date.now()): MockState {
       identity: { oidc: { enabled: true, title: '用公司账号登录', issuer: 'https://sso.corp/realms/main', clientId: 'yaihub' }, groupRules: [{ group: 'ai-ops', role: 'operator', projects: ['default', 'speech'] }], defaultRole: '' },
     },
     projects: [
-      { name: 'default', version: 1, description: '默认项目', deviceQuota: 0, pools: [], createdAt: at(86400 * 40) },
-      { name: 'speech', version: 3, description: '语音业务', deviceQuota: 5, pools: ['default', 'prod'], limits: { rpm: 6000, maxSessions: 200 }, createdAt: at(86400 * 20) },
+      { name: 'default', version: 1, selfService: true, description: '默认项目', deviceQuota: 0, pools: [], createdAt: at(86400 * 40) },
+      { name: 'speech', version: 3, selfService: true, description: '语音业务', deviceQuota: 5, pools: ['default', 'prod'], limits: { rpm: 6000, maxSessions: 200 }, createdAt: at(86400 * 20) },
     ],
     pools: [
       { name: 'default', version: 1, description: '没有指定资源池的节点' },
       { name: 'prod', version: 2, description: '生产', gatewayAddress: 'https://ai-prod.corp:8000', gateways: ['gw-prod-1'], settings: { httpsProxy: 'http://proxy-prod.corp:3128' } },
     ],
+    directory: { checkedAt: at(3600 * 5), checked: 128, changed: 1, held: [] },
     presets: [],
     recipes: { enabled: true, source: 'https://recipes.vllm.ai', count: 158, updatedAt: at(5 * 3600), checkedAt: at(5 * 3600), changed: 2, refreshing: false },
     catalog: { enabled: true, released: at(86400 * 9), checkedAt: at(7 * 3600), changes: ['新增引擎版本 vllm v0.36.0，镜像 vllm/vllm-openai:v0.36.0', '模型配方：新增 Qwen4；修改 DeepSeek-V3.2'] },

@@ -11,6 +11,9 @@ export function useGatewayUrl(): string {
   return /^https?:\/\//.test(address) ? address : `http://${address}`
 }
 
+/** 把示例里的占位换成真的密钥。只用在刚建好密钥的那一刻：明文不会再出现第二次。 */
+export const withKey = (code: string, key: string): string => code.replace(/\$?YAIHUB_KEY/g, () => key)
+
 /** image 表示示例里带一张图片：对话是看图，图片生成是改图。 */
 export type SnippetInput = { text?: string; voice?: string; format?: string; image?: boolean; size?: string; count?: number; steps?: number }
 const ASK = '图里有什么？'

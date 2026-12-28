@@ -20,13 +20,15 @@ const item = async (name: string) => within((await panel('成员')).getByText(na
 
 describe('使用者', () => {
   it('只有用模型要的几页；不去读部署、节点和事件', async () => {
-    openApp('lin', '#/')
-    expect(await screen.findByRole('heading', { level: 1, name: '服务' })).toBeTruthy()
+    const { unmount } = openApp('lin', '#/')
+    expect(await screen.findByRole('heading', { level: 1, name: '我的密钥' })).toBeTruthy()
     // 落地页也在菜单里亮着
-    expect(screen.getByRole('link', { name: '服务', current: 'page' })).toBeTruthy()
-    expect(await menu()).toEqual(['服务', '体验', '用量', '请求记录'])
+    expect(screen.getByRole('link', { name: '我的密钥', current: 'page' })).toBeTruthy()
+    expect(await menu()).toEqual(['服务', '体验', '我的密钥', '用量', '请求记录'])
     expect(screen.queryByRole('button', { name: /需要处理/ })).toBeNull()
     expect(screen.queryByText('加速卡')).toBeNull()
+    unmount()
+    openApp('lin', '#/services')
     await screen.findByText('qwen4', { selector: 'code' })
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['服务名', '项目', '类型', '状态', '操作'])
     expect(document.body.textContent).not.toContain('qwen4-35b-a3b')
@@ -50,7 +52,7 @@ describe('使用者', () => {
     openApp('lin', hash)
     expect(await screen.findByRole('heading', { level: 1, name: '没有权限' })).toBeTruthy()
   })
-  it('能用体验页，看不到由哪个副本回答；没有密钥时告诉他找谁要', async () => {
+  it('能用体验页，看不到由哪个副本回答；没有密钥时告诉他去哪里建', async () => {
     const user = userEvent.setup()
     openApp('lin', '#/playground?service=qwen4')
     await user.type(await screen.findByLabelText('消息'), '在吗')
@@ -58,7 +60,7 @@ describe('使用者', () => {
     const by = await screen.findByTestId('handled-by')
     expect(by.textContent).toMatch(/首 token/)
     expect(by.textContent).not.toContain('副本')
-    expect(screen.getByText(/没有就找项目管理员要/)).toBeTruthy()
+    expect(within(screen.getByText(/没有就到/)).getByRole('link', { name: '我的密钥' })).toBeTruthy()
   })
   it('用量和请求记录只有自己的，不能按密钥和别人筛选', async () => {
     const { unmount } = openApp('lin', '#/usage')
@@ -83,7 +85,7 @@ describe('项目管理员', () => {
   it('多出密钥和项目两页，只看得到自己管的项目的密钥', async () => {
     openApp('mei', '#/keys')
     await screen.findByText('测试', { selector: 'td' })
-    expect(await menu()).toEqual(['服务', '体验', 'API 密钥', '用量', '请求记录', '项目'])
+    expect(await menu()).toEqual(['服务', '体验', '我的密钥', 'API 密钥', '用量', '请求记录', '项目'])
     expect(screen.queryByText('客服系统')).toBeNull()
   })
   it('新建的密钥放在自己管的项目里，不能选别的项目', async () => {

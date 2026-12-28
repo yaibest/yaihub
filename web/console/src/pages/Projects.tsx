@@ -106,8 +106,10 @@ export function ProjectPage({ name }: { name: string }) {
 /** 成员和他们在这个项目里的标记。项目管理员也能改。 */
 function Members({ project }: { project: Project }) {
   const me = useUser()
+  const manages = useCan('member.write', project.name)
   const [adding, setAdding] = useState(false)
   const path = (user: string) => ({ path: { name: project.name, user } })
+  const setSelfService = (keys: boolean) => act(() => api('put', '/projects/{name}/self-service', { path: { name: project.name }, body: { keys } }), keys ? '成员可以自己建密钥了' : '已关掉密钥自助')
   const mark = (m: ProjectMember, patch: { admin?: boolean; disabled?: boolean }, done: string) =>
     act(() => api('put', '/projects/{name}/members/{user}', { ...path(m.user), body: { admin: m.admin ?? false, disabled: m.disabled ?? false, ...patch } }), done)
   const suspend = async (m: ProjectMember) => {
@@ -137,6 +139,7 @@ function Members({ project }: { project: Project }) {
           </div>
         )
       })}
+      <Check checked={project.selfService ?? false} disabled={!manages} onChange={setSelfService}>成员可以自己建个人密钥 <span className="muted">默认 90 天有效，人走了就停。关掉以后，已有的不受影响</span></Check>
       {adding && <AddMember project={project} onClose={() => setAdding(false)} />}
     </Panel>
   )
@@ -262,7 +265,7 @@ function MoveDialog({ name, onClose }: { name: string; onClose: () => void }) {
     ['services', '服务', others(useServices().data).map((s) => [s.name, s.name, s.project] as const)],
     ['secrets', '凭据', others(useSecrets().data).map((s) => [s.name, s.name, s.project] as const)],
     ['voices', '音色', others(useVoices().data).map((v) => [v.name, v.name, v.project] as const)],
-    ['apiKeys', 'API 密钥', others(keys?.filter((k) => !k.revoked)).map((k) => [k.id, k.name, k.project] as const)],
+    ['apiKeys', 'API 密钥', others(keys?.filter((k) => !k.revoked && !k.person)).map((k) => [k.id, k.name, k.project] as const)],
   ] as const
   const [chosen, setChosen] = useState<Record<(typeof groups)[number][0], string[]>>({ deployments: [], services: [], secrets: [], voices: [], apiKeys: [] })
   const total = Object.values(chosen).reduce((n, list) => n + list.length, 0)

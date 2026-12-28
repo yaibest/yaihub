@@ -77,7 +77,7 @@
 
 ## 鉴权
 
-- 调用方用 `Authorization: Bearer <API 密钥>`。每个密钥可以限定能访问的服务；1b 阶段起，密钥有归属人和有效期。
+- 调用方用 `Authorization: Bearer <API 密钥>`。每个密钥可以限定能访问的服务；1b 阶段起，密钥有归属人和有效期。过期、暂停、写错的都返回 401，代码分别是 `expired_api_key`、`paused_api_key`、`invalid_api_key`。
 - 网关转发时带上对应成员的**引擎密钥**（节点代理为每个成员生成，各不相同），调用方无法绕过网关直接访问引擎。
 - 浏览器发起的 WebSocket 无法带 `Authorization` 头。第 2 阶段提供短期令牌：
   - 用 API 密钥请求 `POST /v1/realtime/client_secrets`，得到绑定这个密钥和一个服务的令牌，默认 5 分钟、最长 30 分钟有效。格式与 OpenAI 相同。

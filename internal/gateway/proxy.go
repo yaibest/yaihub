@@ -273,8 +273,11 @@ func (p *Proxy) authenticate(c *config, r *http.Request) (*caller, *apiError) {
 	if k == nil {
 		return nil, unauthorized("invalid_api_key", "API 密钥无效或已吊销。请在控制台确认，或新建一个")
 	}
+	if k.Paused != "" {
+		return nil, unauthorized("paused_api_key", "API 密钥已暂停："+k.Paused)
+	}
 	if k.ExpiresUnix > 0 && p.now().Unix() >= k.ExpiresUnix {
-		return nil, unauthorized("expired_api_key", "API 密钥已过期。请让管理员延长有效期，或新建一个")
+		return nil, unauthorized("expired_api_key", "API 密钥已过期。个人密钥可以自己在控制台的“我的密钥”里续期；应用密钥请让管理员延长，或新建一个")
 	}
 	return &caller{id: k.Id, key: k}, nil
 }
@@ -297,6 +300,8 @@ func (p *Proxy) authenticateToken(c *config, token string) (*caller, *apiError) 
 		return nil, unauthorized("expired_token", "短期令牌已过期，请重新换取")
 	case k == nil:
 		return nil, unauthorized("invalid_token", "签发这个短期令牌的 API 密钥已吊销")
+	case k.Paused != "":
+		return nil, unauthorized("paused_api_key", "签发这个短期令牌的 API 密钥已暂停："+k.Paused)
 	case k.ExpiresUnix > 0 && now >= k.ExpiresUnix:
 		return nil, unauthorized("expired_token", "签发这个短期令牌的 API 密钥已过期")
 	}

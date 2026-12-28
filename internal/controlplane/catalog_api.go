@@ -457,14 +457,16 @@ type apiKey struct {
 	LastUsedAt  *time.Time `db:"last_used_at"`
 	Today       int64      `db:"today"`
 	Project     string     `db:"project"`
+	Person      string     `db:"person"` // 个人密钥是谁的
+	Paused      string     `db:"paused"` // 见 pausedWhen
 	RPM         int64      `db:"rpm"`
 	TPM         int64      `db:"tpm"`
 	IPM         int64      `db:"ipm"`
 	MaxSessions int        `db:"max_sessions"`
 }
 
-func (k *apiKey) view() api.ApiKey {
-	return api.ApiKey{Id: k.ID, Name: k.Name, Project: k.Project, Version: k.Version, Prefix: k.Prefix, Services: k.Services, Owner: k.Owner, ExpiresAt: k.ExpiresAt,
+func (k *apiKey) view(idle int) api.ApiKey {
+	return api.ApiKey{Person: k.Person, Paused: k.pausedText(idle), Id: k.ID, Name: k.Name, Project: k.Project, Version: k.Version, Prefix: k.Prefix, Services: k.Services, Owner: k.Owner, ExpiresAt: k.ExpiresAt,
 		MaxInflight: k.MaxInflight, Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: k.MaxSessions, Revoked: k.Revoked, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, RequestsToday: k.Today}
 }
 
@@ -495,39 +497,51 @@ func checkKeyServices(ctx context.Context, q store.Querier, project string, serv
 	if u := auditOf(ctx).user; u == nil || u.Role == api.RoleAdmin {
 		return nil
 	}
+	other, err := otherServices(ctx, q, project, services, old)
+	if other != "" {
+		err = forbidden("服务 %s 不属于项目 %s。项目管理员只能选本项目的服务，跨项目的请让管理员来加", other, project)
+	}
+	return err
+}
+
+// onlyServicesOf 要求服务都在这个项目里。个人密钥不能跨项目，谁来改都一样。
+func onlyServicesOf(ctx context.Context, q store.Querier, project string, services []string) error {
+	other, err := otherServices(ctx, q, project, services, nil)
+	if other != "" {
+		err = invalid("服务 %s 不属于项目 %s。个人密钥只能用本项目的服务", other, project)
+	}
+	return err
+}
+
+// otherServices 找出一个不属于这个项目的服务，except 里的不算。看不到的服务说成不存在。
+func otherServices(ctx context.Context, q store.Querier, project string, services, except []string) (string, error) {
 	for _, n := range services {
-		if slices.Contains(old, n) {
+		if slices.Contains(except, n) {
 			continue
 		}
 		var owner string
 		if err := q.QueryRow(ctx, `SELECT project FROM services WHERE name=$1`, n).Scan(&owner); err != nil {
-			return err
+			return "", err
 		}
 		if !sees(ctx, owner) {
-			return notFound("服务", n)
+			return "", notFound("服务", n)
 		}
 		if owner != project {
-			return forbidden("服务 %s 不属于项目 %s。项目管理员只能选本项目的服务，跨项目的请让管理员来加", n, project)
+			return n, nil
 		}
 	}
-	return nil
+	return "", nil
 }
-
-const keyQuery = `SELECT k.*, coalesce((SELECT sum(requests) FROM usage_minutes u WHERE u.key_id=k.id AND u.minute>=date_trunc('day', now())),0)::bigint AS today FROM api_keys k`
 
 // ListApiKeys 列出 API 密钥，不含明文。
 func (s *Server) ListApiKeys(w http.ResponseWriter, r *http.Request) { //nolint:revive // 名字由规范生成
-	ks, err := store.Many[apiKey](r.Context(), s.db, keyQuery+` WHERE $1::text[] IS NULL OR k.project=ANY($1) ORDER BY created_at DESC`, managedScope(r.Context()))
-	out := make([]api.ApiKey, len(ks))
-	for i := range ks {
-		out[i] = ks[i].view()
-	}
-	reply(w, r, http.StatusOK, out, err)
+	ks, err := store.Many[apiKey](r.Context(), s.db, s.keyQuery()+` WHERE $1::text[] IS NULL OR k.project=ANY($1) ORDER BY k.created_at DESC`, managedScope(r.Context()))
+	reply(w, r, http.StatusOK, s.keyViews(ks), err)
 }
 
 func (s *Server) keyView(ctx context.Context, id string) (api.ApiKey, error) {
-	k, err := store.One[apiKey](ctx, s.db, keyQuery+` WHERE k.id=$1`, id)
-	return k.view(), orNotFound(err, "API 密钥", id)
+	k, err := store.One[apiKey](ctx, s.db, s.keyQuery()+` WHERE k.id=$1`, id)
+	return k.view(s.idle()), orNotFound(err, "API 密钥", id)
 }
 
 // CreateApiKey 新建密钥，明文只返回这一次。
@@ -575,6 +589,18 @@ func (s *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) { //nolint
 	reply(w, r, http.StatusCreated, out, err)
 }
 
+// checkPersonal 检查对个人密钥的修改。项目管理员可以收紧它，但它还是那个人的，也不能变成长期的。
+func checkPersonal(ctx context.Context, q store.Querier, old *api.ApiKey, in *api.ApiKeyInput) error {
+	if in.Owner != "" && in.Owner != old.Person {
+		return invalid("这是 %s 的个人密钥，不能改归属人。要给应用用，请新建一把", old.Person)
+	}
+	in.Owner = old.Person
+	if in.ExpiresAt == nil || in.ExpiresAt.After(time.Now().Add((personalMaxDays+1)*24*time.Hour)) {
+		return invalid("个人密钥要有有效期，最长 %d 天", personalMaxDays)
+	}
+	return onlyServicesOf(ctx, q, old.Project, in.Services)
+}
+
 // UpdateApiKey 修改名称、可访问的服务、归属人、有效期和上限。
 func (s *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, id string) { //nolint:revive // 名字由规范生成
 	out, err := func() (api.ApiKey, error) {
@@ -594,7 +620,12 @@ func (s *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, id string)
 		if err != nil {
 			return api.ApiKey{}, err
 		}
-		if err := checkKeyServices(ctx, s.db, old.Project, in.Services, old.Services); err != nil {
+		if old.Person != "" {
+			err = checkPersonal(ctx, s.db, &old, &in)
+		} else {
+			err = checkKeyServices(ctx, s.db, old.Project, in.Services, old.Services)
+		}
+		if err != nil {
 			return api.ApiKey{}, err
 		}
 		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, ipm=$11, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,

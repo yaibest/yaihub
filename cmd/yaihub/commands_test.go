@@ -127,6 +127,20 @@ targets: [{ deployment: demo, weight: 100 }]
 	must(t, "", "key", "create", "app")
 	must(t, "", "key", "revoke", line(must(t, "", "key", "ls"), "app"))
 	wait("已吊销", "key", "ls")
+	must(t, "", "key", "create", "laptop", "--mine", "--days", "3")
+	if out := must(t, "", "key", "ls", "--mine"); !strings.Contains(out, "个人") || strings.Contains(out, "app") {
+		t.Errorf("--mine 应只列出自己的个人密钥：\n%s", out)
+	}
+	laptop := line(must(t, "", "key", "ls"), "laptop")
+	if got, want := must(t, "", "key", "renew", laptop, "--days", "30"), time.Now().AddDate(0, 0, 30).Format(time.DateOnly); !strings.Contains(got, want) {
+		t.Errorf("续期后有效期是 %q，应到 %s", got, want)
+	}
+	must(t, "", "key", "revoke", laptop, "--mine")
+	for _, args := range [][]string{{"--mine", "--owner", "bo"}, {"--days", "3"}} {
+		if _, err := cli(t, "", append([]string{"key", "create", "x"}, args...)...); err == nil {
+			t.Errorf("key create x %v 应该报错", args)
+		}
+	}
 	must(t, "v\n", "secret", "set", "tok")
 	wait("tok", "secret", "ls")
 

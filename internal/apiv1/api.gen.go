@@ -1307,7 +1307,13 @@ type ApiKey struct {
 	MaxSessions int        `json:"maxSessions,omitempty,omitzero"`
 	Name        string     `json:"name"`
 	Owner       string     `json:"owner,omitempty,omitzero"`
-	Prefix      string     `json:"prefix"`
+
+	// Paused 个人密钥暂停的原因；空表示没有暂停
+	Paused string `json:"paused,omitempty,omitzero"`
+
+	// Person 个人密钥是谁的；空表示应用密钥
+	Person string `json:"person,omitempty,omitzero"`
+	Prefix string `json:"prefix"`
 
 	// Project 所属项目
 	Project       string   `json:"project,omitempty,omitzero"`
@@ -1352,6 +1358,12 @@ type ApiKeyInput struct {
 	// Tpm 每分钟 token 数上限，0 表示不限
 	Tpm     int64 `json:"tpm,omitempty,omitzero"`
 	Version int64 `json:"version,omitempty,omitzero"`
+}
+
+// ApiKeyRenew defines model for ApiKeyRenew.
+type ApiKeyRenew struct {
+	// Days 从现在起多少天有效，1–365，不写是 90
+	Days int `json:"days,omitempty,omitzero"`
 }
 
 // ApplyInput defines model for ApplyInput.
@@ -2036,6 +2048,36 @@ type Diagnosis struct {
 	Title      string     `json:"title"`
 }
 
+// DirectoryChange defines model for DirectoryChange.
+type DirectoryChange struct {
+	Reason string `json:"reason"`
+	User   string `json:"user"`
+}
+
+// DirectoryCheck defines model for DirectoryCheck.
+type DirectoryCheck struct {
+	// Changed 改了多少人
+	Changed int `json:"changed"`
+
+	// Checked 核对了多少人
+	Checked int `json:"checked"`
+
+	// CheckedAt 从来没有核对过时为空
+	CheckedAt *time.Time `json:"checkedAt,omitzero"`
+
+	// Held 要停掉的人太多，等管理员确认的。这时谁都没有动
+	Held []DirectoryChange `json:"held"`
+
+	// Problem 没有核对成的原因。这时什么都没有改
+	Problem string `json:"problem,omitempty,omitzero"`
+}
+
+// DirectoryCheckRun defines model for DirectoryCheckRun.
+type DirectoryCheckRun struct {
+	// Confirm 确认可以停掉的人。上次因为人太多没有动时，把 held 里的名字写上
+	Confirm []string `json:"confirm,omitempty,omitzero"`
+}
+
 // Disk defines model for Disk.
 type Disk struct {
 	FreeBytes  int64   `json:"freeBytes"`
@@ -2510,8 +2552,11 @@ type Identity struct {
 	// DefaultRole 没有匹配任何用户组时的角色；空表示不允许登录
 	DefaultRole IdentityDefaultRole `json:"defaultRole,omitempty,omitzero"`
 	GroupRules  []GroupRule         `json:"groupRules,omitempty,omitzero"`
-	Ldap        LdapSettings        `json:"ldap,omitempty,omitzero"`
-	Oidc        OidcSettings        `json:"oidc,omitempty,omitzero"`
+
+	// IdleDays 多少天没登录就暂停他的个人密钥，0 表示默认的 30
+	IdleDays int          `json:"idleDays,omitempty,omitzero"`
+	Ldap     LdapSettings `json:"ldap,omitempty,omitzero"`
+	Oidc     OidcSettings `json:"oidc,omitempty,omitzero"`
 }
 
 // IdentityDefaultRole 没有匹配任何用户组时的角色；空表示不允许登录
@@ -2896,6 +2941,19 @@ type ModelVersion struct {
 	UsedBy        []string    `json:"usedBy,omitempty,omitzero"`
 }
 
+// MyApiKeyInput defines model for MyApiKeyInput.
+type MyApiKeyInput struct {
+	// Days 多少天有效，1–365，不写是 90
+	Days int    `json:"days,omitempty,omitzero"`
+	Name string `json:"name"`
+
+	// Project 只在一个项目里时可以不写
+	Project string `json:"project,omitempty,omitzero"`
+
+	// Services 空表示这个项目的全部服务
+	Services []string `json:"services,omitempty,omitzero"`
+}
+
 // Nic defines model for Nic.
 type Nic struct {
 	Addresses []string `json:"addresses,omitempty,omitzero"`
@@ -3227,11 +3285,14 @@ type Project struct {
 	Name    string          `json:"name"`
 
 	// Pools 允许使用的资源池，空表示全部
-	Pools     []string  `json:"pools,omitempty,omitzero"`
-	Secrets   int       `json:"secrets,omitempty,omitzero"`
-	Services  int       `json:"services,omitempty,omitzero"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty,omitzero"`
-	Version   int64     `json:"version"`
+	Pools   []string `json:"pools,omitempty,omitzero"`
+	Secrets int      `json:"secrets,omitempty,omitzero"`
+
+	// SelfService 成员能不能自己建个人密钥
+	SelfService bool      `json:"selfService,omitempty,omitzero"`
+	Services    int       `json:"services,omitempty,omitzero"`
+	UpdatedAt   time.Time `json:"updatedAt,omitempty,omitzero"`
+	Version     int64     `json:"version"`
 }
 
 // ProjectInput defines model for ProjectInput.
@@ -3504,7 +3565,7 @@ type RequestLog struct {
 	// TtftMs 只有流式请求有
 	TtftMs float64 `json:"ttftMs,omitempty,omitzero"`
 
-	// User 在体验页里调用的人
+	// User 在体验页里、或用个人密钥调用的人
 	User string `json:"user,omitempty,omitzero"`
 }
 
@@ -3601,6 +3662,12 @@ type SecretInput struct {
 
 // SecretType defines model for SecretType.
 type SecretType string
+
+// SelfService defines model for SelfService.
+type SelfService struct {
+	// Keys 成员能不能自己建个人密钥。关掉以后，已有的不受影响
+	Keys bool `json:"keys"`
+}
 
 // Service defines model for Service.
 type Service struct {
@@ -3906,7 +3973,7 @@ type UsageRow struct {
 	TtftP50  float64   `json:"ttftP50,omitempty,omitzero"`
 	TtftP95  float64   `json:"ttftP95,omitempty,omitzero"`
 
-	// User 在体验页里调用的人
+	// User 在体验页里、或用个人密钥调用的人
 	User string `json:"user,omitempty,omitzero"`
 }
 
@@ -3919,6 +3986,9 @@ type User struct {
 	LastLoginAt        time.Time `json:"lastLoginAt,omitempty,omitzero"`
 	MustChangePassword bool      `json:"mustChangePassword,omitempty,omitzero"`
 	Name               string    `json:"name"`
+
+	// Paused 他的个人密钥为什么都暂停了；空表示没有暂停
+	Paused string `json:"paused,omitempty,omitzero"`
 
 	// Projects 所在的项目；管理员能看到全部项目，不必加入
 	Projects []string `json:"projects,omitempty,omitzero"`
@@ -4148,7 +4218,7 @@ type ListRequestsParams struct {
 	// Key 密钥编号
 	Key string `form:"key,omitempty" json:"key,omitempty,omitzero"`
 
-	// User 只看这个人在体验页里的
+	// User 只看这个人的：体验页里的，和他的个人密钥的
 	User       string `form:"user,omitempty" json:"user,omitempty,omitzero"`
 	Service    string `form:"service,omitempty" json:"service,omitempty,omitzero"`
 	Deployment string `form:"deployment,omitempty" json:"deployment,omitempty,omitzero"`
@@ -4175,7 +4245,7 @@ type ListTuningsParams struct {
 type GetUsageParams struct {
 	Key string `form:"key,omitempty" json:"key,omitempty,omitzero"`
 
-	// User 只看这个人在体验页里的
+	// User 只看这个人的：体验页里的，和他的个人密钥的
 	User    string `form:"user,omitempty" json:"user,omitempty,omitzero"`
 	Service string `form:"service,omitempty" json:"service,omitempty,omitzero"`
 	Project string `form:"project,omitempty" json:"project,omitempty,omitzero"`
@@ -4201,6 +4271,9 @@ type UpdateApiKeyJSONRequestBody = ApiKeyInput
 
 // ApplyJSONRequestBody defines body for Apply for application/json ContentType.
 type ApplyJSONRequestBody = ApplyInput
+
+// RunDirectoryCheckJSONRequestBody defines body for RunDirectoryCheck for application/json ContentType.
+type RunDirectoryCheckJSONRequestBody = DirectoryCheckRun
 
 // OidcExchangeJSONRequestBody defines body for OidcExchange for application/json ContentType.
 type OidcExchangeJSONRequestBody = OidcExchange
@@ -4237,6 +4310,12 @@ type UpdateEngineVersionJSONRequestBody = EngineVersionInput
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody LoginJSONBody
+
+// CreateMyApiKeyJSONRequestBody defines body for CreateMyApiKey for application/json ContentType.
+type CreateMyApiKeyJSONRequestBody = MyApiKeyInput
+
+// RenewMyApiKeyJSONRequestBody defines body for RenewMyApiKey for application/json ContentType.
+type RenewMyApiKeyJSONRequestBody = ApiKeyRenew
 
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = PasswordChange
@@ -4291,6 +4370,9 @@ type SetProjectMemberJSONRequestBody = ProjectMemberInput
 
 // MoveToProjectJSONRequestBody defines body for MoveToProject for application/json ContentType.
 type MoveToProjectJSONRequestBody = ProjectMove
+
+// SetSelfServiceJSONRequestBody defines body for SetSelfService for application/json ContentType.
+type SetSelfServiceJSONRequestBody = SelfService
 
 // PutSecretJSONRequestBody defines body for PutSecret for application/json ContentType.
 type PutSecretJSONRequestBody = SecretInput
@@ -4351,6 +4433,12 @@ type ServerInterface interface {
 
 	// (GET /audit-logs)
 	ListAuditLogs(w http.ResponseWriter, r *http.Request, params ListAuditLogsParams)
+	// GetDirectoryCheck 最近一次和 LDAP 核对账号的结果
+	// (GET /auth/ldap/check)
+	GetDirectoryCheck(w http.ResponseWriter, r *http.Request)
+	// RunDirectoryCheck 马上和 LDAP 核对一遍
+	// (POST /auth/ldap/check)
+	RunDirectoryCheck(w http.ResponseWriter, r *http.Request)
 	// GetLoginMethods 登录页可用的登录方式
 	// (GET /auth/methods)
 	GetLoginMethods(w http.ResponseWriter, r *http.Request)
@@ -4468,6 +4556,18 @@ type ServerInterface interface {
 
 	// (GET /me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// ListMyApiKeys 自己的个人密钥，不含已吊销的
+	// (GET /me/api-keys)
+	ListMyApiKeys(w http.ResponseWriter, r *http.Request)
+	// CreateMyApiKey 给自己建一把个人密钥。所在的项目要打开密钥自助
+	// (POST /me/api-keys)
+	CreateMyApiKey(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /me/api-keys/{id})
+	RevokeMyApiKey(w http.ResponseWriter, r *http.Request, id string)
+	// RenewMyApiKey 续期，从现在算起。密钥不变
+	// (POST /me/api-keys/{id}/renew)
+	RenewMyApiKey(w http.ResponseWriter, r *http.Request, id string)
 
 	// (POST /me/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request)
@@ -4582,6 +4682,9 @@ type ServerInterface interface {
 	// MoveToProject 把对象移到这个项目
 	// (POST /projects/{name}/move)
 	MoveToProject(w http.ResponseWriter, r *http.Request, name ObjectName)
+	// SetSelfService 打开或关掉密钥自助。项目管理员也能用
+	// (PUT /projects/{name}/self-service)
+	SetSelfService(w http.ResponseWriter, r *http.Request, name ObjectName)
 	// PrometheusTargets Prometheus HTTP 服务发现
 	// (GET /prometheus/targets)
 	PrometheusTargets(w http.ResponseWriter, r *http.Request)
@@ -4909,6 +5012,34 @@ func (siw *ServerInterfaceWrapper) ListAuditLogs(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAuditLogs(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDirectoryCheck operation middleware
+func (siw *ServerInterfaceWrapper) GetDirectoryCheck(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDirectoryCheck(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunDirectoryCheck operation middleware
+func (siw *ServerInterfaceWrapper) RunDirectoryCheck(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunDirectoryCheck(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6121,6 +6252,86 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// ListMyApiKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListMyApiKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyApiKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateMyApiKey operation middleware
+func (siw *ServerInterfaceWrapper) CreateMyApiKey(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateMyApiKey(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeMyApiKey operation middleware
+func (siw *ServerInterfaceWrapper) RevokeMyApiKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeMyApiKey(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenewMyApiKey operation middleware
+func (siw *ServerInterfaceWrapper) RenewMyApiKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewMyApiKey(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ChangePassword operation middleware
 func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
@@ -7004,6 +7215,32 @@ func (siw *ServerInterfaceWrapper) MoveToProject(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.MoveToProject(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetSelfService operation middleware
+func (siw *ServerInterfaceWrapper) SetSelfService(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetSelfService(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8198,6 +8435,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/login", wrapper.Login)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/logout", wrapper.Logout)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/ldap/check", wrapper.GetDirectoryCheck)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/ldap/check", wrapper.RunDirectoryCheck)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/methods", wrapper.GetLoginMethods)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/oidc/login", wrapper.OidcLogin)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/oidc/callback", wrapper.OidcCallback)
@@ -8221,6 +8460,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}", wrapper.UpdateProject)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{name}/members/{user}", wrapper.RemoveProjectMember)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}/members/{user}", wrapper.SetProjectMember)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}/self-service", wrapper.SetSelfService)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects/{name}/move", wrapper.MoveToProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/pools", wrapper.ListPools)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/pools", wrapper.CreatePool)
@@ -8307,6 +8547,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api-keys", wrapper.CreateApiKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api-keys/{id}", wrapper.RevokeApiKey)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api-keys/{id}", wrapper.UpdateApiKey)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/api-keys", wrapper.ListMyApiKeys)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/api-keys", wrapper.CreateMyApiKey)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/api-keys/{id}", wrapper.RevokeMyApiKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/api-keys/{id}/renew", wrapper.RenewMyApiKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/secrets", wrapper.ListSecrets)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/secrets/{name}", wrapper.DeleteSecret)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/secrets/{name}", wrapper.PutSecret)

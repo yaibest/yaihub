@@ -45,11 +45,12 @@ type requestRow struct {
 	Out        int64           `db:"output_tokens"`
 	Stream     bool            `db:"stream"`
 	KeyName    string          `db:"key_name"`
+	Person     string          `db:"person"`
 	Project    string          `db:"project"`
 }
 
 const (
-	requestColumns = `SELECT l.*, coalesce(k.name,'') AS key_name, coalesce(k.project, v.project, '') AS project`
+	requestColumns = `SELECT l.*, coalesce(k.name,'') AS key_name, coalesce(k.person,'') AS person, coalesce(k.project, v.project, '') AS project`
 	requestTables  = ` FROM request_logs l LEFT JOIN api_keys k ON k.id=l.key_id LEFT JOIN services v ON v.name=l.service`
 )
 
@@ -58,7 +59,7 @@ func (x *requestRow) view() api.RequestLog {
 		Deployment: x.Deployment, Replica: x.Replica, ReplicaId: x.ReplicaID, Attempts: x.Attempts, Status: x.Status, Code: x.Code, Stage: api.RequestStage(x.Stage), Stages: map[string]float64{},
 		TtftMs: x.Ttft, LatencyMs: x.Latency, InputTokens: x.In, OutputTokens: x.Out, Stream: x.Stream}
 	_ = json.Unmarshal(x.Stages, &out.Stages)
-	out.KeyName, out.User = keyTitle(x.Key, x.KeyName)
+	out.KeyName, out.User = keyTitle(x.Key, x.KeyName, x.Person)
 	return out
 }
 
@@ -134,10 +135,18 @@ func (s *Server) ListRequests(w http.ResponseWriter, r *http.Request, p api.List
 		if plain && p.Deployment != "" {
 			return out, forbidden("使用者看不到部署，不能按部署筛选")
 		}
+		own, err := s.keysOf(ctx, actor(ctx))
+		if err != nil {
+			return out, err
+		}
+		of, err := s.keysOf(ctx, p.User)
+		if err != nil {
+			return out, err
+		}
 		where := ` WHERE ($1='' OR l.id=$1) AND ($2='' OR (l.code<>'')=($2='failed')) AND ($3='' OR l.key_id=$3) AND ($4='' OR l.service=$4) AND ($5='' OR l.deployment=$5)
-			AND ($6::text[] IS NULL OR k.project=ANY($6) OR v.project=ANY($6) OR l.key_id=$10) AND ($11='' OR l.key_id=$11) AND ($7='' OR coalesce(k.project, v.project, '')=$7)
+			AND ($6::text[] IS NULL OR k.project=ANY($6) OR v.project=ANY($6) OR l.key_id=ANY($10)) AND ($11::text[] IS NULL OR l.key_id=ANY($11)) AND ($7='' OR coalesce(k.project, v.project, '')=$7)
 			AND ($8::timestamptz IS NULL OR l.time>=$8) AND ($9::timestamptz IS NULL OR l.time<$9)`
-		args := []any{p.Id, string(p.Kind), p.Key, p.Service, p.Deployment, scope, p.Project, timePtr(p.Since), timePtr(p.Until), ownKey(ctx), personKey(p.User)}
+		args := []any{p.Id, string(p.Kind), p.Key, p.Service, p.Deployment, scope, p.Project, timePtr(p.Since), timePtr(p.Until), own, of}
 		if err := s.db.QueryRow(ctx, `SELECT count(*)`+requestTables+where, args...).Scan(&out.Total); err != nil {
 			return out, err
 		}
@@ -156,8 +165,8 @@ func (s *Server) ListRequests(w http.ResponseWriter, r *http.Request, p api.List
 			return out, nil
 		}
 		err = s.db.QueryRow(ctx, `SELECT coalesce(sum(failed),0)::bigint, coalesce(sum(slow),0)::bigint FROM request_omitted o LEFT JOIN api_keys k ON k.id=o.key_id
-			WHERE minute>=date_trunc('minute', $1::timestamptz) AND minute<$2 AND ($3='' OR o.key_id=$3) AND ($4::text[] IS NULL OR k.project=ANY($4) OR o.key_id=$6) AND ($5='' OR k.project=$5) AND ($7='' OR o.key_id=$7)`,
-			p.Since, p.Until, p.Key, scope, p.Project, ownKey(ctx), personKey(p.User)).Scan(&out.OmittedFailed, &out.OmittedSlow)
+			WHERE minute>=date_trunc('minute', $1::timestamptz) AND minute<$2 AND ($3='' OR o.key_id=$3) AND ($4::text[] IS NULL OR k.project=ANY($4) OR o.key_id=ANY($6)) AND ($5='' OR k.project=$5) AND ($7::text[] IS NULL OR o.key_id=ANY($7))`,
+			p.Since, p.Until, p.Key, scope, p.Project, own, of).Scan(&out.OmittedFailed, &out.OmittedSlow)
 		return out, err
 	}()
 	reply(w, r, http.StatusOK, out, err)

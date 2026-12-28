@@ -9,6 +9,9 @@ paths:
     post: { operationId: login, tags: [auth], security: [], summary: 登录, requestBody: { $ref: '#/components/requestBodies/Login' }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/LoginResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /logout:
     post: { operationId: logout, tags: [auth], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /auth/ldap/check:
+    get: { operationId: getDirectoryCheck, tags: [auth], summary: 最近一次和 LDAP 核对账号的结果, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryCheck' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: runDirectoryCheck, tags: [auth], summary: 马上和 LDAP 核对一遍, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryCheckRun' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryCheck' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /auth/methods:
     get: { operationId: getLoginMethods, tags: [auth], security: [], summary: 登录页可用的登录方式, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/LoginMethods' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /auth/oidc/login:
@@ -53,6 +56,9 @@ paths:
     parameters: [{ $ref: '#/components/parameters/objectName' }, { name: user, in: path, required: true, schema: { type: string } }]
     put: { operationId: setProjectMember, tags: [projects], summary: 加入成员，或修改他在这个项目里的权限。项目管理员也能用, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectMemberInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
     delete: { operationId: removeProjectMember, tags: [projects], summary: 移出成员。项目管理员也能用, responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /projects/{name}/self-service:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    put: { operationId: setSelfService, tags: [projects], summary: 打开或关掉密钥自助。项目管理员也能用, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SelfService' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /projects/{name}/move:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
     post: { operationId: moveToProject, tags: [projects], summary: 把对象移到这个项目, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectMove' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -268,6 +274,15 @@ paths:
     parameters: [{ $ref: '#/components/parameters/objectId' }]
     put: { operationId: updateApiKey, tags: [keys], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKey' } } } }, default: { $ref: '#/components/responses/Error' } } }
     delete: { operationId: revokeApiKey, tags: [keys], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /me/api-keys:
+    get: { operationId: listMyApiKeys, tags: [keys], summary: 自己的个人密钥，不含已吊销的, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ApiKey' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createMyApiKey, tags: [keys], summary: 给自己建一把个人密钥。所在的项目要打开密钥自助, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MyApiKeyInput' } } } }, responses: { '201': { description: 明文只返回这一次, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyCreated' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /me/api-keys/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    delete: { operationId: revokeMyApiKey, tags: [keys], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /me/api-keys/{id}/renew:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post: { operationId: renewMyApiKey, tags: [keys], summary: 续期，从现在算起。密钥不变, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyRenew' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKey' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /secrets:
     get: { operationId: listSecrets, tags: [secrets], responses: { '200': { description: 只有名字，没有值, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Secret' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /secrets/{name}:
@@ -299,7 +314,7 @@ paths:
       tags: [observe]
       parameters:
         - { name: key, in: query, schema: { type: string } }
-        - { name: user, in: query, description: 只看这个人在体验页里的, schema: { type: string } }
+        - { name: user, in: query, description: 只看这个人的：体验页里的，和他的个人密钥的, schema: { type: string } }
         - { name: service, in: query, schema: { type: string } }
         - { name: project, in: query, schema: { type: string } }
         - { $ref: '#/components/parameters/since' }
@@ -316,7 +331,7 @@ paths:
         - { name: id, in: query, description: 请求编号；填了就不看时间范围, schema: { type: string } }
         - { name: kind, in: query, schema: { type: string, enum: [failed, slow], x-enum-varnames: [RequestFailed, RequestSlow] } }
         - { name: key, in: query, description: 密钥编号, schema: { type: string } }
-        - { name: user, in: query, description: 只看这个人在体验页里的, schema: { type: string } }
+        - { name: user, in: query, description: 只看这个人的：体验页里的，和他的个人密钥的, schema: { type: string } }
         - { name: service, in: query, schema: { type: string } }
         - { name: deployment, in: query, schema: { type: string } }
         - { name: project, in: query, schema: { type: string } }
@@ -352,7 +367,7 @@ components:
         message: { type: string, description: 原因和下一步 }
     LoginResult: { type: object, required: [token, mustChangePassword], properties: { token: { type: string }, mustChangePassword: { type: boolean }, expiresAt: { type: string, format: date-time } } }
     PasswordChange: { type: object, required: [oldPassword, newPassword], properties: { oldPassword: { type: string }, newPassword: { type: string } } }
-    User: { type: object, required: [name, role], properties: { name: { type: string }, role: { $ref: '#/components/schemas/Role' }, source: { $ref: '#/components/schemas/UserSource' }, projects: { type: array, items: { type: string }, description: 所在的项目；管理员能看到全部项目，不必加入 }, adminProjects: { type: array, items: { type: string }, description: 在哪些项目里是项目管理员 }, disabled: { type: boolean }, mustChangePassword: { type: boolean }, createdAt: { type: string, format: date-time }, lastLoginAt: { type: string, format: date-time } } }
+    User: { type: object, required: [name, role], properties: { name: { type: string }, role: { $ref: '#/components/schemas/Role' }, source: { $ref: '#/components/schemas/UserSource' }, projects: { type: array, items: { type: string }, description: 所在的项目；管理员能看到全部项目，不必加入 }, adminProjects: { type: array, items: { type: string }, description: 在哪些项目里是项目管理员 }, disabled: { type: boolean }, paused: { type: string, description: 他的个人密钥为什么都暂停了；空表示没有暂停 }, mustChangePassword: { type: boolean }, createdAt: { type: string, format: date-time }, lastLoginAt: { type: string, format: date-time } } }
     Role: { type: string, enum: [admin, operator, viewer, user], x-enum-varnames: [RoleAdmin, RoleOperator, RoleViewer, RoleUser], description: 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量 }
     UserSource: { type: string, enum: [local, oidc, ldap, service], x-enum-varnames: [UserLocal, UserOidc, UserLdap, UserService], description: service 是服务账号，只在 /me 里出现 }
     UserInput: { type: object, required: [name, role], properties: { name: { type: string }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string }, description: 由管理员指定的项目；不填时新用户加入 default，修改时保持不变 }, password: { type: string }, disabled: { type: boolean } } }
@@ -364,6 +379,18 @@ components:
     LoginMethods: { type: object, required: [ldap], properties: { oidc: { type: string, description: 单点登录按钮上的文字；空表示没有启用 }, ldap: { type: boolean, description: 用户名密码可以是 LDAP 账号 } } }
     OidcExchange: { type: object, required: [code], properties: { code: { type: string }, verifier: { type: string, description: 命令行登录时的随机数原文 } } }
     ProjectMember: { type: object, required: [user], properties: { user: { type: string }, role: { $ref: '#/components/schemas/Role' }, fromGroup: { type: boolean, description: 由用户组映射得到，登录时自动更新 }, admin: { type: boolean, description: 项目管理员，可以管这个项目的成员和 API 密钥 }, disabled: { type: boolean, description: 在这个项目里停用了，和移出一样；别的项目不受影响 } } }
+    SelfService: { type: object, required: [keys], additionalProperties: false, properties: { keys: { type: boolean, description: 成员能不能自己建个人密钥。关掉以后，已有的不受影响 } } }
+    DirectoryCheckRun: { type: object, additionalProperties: false, properties: { confirm: { type: array, items: { type: string }, description: 确认可以停掉的人。上次因为人太多没有动时，把 held 里的名字写上 } } }
+    DirectoryCheck:
+      type: object
+      required: [checked, changed, held]
+      properties:
+        checkedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time', description: 从来没有核对过时为空 }
+        problem: { type: string, description: 没有核对成的原因。这时什么都没有改 }
+        checked: { type: integer, description: 核对了多少人 }
+        changed: { type: integer, description: 改了多少人 }
+        held: { type: array, items: { $ref: '#/components/schemas/DirectoryChange' }, description: 要停掉的人太多，等管理员确认的。这时谁都没有动 }
+    DirectoryChange: { type: object, required: [user, reason], properties: { user: { type: string }, reason: { type: string } } }
     ProjectMemberInput: { type: object, additionalProperties: false, properties: { admin: { type: boolean }, disabled: { type: boolean } } }
     Limits: { type: object, additionalProperties: false, description: 0 表示不限, properties: { rpm: { type: integer, format: int64, description: 每分钟请求数 }, tpm: { type: integer, format: int64, description: 每分钟 token 数 }, ipm: { type: integer, format: int64, description: 每分钟图片张数 }, maxSessions: { type: integer, description: 同时进行的实时语音会话数 }, maxInflight: { type: integer, description: 在途请求数 } } }
     Project:
@@ -378,6 +405,7 @@ components:
         pools: { type: array, items: { type: string }, description: 允许使用的资源池，空表示全部 }
         limits: { $ref: '#/components/schemas/Limits' }
         members: { type: array, items: { $ref: '#/components/schemas/ProjectMember' } }
+        selfService: { type: boolean, description: 成员能不能自己建个人密钥 }
         deployments: { type: integer }
         services: { type: integer }
         apiKeys: { type: integer }
@@ -1043,7 +1071,9 @@ components:
     ServiceInput: { type: object, required: [name, spec], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' } } }
     Service: { type: object, required: [name, version, spec, state], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' }, state: { type: string, enum: [available, partial, unavailable] }, readyReplicas: { type: integer }, kind: { type: string }, vision: { type: boolean, x-go-type: '*bool', description: 模型能看图。没有这一项表示不知道 }, balancing: { type: string }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time }, requestsPerMinute: { type: number, format: double }, ttftP95: { type: number, format: double }, sessions: { type: integer, description: 当前的实时会话数 } } }
     ApiKeyInput: { type: object, required: [name], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, services: { type: array, items: { type: string }, description: 空表示本项目的全部服务；管理员可以写上其他项目的服务 }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer, description: 在途请求上限，0 表示不限 }, rpm: { type: integer, format: int64, description: 每分钟请求数上限，0 表示不限 }, tpm: { type: integer, format: int64, description: 每分钟 token 数上限，0 表示不限 }, ipm: { type: integer, format: int64, description: 每分钟图片张数上限，0 表示不限 }, maxSessions: { type: integer, description: 实时会话数上限，0 表示不限 } } }
-    ApiKey: { type: object, required: [id, name, prefix, version], properties: { project: { type: string, description: 所属项目 }, id: { type: string }, name: { type: string }, version: { type: integer, format: int64 }, prefix: { type: string }, services: { type: array, items: { type: string } }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer }, rpm: { type: integer, format: int64 }, tpm: { type: integer, format: int64 }, ipm: { type: integer, format: int64 }, maxSessions: { type: integer }, revoked: { type: boolean }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requestsToday: { type: integer, format: int64 } } }
+    ApiKey: { type: object, required: [id, name, prefix, version], properties: { project: { type: string, description: 所属项目 }, id: { type: string }, name: { type: string }, version: { type: integer, format: int64 }, prefix: { type: string }, services: { type: array, items: { type: string } }, owner: { type: string }, person: { type: string, description: 个人密钥是谁的；空表示应用密钥 }, paused: { type: string, description: 个人密钥暂停的原因；空表示没有暂停 }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer }, rpm: { type: integer, format: int64 }, tpm: { type: integer, format: int64 }, ipm: { type: integer, format: int64 }, maxSessions: { type: integer }, revoked: { type: boolean }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requestsToday: { type: integer, format: int64 } } }
+    MyApiKeyInput: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string }, project: { type: string, description: 只在一个项目里时可以不写 }, services: { type: array, items: { type: string }, description: 空表示这个项目的全部服务 }, days: { type: integer, description: 多少天有效，1–365，不写是 90 } } }
+    ApiKeyRenew: { type: object, additionalProperties: false, properties: { days: { type: integer, description: 从现在起多少天有效，1–365，不写是 90 } } }
     ApiKeyCreated: { type: object, required: [key, apiKey], properties: { key: { type: string }, apiKey: { $ref: '#/components/schemas/ApiKey' } } }
     VoiceUpload: { type: object, required: [name, consent, audio], properties: { name: { type: string }, project: { type: string }, consent: { type: string, description: 授权说明：谁在什么时候同意使用这段声音 }, text: { type: string, description: 参考音频的文字内容，填了效果更好 }, description: { type: string }, services: { type: string, description: 逗号分隔的服务名，空表示全部 }, audio: { type: string, format: binary, description: 最大 10 MB } } }
     Voice: { type: object, required: [name, consent, contentType, sizeBytes, uploadedBy, createdAt], properties: { name: { type: string }, project: { type: string }, consent: { type: string }, text: { type: string, description: 只对运维和管理员返回 }, description: { type: string }, services: { type: array, items: { type: string } }, contentType: { type: string }, sizeBytes: { type: integer, format: int64 }, uploadedBy: { type: string }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requests: { type: integer, format: int64 }, usage: { type: array, items: { $ref: '#/components/schemas/VoiceUsage' } } } }
@@ -1149,13 +1179,13 @@ components:
     GroupRule: { type: object, required: [group, role], additionalProperties: false, properties: { group: { type: string, description: 用户组；LDAP 写完整 DN 或 CN }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string } } } }
     OidcSettings: { type: object, required: [issuer, clientId], additionalProperties: false, properties: { enabled: { type: boolean }, title: { type: string, description: 登录按钮上的文字 }, issuer: { type: string }, clientId: { type: string }, clientSecret: { type: string, description: 凭据名；公共客户端可以不填 }, scopes: { type: array, items: { type: string }, description: 默认 openid profile email }, usernameClaim: { type: string, description: 默认 preferred_username }, groupsClaim: { type: string, description: 默认 groups } } }
     LdapSettings: { type: object, required: [url, baseDn], additionalProperties: false, properties: { enabled: { type: boolean }, url: { type: string, description: 'ldaps:// 或 ldap://；后者必须支持 StartTLS' }, bindDn: { type: string, description: 查找用户用的账号 }, bindSecret: { type: string, description: 凭据名 }, baseDn: { type: string }, userFilter: { type: string, description: '默认 (&(objectClass=person)(uid={username}))；AD 用 sAMAccountName' }, usernameAttribute: { type: string, description: 默认 uid }, groupAttribute: { type: string, description: 用户条目上列出所在组的属性，默认 memberOf }, groupBaseDn: { type: string, description: 填了就改为在这里查组 }, groupFilter: { type: string, description: '默认 (member={dn})' } } }
-    Identity: { type: object, additionalProperties: false, description: 企业账号登录。本地账号始终可用, properties: { oidc: { $ref: '#/components/schemas/OidcSettings' }, ldap: { $ref: '#/components/schemas/LdapSettings' }, groupRules: { type: array, items: { $ref: '#/components/schemas/GroupRule' } }, defaultRole: { type: string, enum: ['', user, viewer, operator], x-enum-varnames: [NoDefaultRole, DefaultUser, DefaultViewer, DefaultOperator], description: 没有匹配任何用户组时的角色；空表示不允许登录 }, defaultProjects: { type: array, items: { type: string }, description: 用默认角色进来的人加入哪些项目 } } }
+    Identity: { type: object, additionalProperties: false, description: 企业账号登录。本地账号始终可用, properties: { oidc: { $ref: '#/components/schemas/OidcSettings' }, ldap: { $ref: '#/components/schemas/LdapSettings' }, groupRules: { type: array, items: { $ref: '#/components/schemas/GroupRule' } }, defaultRole: { type: string, enum: ['', user, viewer, operator], x-enum-varnames: [NoDefaultRole, DefaultUser, DefaultViewer, DefaultOperator], description: 没有匹配任何用户组时的角色；空表示不允许登录 }, defaultProjects: { type: array, items: { type: string }, description: 用默认角色进来的人加入哪些项目 }, idleDays: { type: integer, description: 多少天没登录就暂停他的个人密钥，0 表示默认的 30 } } }
     SettingTest: { type: object, required: [target], additionalProperties: false, properties: { target: { type: string, enum: [oidc, ldap, channel, logSink] }, name: { type: string, description: 渠道或外送目标的名字；LDAP 时是要查找的用户名 } } }
     DeliveryStatus: { type: object, required: [target, name, pending], properties: { target: { type: string, enum: [channel, logSink] }, name: { type: string }, pending: { type: integer, format: int64 }, failed: { type: integer, format: int64, description: 放弃的条数 }, lastError: { type: string } } }
     EffectiveSetting: { type: object, required: [key, value, source], properties: { key: { type: string }, value: { type: string }, source: { type: string, description: 'default、global、pool、node、deployment' } } }
     Event: { type: object, required: [id, time, level, object, reason, message], properties: { project: { type: string, description: 所属项目 }, id: { type: integer, format: int64 }, time: { type: string, format: date-time }, level: { $ref: '#/components/schemas/Level' }, object: { type: string }, reason: { type: string }, message: { type: string }, actor: { type: string } } }
     MetricSeries: { type: object, required: [name, points], properties: { name: { type: string }, labels: { type: object, additionalProperties: { type: string } }, unit: { type: string }, points: { type: array, description: '[Unix 秒, 值]', items: { type: array, items: { type: number, format: double } } } } }
-    UsageRow: { type: object, required: [time, requests, inputTokens, outputTokens, errors], properties: { project: { type: string, description: 所属项目 }, time: { type: string, format: date-time }, key: { type: string }, keyName: { type: string }, user: { type: string, description: 在体验页里调用的人 }, service: { type: string }, requests: { type: integer, format: int64 }, inputTokens: { type: integer, format: int64 }, outputTokens: { type: integer, format: int64 }, images: { type: integer, format: int64, description: 生成的图片张数 }, errors: { type: integer, format: int64 }, ttftP50: { type: number, format: double }, ttftP95: { type: number, format: double }, latencyP50: { type: number, format: double }, latencyP95: { type: number, format: double } } }
+    UsageRow: { type: object, required: [time, requests, inputTokens, outputTokens, errors], properties: { project: { type: string, description: 所属项目 }, time: { type: string, format: date-time }, key: { type: string }, keyName: { type: string }, user: { type: string, description: 在体验页里、或用个人密钥调用的人 }, service: { type: string }, requests: { type: integer, format: int64 }, inputTokens: { type: integer, format: int64 }, outputTokens: { type: integer, format: int64 }, images: { type: integer, format: int64, description: 生成的图片张数 }, errors: { type: integer, format: int64 }, ttftP50: { type: number, format: double }, ttftP95: { type: number, format: double }, latencyP50: { type: number, format: double }, latencyP95: { type: number, format: double } } }
     RequestStage: { type: string, enum: [auth, limit, read, route, pick, connect, wait, generate], x-enum-varnames: [StageAuth, StageLimit, StageRead, StageRoute, StagePick, StageConnect, StageWait, StageGenerate], description: '核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回' }
     RequestLog:
       type: object
@@ -1167,7 +1197,7 @@ components:
         project: { type: string }
         key: { type: string, description: 密钥编号；空表示密钥不对 }
         keyName: { type: string }
-        user: { type: string, description: 在体验页里调用的人 }
+        user: { type: string, description: 在体验页里、或用个人密钥调用的人 }
         service: { type: string }
         model: { type: string, description: 请求里写的服务名，找不到这个服务时才有 }
         endpoint: { type: string }

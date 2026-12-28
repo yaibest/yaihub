@@ -38,6 +38,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/ldap/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 最近一次和 LDAP 核对账号的结果 */
+        get: operations["getDirectoryCheck"];
+        put?: never;
+        /** 马上和 LDAP 核对一遍 */
+        post: operations["runDirectoryCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/methods": {
         parameters: {
             query?: never;
@@ -295,6 +313,25 @@ export interface paths {
         post?: never;
         /** 移出成员。项目管理员也能用 */
         delete: operations["removeProjectMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{name}/self-service": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** 打开或关掉密钥自助。项目管理员也能用 */
+        put: operations["setSelfService"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1345,6 +1382,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 自己的个人密钥，不含已吊销的 */
+        get: operations["listMyApiKeys"];
+        put?: never;
+        /** 给自己建一把个人密钥。所在的项目要打开密钥自助 */
+        post: operations["createMyApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/api-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokeMyApiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/api-keys/{id}/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 续期，从现在算起。密钥不变 */
+        post: operations["renewMyApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/secrets": {
         parameters: {
             query?: never;
@@ -1543,6 +1635,8 @@ export interface components {
             /** @description 在哪些项目里是项目管理员 */
             adminProjects?: string[];
             disabled?: boolean;
+            /** @description 他的个人密钥为什么都暂停了；空表示没有暂停 */
+            paused?: string;
             mustChangePassword?: boolean;
             /** Format: date-time */
             createdAt?: string;
@@ -1637,6 +1731,33 @@ export interface components {
             /** @description 在这个项目里停用了，和移出一样；别的项目不受影响 */
             disabled?: boolean;
         };
+        SelfService: {
+            /** @description 成员能不能自己建个人密钥。关掉以后，已有的不受影响 */
+            keys: boolean;
+        };
+        DirectoryCheckRun: {
+            /** @description 确认可以停掉的人。上次因为人太多没有动时，把 held 里的名字写上 */
+            confirm?: string[];
+        };
+        DirectoryCheck: {
+            /**
+             * Format: date-time
+             * @description 从来没有核对过时为空
+             */
+            checkedAt?: string | null;
+            /** @description 没有核对成的原因。这时什么都没有改 */
+            problem?: string;
+            /** @description 核对了多少人 */
+            checked: number;
+            /** @description 改了多少人 */
+            changed: number;
+            /** @description 要停掉的人太多，等管理员确认的。这时谁都没有动 */
+            held: components["schemas"]["DirectoryChange"][];
+        };
+        DirectoryChange: {
+            user: string;
+            reason: string;
+        };
         ProjectMemberInput: {
             admin?: boolean;
             disabled?: boolean;
@@ -1676,6 +1797,8 @@ export interface components {
             pools?: string[];
             limits?: components["schemas"]["Limits"];
             members: components["schemas"]["ProjectMember"][];
+            /** @description 成员能不能自己建个人密钥 */
+            selfService?: boolean;
             deployments?: number;
             services?: number;
             apiKeys?: number;
@@ -2960,6 +3083,10 @@ export interface components {
             prefix: string;
             services?: string[];
             owner?: string;
+            /** @description 个人密钥是谁的；空表示应用密钥 */
+            person?: string;
+            /** @description 个人密钥暂停的原因；空表示没有暂停 */
+            paused?: string;
             /** Format: date-time */
             expiresAt?: string | null;
             maxInflight?: number;
@@ -2977,6 +3104,19 @@ export interface components {
             lastUsedAt?: string | null;
             /** Format: int64 */
             requestsToday?: number;
+        };
+        MyApiKeyInput: {
+            name: string;
+            /** @description 只在一个项目里时可以不写 */
+            project?: string;
+            /** @description 空表示这个项目的全部服务 */
+            services?: string[];
+            /** @description 多少天有效，1–365，不写是 90 */
+            days?: number;
+        };
+        ApiKeyRenew: {
+            /** @description 从现在起多少天有效，1–365，不写是 90 */
+            days?: number;
         };
         ApiKeyCreated: {
             key: string;
@@ -3249,6 +3389,8 @@ export interface components {
             defaultRole?: "" | "user" | "viewer" | "operator";
             /** @description 用默认角色进来的人加入哪些项目 */
             defaultProjects?: string[];
+            /** @description 多少天没登录就暂停他的个人密钥，0 表示默认的 30 */
+            idleDays?: number;
         };
         SettingTest: {
             /** @enum {string} */
@@ -3304,7 +3446,7 @@ export interface components {
             time: string;
             key?: string;
             keyName?: string;
-            /** @description 在体验页里调用的人 */
+            /** @description 在体验页里、或用个人密钥调用的人 */
             user?: string;
             service?: string;
             /** Format: int64 */
@@ -3347,7 +3489,7 @@ export interface components {
             /** @description 密钥编号；空表示密钥不对 */
             key?: string;
             keyName?: string;
-            /** @description 在体验页里调用的人 */
+            /** @description 在体验页里、或用个人密钥调用的人 */
             user?: string;
             service?: string;
             /** @description 请求里写的服务名，找不到这个服务时才有 */
@@ -3916,6 +4058,52 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getDirectoryCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryCheck"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runDirectoryCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryCheckRun"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryCheck"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getLoginMethods: {
         parameters: {
             query?: never;
@@ -4453,6 +4641,33 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setSelfService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfService"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -6523,6 +6738,100 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listMyApiKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createMyApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyApiKeyInput"];
+            };
+        };
+        responses: {
+            /** @description 明文只返回这一次 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeMyApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    renewMyApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiKeyRenew"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSecrets: {
         parameters: {
             query?: never;
@@ -6717,7 +7026,7 @@ export interface operations {
         parameters: {
             query?: {
                 key?: string;
-                /** @description 只看这个人在体验页里的 */
+                /** @description 只看这个人的：体验页里的，和他的个人密钥的 */
                 user?: string;
                 service?: string;
                 project?: string;
@@ -6754,7 +7063,7 @@ export interface operations {
                 kind?: "failed" | "slow";
                 /** @description 密钥编号 */
                 key?: string;
-                /** @description 只看这个人在体验页里的 */
+                /** @description 只看这个人的：体验页里的，和他的个人密钥的 */
                 user?: string;
                 service?: string;
                 deployment?: string;

@@ -18,8 +18,13 @@ import (
 )
 
 // team 是两个项目，各有一个部署、服务和密钥；uma 是 red 的使用者，pam 是使用者兼 red 的项目管理员、也在 blue 里。
-func team(t *testing.T) (c *cluster, uma, pam *client, keys map[string]api.ApiKeyCreated) {
-	c = newCluster(t, func(x *Config) { x.Recheck = 100 * time.Millisecond })
+func team(t *testing.T, edit ...func(*Config)) (c *cluster, uma, pam *client, keys map[string]api.ApiKeyCreated) {
+	c = newCluster(t, func(x *Config) {
+		x.Recheck = 100 * time.Millisecond
+		for _, f := range edit {
+			f(x)
+		}
+	})
 	c.fakeEngine()
 	c.startGateway()
 	a := c.admin

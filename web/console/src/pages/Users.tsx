@@ -72,7 +72,7 @@ export function UsersPage({ tab }: { tab: string }) {
                   <td className="small">{SOURCE_LABEL[u.source ?? 'local']}</td>
                   <td>{ROLE_LABEL[u.role]}</td>
                   <td className="small">{u.role === 'admin' ? <span className="muted">全部</span> : u.projects?.map((p) => (u.adminProjects?.includes(p) ? `${p}（项目管理员）` : p)).join('、') || <span className="muted">没有加入项目</span>}</td>
-                  <td><Status info={u.disabled ? DISABLED : ENABLED} />{u.mustChangePassword && <div className="small muted">下次登录要改密码</div>}</td>
+                  <td><Status info={u.disabled ? DISABLED : ENABLED} />{u.mustChangePassword && <div className="small muted">下次登录要改密码</div>}{u.paused && !u.disabled && <div className="small muted wrap">个人密钥已暂停：{u.paused}</div>}</td>
                   <td className="small muted">{u.lastLoginAt ? <Ago at={u.lastLoginAt} /> : '从未登录'}</td>
                   <td className="small muted"><Ago at={u.createdAt} /></td>
                   <td className="actions"><RowMenu name={u.name}><MenuItem onClick={() => setEditing(u)}>编辑</MenuItem><MenuItem danger disabled={u.name === me.name} title={u.name === me.name ? '不能删除自己' : undefined} onClick={() => remove(u)}>删除</MenuItem></RowMenu></td>

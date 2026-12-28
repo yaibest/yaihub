@@ -438,6 +438,7 @@ message GwKey {
   int64 tpm = 8;                  // 每分钟 token 数
   int32 max_sessions = 9;         // 同时进行的实时会话数
   int64 ipm = 10;                 // 每分钟图片张数
+  string paused = 11;             // 个人密钥暂停的原因，原样告诉调用方；空表示没有暂停。暂停时 expires_unix 是 1，旧版网关会当成过期
   bool benchmark = 20;            // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
   string benchmark_replica = 21;  // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 }
