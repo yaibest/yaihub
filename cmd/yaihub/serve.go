@@ -62,6 +62,7 @@ func runServer(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	fs.StringVar(&c.NodeImage, "node-image", env("YAIHUB_NODE_IMAGE", ""), "节点代理镜像，写进加入命令（YAIHUB_NODE_IMAGE）")
 	fs.StringVar(&c.TLSCert, "tls-cert", env("YAIHUB_TLS_CERT", ""), "企业证书；不填时用内部 CA 签发（YAIHUB_TLS_CERT）")
 	fs.StringVar(&c.TLSKey, "tls-key", env("YAIHUB_TLS_KEY", ""), "企业证书的私钥（YAIHUB_TLS_KEY）")
+	fs.StringVar(&c.MetricsListen, "metrics-listen", env("YAIHUB_METRICS_LISTEN", ":19093"), "Prometheus 指标端点的监听地址（YAIHUB_METRICS_LISTEN）")
 	fs.StringVar(&c.VoiceStore, "voice-store", env("YAIHUB_VOICE_STORE", ""), "音色的存放位置，默认在数据目录；对象存储写 s3://桶/前缀?endpoint=https://主机&region=区域，访问密钥用环境变量 YAIHUB_S3_ACCESS_KEY、YAIHUB_S3_SECRET_KEY（YAIHUB_VOICE_STORE）")
 	c.S3Keys = objstore.Keys{Access: env("YAIHUB_S3_ACCESS_KEY", ""), Secret: env("YAIHUB_S3_SECRET_KEY", "")}
 	logf := fs.String("log-format", env("YAIHUB_LOG_FORMAT", "text"), "日志格式 text 或 json")
@@ -100,6 +101,7 @@ func runGateway(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	fs.StringVar(&c.DataDir, "data", env("YAIHUB_DATA", "/var/lib/yaihub-gateway"), "存放快照和未上传用量的目录（YAIHUB_DATA）")
 	fs.StringVar(&c.TLSCert, "tls-cert", env("YAIHUB_TLS_CERT", ""), "对外证书；不填时提供 HTTP（YAIHUB_TLS_CERT）")
 	fs.StringVar(&c.TLSKey, "tls-key", env("YAIHUB_TLS_KEY", ""), "对外证书的私钥（YAIHUB_TLS_KEY）")
+	fs.StringVar(&c.MetricsListen, "metrics-listen", env("YAIHUB_METRICS_LISTEN", ":19092"), "Prometheus 指标端点的监听地址（YAIHUB_METRICS_LISTEN）")
 	fs.StringVar(&c.Pool, "pool", env("YAIHUB_GATEWAY_POOL", ""), "只服务这个资源池；不填时服务全部（YAIHUB_GATEWAY_POOL）")
 	logf := fs.String("log-format", env("YAIHUB_LOG_FORMAT", "text"), "日志格式 text 或 json")
 	if _, err := parse(fs, args, 0, 0); err != nil {

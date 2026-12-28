@@ -80,9 +80,14 @@ func (s *steps) slowest(stream bool) string {
 
 func (x *exchange) enter(stage string) { x.steps.enter(stage, time.Now()) }
 
+// benchmarking 判断是不是压测的请求。它们不计入用量、请求记录和指标。
+func (x *exchange) benchmarking() bool {
+	return x.who != nil && x.who.key != nil && x.who.key.Benchmark
+}
+
 // log 记下失败的和慢的请求。没有提示词和回答；错误信息里可能带着请求的内容，所以只记错误代码。
 func (x *exchange) log() {
-	if x.p.log == nil || x.status == 0 || (x.who != nil && x.who.key != nil && x.who.key.Benchmark) {
+	if x.p.log == nil || x.status == 0 || x.benchmarking() {
 		return
 	}
 	total := x.p.now().Sub(x.start)

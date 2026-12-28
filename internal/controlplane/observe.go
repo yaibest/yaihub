@@ -661,13 +661,7 @@ func (s *Server) StreamLogs(w http.ResponseWriter, r *http.Request, name string,
 
 // PrometheusTargets 供 Prometheus 的 HTTP 服务发现使用。
 func (s *Server) PrometheusTargets(w http.ResponseWriter, r *http.Request) {
-	ns, err := store.Many[Node](r.Context(), s.db, `SELECT * FROM nodes ORDER BY name`)
-	out := []api.PrometheusTarget{}
-	for i := range ns {
-		if a := ns[i].address(); a != "" {
-			out = append(out, api.PrometheusTarget{Targets: []string{joinHostPort(a, 19091)}, Labels: map[string]string{"node": ns[i].Name}})
-		}
-	}
+	out, err := s.metricsTargets(r.Context())
 	reply(w, r, http.StatusOK, out, err)
 }
 

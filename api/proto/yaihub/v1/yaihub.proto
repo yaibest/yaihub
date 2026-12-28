@@ -256,7 +256,7 @@ message GatewayMessage {
     ProbeResult probe = 4;
   }
 }
-message GatewayHello { string id = 1; string version = 2; int32 protocol = 3; repeated string addresses = 4; string pool = 5; } // pool 为空是共用网关
+message GatewayHello { string id = 1; string version = 2; int32 protocol = 3; repeated string addresses = 4; string pool = 5; int32 metrics_port = 6; } // pool 为空是共用网关；metrics_port 为 0 表示没有指标端点
 message UsageBatch {
   string batch_id = 1;
   repeated RequestRecord records = 2;
@@ -336,11 +336,17 @@ message GatewayUpdate {
     ProbeRequest probe = 2;
     UsageAck ack = 3;
     LimitShare limits = 4;
+    SnapshotStatus status = 5;
   }
   uint64 fencing_token = 10;      // 含义同 ControlMessage
   uint64 epoch = 11;
 }
 message UsageAck { string batch_id = 1; }
+// 控制面每 10 秒告诉网关一次。网关据此发现自己“连着但收不到新配置”，断开重连。
+message SnapshotStatus {
+  int64 version = 1;              // 应该已经收到的快照版本；0 表示控制面还没有生成
+  int64 built_unix_ms = 2;        // 控制面最近一次成功生成快照的时间。配置没变时不推新快照，但这个时间照样前移
+}
 message ProbeRequest { string id = 1; string address = 2; }
 message GatewaySnapshot {
   int64 version = 1;
@@ -356,6 +362,8 @@ message GatewaySnapshot {
   repeated string media_domains = 11; // 允许引擎去下载图片、视频、音频的域名，小写
   int64 slow_first_token_ms = 12; // 流式请求的首 token 超过它就记为慢
   int64 slow_request_ms = 13;     // 非流式请求的总时间超过它就记为慢
+  int64 built_unix_ms = 14;       // 生成的时间
+  string metrics_token = 15;      // 抓取网关 /metrics 用的令牌，全集群相同
 }
 // 项目的上限，0 表示不限。
 message GwProject {

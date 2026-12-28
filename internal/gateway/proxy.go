@@ -190,6 +190,7 @@ type Proxy struct {
 	log       func(*pb.RequestLog) // 接收失败的和慢的请求，可以为空
 	now       func() time.Time
 	ready     atomic.Bool // 至少有过一份快照
+	meters    *meters
 
 	limits   *limiter
 	sessions *sessionBook
@@ -200,7 +201,7 @@ const routingLeastLoad = "least_load"
 
 // NewProxy 新建处理器。spoolDir 存放上传中的大文件，record 接收用量记录。
 func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
-	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), sessions: newSessionBook()}
+	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), sessions: newSessionBook(), meters: newMeters()}
 	// 副本所在的机器突然断网时，对端不会关闭连接。空闲 5 秒后每 3 秒探测一次，3 次没有回应就断开，
 	// 调用方在 15 秒左右收到错误，而不是一直等到超时。
 	d := &net.Dialer{Timeout: dialTimeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 3 * time.Second, Count: 3}, Control: limitUnacked}
@@ -220,7 +221,12 @@ func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
 func (p *Proxy) Apply(s *pb.GatewaySnapshot) {
 	p.bal.update(s.Deployments)
 	p.sessions.update(s.Deployments)
-	p.cfg.Store(newConfig(s))
+	c, deployments := newConfig(s), map[string]bool{}
+	for _, d := range s.Deployments {
+		deployments[d.Name] = true
+	}
+	p.cfg.Store(c)
+	p.meters.keep(c, deployments)
 	p.ready.Store(true)
 }
 
@@ -332,7 +338,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	x := &exchange{p: p, w: w, r: r, cfg: c, start: p.now(), id: requestID(r.Header)}
 	r.Header.Set(headerRequest, x.id) // 转给引擎的也是这个编号
 	w.Header().Set(headerRequest, x.id)
-	defer x.log()
+	defer func() { x.log(); x.measure() }()
 	x.enter(stageAuth)
 	who, e := p.authenticate(c, r)
 	if e != nil {
@@ -1059,7 +1065,7 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 	if x.voice != nil {
 		rec.Voice = x.voice.Id
 	}
-	if x.who.key == nil || !x.who.key.Benchmark { // 压测不计入用量和流量形状
+	if !x.benchmarking() { // 压测不计入用量和流量形状
 		x.p.record(rec)
 	}
 	if abort {

@@ -34,6 +34,7 @@ services:
     environment:
       YAIHUB_DATABASE: ${YAIHUB_DATABASE:-postgres://yaihub:${YAIHUB_DB_PASSWORD}@127.0.0.1:${YAIHUB_DB_PORT:-25432}/yaihub}
       YAIHUB_LISTEN: ":${YAIHUB_PORT:-8080}"
+      YAIHUB_METRICS_LISTEN: ":${YAIHUB_METRICS_PORT:-19093}"
       YAIHUB_PUBLIC_URL: ${YAIHUB_PUBLIC_URL:?请先运行 install.sh}
       YAIHUB_ADVERTISE_URL: ${YAIHUB_ADVERTISE_URL:-}
       YAIHUB_GATEWAY_URL: ${YAIHUB_GATEWAY_SCHEME:-http}://127.0.0.1:${YAIHUB_GATEWAY_PORT:-8000}
@@ -57,6 +58,7 @@ services:
     depends_on: { server: { condition: service_healthy } }
     environment:
       YAIHUB_LISTEN: ":${YAIHUB_GATEWAY_PORT:-8000}"
+      YAIHUB_METRICS_LISTEN: ":${YAIHUB_GATEWAY_METRICS_PORT:-19092}"
       YAIHUB_SERVER: ${YAIHUB_SERVER:-https://127.0.0.1:${YAIHUB_PORT:-8080}}
       YAIHUB_CA_FILE: /etc/yaihub/gateway/ca.crt
       YAIHUB_TOKEN_FILE: /etc/yaihub/gateway/token

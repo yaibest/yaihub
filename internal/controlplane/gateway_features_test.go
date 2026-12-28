@@ -80,7 +80,7 @@ func (c *cluster) gatewayAt(id, server string, pool ...string) string {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() {
-		done <- gateway.Run(ctx, gateway.Config{ID: id, Pool: strings.Join(pool, ""), Listen: "127.0.0.1:0", Server: "https://" + server, VoiceSweep: 200 * time.Millisecond,
+		done <- gateway.Run(ctx, gateway.Config{ID: id, Pool: strings.Join(pool, ""), Listen: "127.0.0.1:0", Server: "https://" + server, VoiceSweep: 200 * time.Millisecond, MetricsListen: "127.0.0.1:0",
 			CAFile: filepath.Join(c.dir, "gateway", "ca.crt"), TokenFile: filepath.Join(c.dir, "gateway", "token"), DataDir: c.t.TempDir(), OnListen: func(a net.Addr) { ready <- a.String() }})
 	}()
 	c.t.Cleanup(func() {

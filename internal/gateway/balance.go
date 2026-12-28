@@ -366,6 +366,28 @@ func (l *lease) release() {
 }
 
 // stats 返回在途请求数和被摘除的副本。
+// load 是一个部署在本网关看来的负载。
+type load struct{ replicas, ejected, inflight int }
+
+// loads 按部署汇总。已经不在副本列表里、还有进行中的请求的副本，只算请求数。
+func (b *balancer) loads() map[string]load {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]load{}
+	for _, r := range b.replicas {
+		x := out[r.deployment]
+		x.inflight += r.inflight
+		if !r.removed {
+			x.replicas++
+			if !r.ejectedUntil.IsZero() {
+				x.ejected++
+			}
+		}
+		out[r.deployment] = x
+	}
+	return out
+}
+
 func (b *balancer) stats() (inflight map[string]int32, ejected []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

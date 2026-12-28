@@ -103,7 +103,7 @@ func TestE2EFlow(t *testing.T) {
 	})
 }
 
-// TestE2EPrometheus：指标端点需要令牌，带统一的标签；用同一个令牌做服务发现，列出的节点都抓得到。
+// TestE2EPrometheus：指标端点需要令牌，带统一的标签；用同一个令牌做服务发现，列出的节点、网关、控制面都抓得到。
 func TestE2EPrometheus(t *testing.T) {
 	a := deploy(t, "prom", 1, 1, "")
 	m := a.replicas()[0].Members[0]
@@ -136,12 +136,13 @@ func TestE2EPrometheus(t *testing.T) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var targets []api.PrometheusTarget
-	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil || resp.StatusCode != http.StatusOK || len(targets) != 2 {
+	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil || resp.StatusCode != http.StatusOK || len(targets) != 4 {
 		t.Fatalf("用指标令牌做服务发现：%d %v %+v", resp.StatusCode, err, targets)
 	}
 	for _, x := range targets {
-		if out := scrape(x.Targets[0]); !strings.Contains(out, "yaihub_device_healthy") {
-			t.Errorf("抓不到 %s：%.200s", x.Targets[0], out)
+		want := map[bool]string{x.Labels["node"] != "": "yaihub_device_healthy", x.Labels["gateway"] != "": "yaihub_gateway_connected 1", x.Labels["server"] != "": "yaihub_server_leader 1"}[true]
+		if out := scrape(x.Targets[0]); !strings.Contains(out, want) || !strings.Contains(out, "process_resident_memory_bytes ") || !strings.Contains(out, "process_open_fds ") {
+			t.Errorf("抓不到 %v 的 %s：%.200s", x, want, out)
 		}
 	}
 }

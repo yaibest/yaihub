@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -51,6 +52,8 @@ const (
 	probeTimeout   = 5 * time.Second
 	maxSnapshotLen = 256 << 20
 	probeGreeting  = "yaihub\n"
+	// quietFor：控制面每 10 秒报一次快照的状态，这么久没听到就重新连接。
+	quietFor = 30 * time.Second
 )
 
 // link 维持与控制面的连接：收快照，报状态，传用量。断开不影响转发。
@@ -59,6 +62,9 @@ type link struct {
 	proxy *Proxy
 	usage *recorder
 	term  term
+	built atomic.Int64 // 现在的配置对应控制面什么时候的状态，Unix 毫秒
+	port  func() int32 // 指标端点的端口
+	token atomic.Value // 抓取指标用的令牌，控制面下发
 
 	mu      sync.Mutex
 	conn    *grpc.ClientConn // 当前连着的主控制面
@@ -68,6 +74,8 @@ type link struct {
 var (
 	errNotConnected = errors.New("网关没有连上控制面")
 	errOldMaster    = errors.New("这个控制面实例已不是主实例，它的指令没有执行")
+	errQuiet        = errors.New("连着控制面，但很久没有收到它的消息")
+	errBehind       = errors.New("连着控制面，但没有收到最新的配置")
 )
 
 // term 是见过的最新一任主控制面。落盘保存，网关重启后仍能拒绝旧主。
@@ -169,8 +177,19 @@ func (l *link) load() {
 		return
 	}
 	l.servers = s.Servers
-	l.proxy.Apply(&s)
+	l.built.Store(s.BuiltUnixMs)
+	l.apply(&s)
 	slog.Info("已加载本地快照", "version", s.Version, "services", len(s.Services), "keys", len(s.Keys))
+}
+
+func (l *link) apply(s *pb.GatewaySnapshot) {
+	l.token.Store(s.MetricsToken)
+	l.proxy.Apply(s)
+}
+
+func (l *link) metricsToken() string {
+	t, _ := l.token.Load().(string)
+	return t
 }
 
 // run 反复连接控制面，直到 ctx 结束。
@@ -275,8 +294,12 @@ func (l *link) session(ctx context.Context, server string, others bool) error {
 			}
 		}
 	}()
-	out <- &pb.GatewayMessage{Kind: &pb.GatewayMessage_Hello{Hello: &pb.GatewayHello{Id: l.cfg.ID, Version: version.Version, Protocol: wire.Protocol, Addresses: localAddresses(), Pool: l.cfg.Pool}}}
+	out <- &pb.GatewayMessage{Kind: &pb.GatewayMessage_Hello{Hello: &pb.GatewayHello{Id: l.cfg.ID, Version: version.Version, Protocol: wire.Protocol, Addresses: localAddresses(), Pool: l.cfg.Pool, MetricsPort: l.port()}}}
 	started := false
+	var applied, announced int64 // 这次连接里收到的快照版本，和控制面上一次说的版本
+	heard := false               // 旧版控制面不报状态，听到第一次之后才计时
+	quiet := time.AfterFunc(l.cfg.QuietFor, func() { cancel(errQuiet) })
+	defer quiet.Stop()
 	var first *time.Timer
 	if others {
 		first = time.AfterFunc(firstMessage, func() { cancel(errors.New("控制面没有及时下发快照")) })
@@ -306,8 +329,13 @@ func (l *link) session(ctx context.Context, server string, others bool) error {
 		switch k := m.Kind.(type) {
 		case *pb.GatewayUpdate_Snapshot:
 			// 版本号只用于上报；控制面重启后可能变小，以当前连接收到的为准。
-			l.proxy.Apply(k.Snapshot)
+			l.apply(k.Snapshot)
 			l.save(k.Snapshot)
+			applied = k.Snapshot.Version
+			l.built.Store(max(l.built.Load(), k.Snapshot.BuiltUnixMs))
+			if !heard {
+				quiet.Stop()
+			}
 			l.mu.Lock()
 			l.servers = k.Snapshot.Servers
 			l.mu.Unlock()
@@ -321,6 +349,16 @@ func (l *link) session(ctx context.Context, server string, others bool) error {
 				l.usage.connected(true)
 				go l.report(ctx, out)
 			}
+		case *pb.GatewayUpdate_Status:
+			// 快照可能正在路上，所以看上一次说的版本现在到了没有。
+			if applied < announced {
+				return errBehind
+			}
+			heard, announced = true, k.Status.Version
+			if applied >= announced && k.Status.BuiltUnixMs > 0 {
+				l.built.Store(k.Status.BuiltUnixMs)
+			}
+			quiet.Reset(l.cfg.QuietFor)
 		case *pb.GatewayUpdate_Limits:
 			l.proxy.limits.receive(k.Limits)
 		case *pb.GatewayUpdate_Ack:

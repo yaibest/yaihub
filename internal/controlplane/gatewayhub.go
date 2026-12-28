@@ -38,9 +38,11 @@ func marshalStable(m proto.Message) ([]byte, error) {
 // gatewayHub 管理网关连接，推送快照，接收用量。
 type gatewayHub struct {
 	pb.UnimplementedGatewayServiceServer
-	s       *Server
-	version atomic.Int64
-	limits  *limitBook
+	s           *Server
+	version     atomic.Int64
+	limits      *limitBook
+	statusEvery time.Duration
+	built       atomic.Int64 // 最近一次成功生成快照的时间，Unix 毫秒
 
 	mu    sync.Mutex
 	conns map[string]*gatewayConn
@@ -66,7 +68,7 @@ type gatewayConn struct {
 }
 
 func newGatewayHub(s *Server) *gatewayHub {
-	h := &gatewayHub{s: s, limits: newLimitBook(), conns: map[string]*gatewayConn{}, views: map[string]*gatewayView{}}
+	h := &gatewayHub{s: s, limits: newLimitBook(), statusEvery: statusEvery, conns: map[string]*gatewayConn{}, views: map[string]*gatewayView{}}
 	h.version.Store(time.Now().UnixMilli()) // 重启后仍然比之前的大
 	return h
 }
@@ -155,7 +157,8 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
-	if _, err := h.s.db.Exec(ctx, `INSERT INTO gateways (id, addresses, version, pool) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET addresses=excluded.addresses, version=excluded.version, pool=excluded.pool, last_seen=now()`, hello.Id, addrs, hello.Version, hello.Pool); err != nil {
+	if _, err := h.s.db.Exec(ctx, `INSERT INTO gateways (id, addresses, version, pool, metrics_address) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET addresses=excluded.addresses, version=excluded.version, pool=excluded.pool, metrics_address=excluded.metrics_address, last_seen=now()`,
+		hello.Id, addrs, hello.Version, hello.Pool, h.s.metricsAddress(peerHost(ctx), hello.MetricsPort)); err != nil {
 		return status.Error(codes.Unavailable, "数据库不可用")
 	}
 	c := &gatewayConn{id: hello.Id, pool: hello.Pool, out: make(chan *pb.GatewayUpdate, 64), stop: cancel, inflight: map[string]int32{}, probes: map[string]chan *pb.ProbeResult{}}
@@ -182,11 +185,16 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 	limits := h.limits.join(c.id)
 	defer h.limits.leave(limits)
 	go func() {
+		status := time.NewTimer(0)
+		defer status.Stop()
 		for {
 			var m *pb.GatewayUpdate
 			select {
 			case <-ctx.Done():
 				return
+			case <-status.C:
+				status.Reset(h.statusEvery)
+				m = &pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Status{Status: h.status(c.pool)}}
 			case <-limits.kick:
 				m = &pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Limits{Limits: h.limits.take(limits)}}
 			case m = <-c.out:
@@ -264,6 +272,7 @@ func (c *gatewayConn) send(m *pb.GatewayUpdate) {
 
 // push 在内容变化时把快照推给网关。资源池自己的网关只拿到这个池的部分。
 func (h *gatewayHub) push(w *World, full *pb.GatewaySnapshot) error {
+	now := time.Now().UnixMilli()
 	h.mu.Lock()
 	pools := map[string]bool{"": true}
 	for _, c := range h.conns {
@@ -282,7 +291,7 @@ func (h *gatewayHub) push(w *World, full *pb.GatewaySnapshot) error {
 			continue
 		}
 		snap = proto.CloneOf(snap)
-		snap.Version = h.version.Add(1)
+		snap.Version, snap.BuiltUnixMs = h.version.Add(1), now
 		h.views[pool] = &gatewayView{snap, content}
 		var conns []*gatewayConn
 		for _, c := range h.conns {
@@ -295,6 +304,7 @@ func (h *gatewayHub) push(w *World, full *pb.GatewaySnapshot) error {
 			c.send(&pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Snapshot{Snapshot: snap}})
 		}
 	}
+	h.built.Store(now)
 	return nil
 }
 
@@ -379,7 +389,7 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 // buildSnapshot 从集群状态生成网关快照。
 func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
 	set := s.globalSettings()
-	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
 		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000)}
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
