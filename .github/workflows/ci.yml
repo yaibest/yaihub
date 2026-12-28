@@ -8,12 +8,6 @@ concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   go:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env: { POSTGRES_PASSWORD: test }
-        ports: ["25439:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     env: { YAIHUB_TEST_DB: "postgres://postgres:test@127.0.0.1:25439/postgres" }
     steps:
       - uses: actions/checkout@v5
@@ -24,6 +18,7 @@ jobs:
       - run: mkdir -p web/console/dist && touch web/console/dist/.gitkeep
       - uses: golangci/golangci-lint-action@v9
         with: { version: v2.15 }
+      - run: make test-db # 数据放在内存里：放磁盘上，机器忙时光等同步写就会超时
       - run: go test -race ./...
       - run: make monitoring
       - run: go test -run TestLimitMemory ./internal/plugin # 和竞态检测冲突，单独跑
