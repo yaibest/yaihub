@@ -10,7 +10,7 @@ import { readYamlField, setYamlFields } from '../src/lib/engineYaml.ts'
 import { axis, bytes, duration } from '../src/lib/format.ts'
 import { shrunk } from '../src/lib/image.ts'
 import { crossNodeHint, devicesPerReplica, layoutText, memberCount } from '../src/lib/layout.ts'
-import { can } from '../src/lib/permissions.ts'
+import { can, needText, type Permission } from '../src/lib/permissions.ts'
 import { href, objectHref, parseHash } from '../src/lib/router.ts'
 import { compact, toPairs } from '../src/lib/text.ts'
 import { totalsBy } from '../src/lib/usage.ts'
@@ -49,9 +49,16 @@ describe('并行布局的卡数', () => {
 describe('权限', () => {
   it.each([
     ['viewer', 'deployment.write', false], ['viewer', 'node.check', true], ['operator', 'deployment.write', true], ['operator', 'node.operate', true],
-    ['operator', 'node.remove', false], ['operator', 'node.add', false], ['operator', 'key.write', false], ['viewer', 'playground.use', false], ['operator', 'node.settings', false], ['operator', 'secret.write', false], ['operator', 'settings.write', false], ['operator', 'user.manage', false],
+    ['operator', 'node.remove', false], ['operator', 'node.add', false], ['operator', 'key.write', false], ['user', 'platform.read', false], ['viewer', 'platform.read', true], ['user', 'key.read', false], ['viewer', 'key.read', true], ['operator', 'node.settings', false], ['operator', 'secret.write', false], ['operator', 'settings.write', false], ['operator', 'user.manage', false],
     ['admin', 'node.remove', true], ['admin', 'user.manage', true],
-  ] as const)('%s 能否 %s：%s', (role, permission, want) => expect(can(role, permission)).toBe(want))
+  ] as const)('%s 能否 %s：%s', (role, permission, want) => expect(can({ role }, permission)).toBe(want))
+  it('项目管理员只在自己的项目里多出管成员和密钥的权限', () => {
+    const pam = { role: 'user', adminProjects: ['speech'] } as const
+    const who = { ...pam, adminProjects: [...pam.adminProjects] }
+    expect(['key.write', 'member.write', 'project.read', 'deployment.write', 'platform.read', 'project.write'].map((p) => can(who, p as Permission))).toEqual([true, true, true, false, false, false])
+    expect([can(who, 'key.write', 'speech'), can(who, 'key.write', 'default'), can({ role: 'admin' }, 'key.write', 'default')]).toEqual([true, false, true])
+    expect(needText('member.write')).toContain('项目管理员')
+  })
 })
 
 describe('SSE 解析', () => {

@@ -57,7 +57,7 @@ export function KeysPage() {
                   <td className="small muted nowrap">{k.expiresAt ? dateTime(k.expiresAt).slice(0, 10) : '长期'}</td>
                   <td className="small nowrap">{k.lastUsedAt ? <Ago at={k.lastUsedAt} /> : <span className="muted">从未使用</span>}</td>
                   <td className="num">{num(k.requestsToday)}</td>
-                  <td className="actions">{!k.revoked && <RowMenu name={k.name}><MenuItem need="key.write" onClick={() => setEditing(k)}>编辑</MenuItem><MenuItem danger need="key.write" onClick={() => revoke(k)}>吊销</MenuItem></RowMenu>}</td>
+                  <td className="actions">{!k.revoked && <RowMenu name={k.name}><MenuItem need="key.write" project={k.project} onClick={() => setEditing(k)}>编辑</MenuItem><MenuItem danger need="key.write" project={k.project} onClick={() => revoke(k)}>吊销</MenuItem></RowMenu>}</td>
                 </tr>
               )
             }}
@@ -84,7 +84,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
   const [owner, setOwner] = useState(current?.owner ?? user.name)
   const [day, setDay] = useState(toDay(current?.expiresAt))
   const [limits, setLimits] = useState({ rpm: String(current?.rpm ?? 0), tpm: String(current?.tpm ?? 0), ipm: String(current?.ipm ?? 0), maxInflight: String(current?.maxInflight ?? 0), maxSessions: String(current?.maxSessions ?? 0) })
-  const fallback = useDefaultProject()
+  const fallback = useDefaultProject('key.write')
   const [picked, setProject] = useState(current?.project)
   const project = picked ?? fallback
   const count = (text: string) => Math.max(0, Math.floor(Number(text) || 0))
@@ -130,7 +130,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
         <Field label="名称"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="客服系统" /></Field>
         <Field label="归属人"><Input value={owner} onChange={(e) => setOwner(e.target.value)} /></Field>
         <Field label="有效期至（留空为长期）"><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
-        <ProjectField value={project} onChange={(next) => { setProject(next); setChosen([]) }} fixed={Boolean(current)} />
+        <ProjectField value={project} onChange={(next) => { setProject(next); setChosen([]) }} fixed={Boolean(current)} need="key.write" />
       </div>
       <h3 className="subhead">限额（0 为不限）</h3>
       <div className="grid2">
@@ -142,7 +142,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       </div>
       <Check checked={some} onChange={setSome}>只允许访问指定的服务</Check>
       {some && <div className="inset">{names.map((n) => <Check key={n} checked={chosen.includes(n)} onChange={(on) => setChosen(on ? [...chosen, n] : chosen.filter((x) => x !== n))}>{n}</Check>)}{names.length === 0 && '还没有服务'}</div>}
-      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="key.write" disabled={!name.trim() || (some && chosen.length === 0)} onClick={save}>{current ? '保存' : '创建'}</Btn></ModalFoot>
+      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="key.write" project={project} disabled={!name.trim() || (some && chosen.length === 0)} onClick={save}>{current ? '保存' : '创建'}</Btn></ModalFoot>
     </Modal>
   )
 }

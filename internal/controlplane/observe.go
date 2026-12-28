@@ -415,32 +415,30 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 	// 直方图逐桶相加：把每一行拆成 (桶号, 计数) 再汇总。
 	rows, err := store.Many[row](r.Context(), s.db, `WITH u AS (
 			SELECT date_trunc($1, minute) AS t, * FROM usage_minutes WHERE minute>=$2 AND minute<$3 AND ($4='' OR key_id=$4) AND ($5='' OR service=$5)
-				-- 看得到密钥或服务之一就看得到这一行
-				AND ($6::text[] IS NULL OR key_id IN (SELECT id FROM api_keys WHERE project=ANY($6)) OR service IN (SELECT name FROM services WHERE project=ANY($6)))
+				-- 看得到密钥或服务之一就看得到这一行；自己的总看得到
+				AND ($6::text[] IS NULL OR key_id IN (SELECT id FROM api_keys WHERE project=ANY($6)) OR service IN (SELECT name FROM services WHERE project=ANY($6)) OR key_id=$8) AND ($9='' OR key_id=$9)
 				AND ($7='' OR coalesce((SELECT project FROM api_keys WHERE id=key_id), (SELECT project FROM services WHERE name=service), '')=$7)),
 		h AS (SELECT t, key_id, service, i, sum(a) AS a, sum(b) AS b FROM u, unnest(ttft_hist, latency_hist) WITH ORDINALITY AS x(a,b,i) GROUP BY t, key_id, service, i),
 		hh AS (SELECT t, key_id, service, array_agg(a::bigint ORDER BY i) AS ttft, array_agg(b::bigint ORDER BY i) AS latency FROM h GROUP BY t, key_id, service),
 		g AS (SELECT t, key_id, service, sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens, sum(images)::bigint AS images, sum(errors)::bigint AS errors FROM u GROUP BY t, key_id, service)
 		SELECT g.*, hh.ttft, hh.latency, coalesce(k.name,'') AS key_name, coalesce(k.project, v.project, '') AS project FROM g JOIN hh USING (t, key_id, service) LEFT JOIN api_keys k ON k.id=g.key_id LEFT JOIN services v ON v.name=g.service ORDER BY t DESC, service, key_id LIMIT 10000`,
-		st, p.Since, p.Until, p.Key, p.Service, scopeOf(r.Context()), p.Project)
+		st, p.Since, p.Until, p.Key, p.Service, managedScope(r.Context()), p.Project, ownKey(r.Context()), personKey(p.User))
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	out := make([]api.UsageRow, len(rows))
 	for i, x := range rows {
-		if x.Key == "" || x.Key == playgroundID {
-			x.KeyName = playgroundName
-		}
-		out[i] = api.UsageRow{Time: x.Time, Key: x.Key, KeyName: x.KeyName, Service: x.Service, Project: x.Project, Requests: x.Req, InputTokens: x.In, OutputTokens: x.Out, Images: x.Images, Errors: x.Errs,
+		name, person := keyTitle(cmp.Or(x.Key, oldPlaygroundID), x.KeyName)
+		out[i] = api.UsageRow{Time: x.Time, Key: x.Key, KeyName: name, User: person, Service: x.Service, Project: x.Project, Requests: x.Req, InputTokens: x.In, OutputTokens: x.Out, Images: x.Images, Errors: x.Errs,
 			TtftP50: quantile(x.Ttft, .5), TtftP95: quantile(x.Ttft, .95), LatencyP50: quantile(x.Latency, .5), LatencyP95: quantile(x.Latency, .95)}
 	}
 	if p.Format == "csv" {
-		lines := [][]string{{"时间", "项目", "密钥", "密钥名称", "服务", "请求数", "输入 token", "输出 token", "图片张数", "错误数", "首字延迟 P50(ms)", "首字延迟 P95(ms)", "总延迟 P50(ms)", "总延迟 P95(ms)"}}
+		lines := [][]string{{"时间", "项目", "密钥", "密钥名称", "使用人", "服务", "请求数", "输入 token", "输出 token", "图片张数", "错误数", "首字延迟 P50(ms)", "首字延迟 P95(ms)", "总延迟 P50(ms)", "总延迟 P95(ms)"}}
 		for _, x := range out {
 			f := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
 			d := func(v int64) string { return strconv.FormatInt(v, 10) }
-			lines = append(lines, []string{x.Time.Format(time.RFC3339), x.Project, x.Key, x.KeyName, x.Service, d(x.Requests), d(x.InputTokens), d(x.OutputTokens), d(x.Images), d(x.Errors), f(x.TtftP50), f(x.TtftP95), f(x.LatencyP50), f(x.LatencyP95)})
+			lines = append(lines, []string{x.Time.Format(time.RFC3339), x.Project, x.Key, x.KeyName, x.User, x.Service, d(x.Requests), d(x.InputTokens), d(x.OutputTokens), d(x.Images), d(x.Errors), f(x.TtftP50), f(x.TtftP95), f(x.LatencyP50), f(x.LatencyP95)})
 		}
 		writeCSV(w, "usage.csv", lines)
 		return

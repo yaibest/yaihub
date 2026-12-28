@@ -19,6 +19,7 @@ export const stageLabel = (stage: RequestStage): string => STAGES.find(([key]) =
 const CODES: Record<string, readonly [string, string]> = {
   missing_api_key: ['没有带密钥', '请求头里要有 Authorization: Bearer <API 密钥>。'],
   invalid_api_key: ['密钥无效', '密钥写错了，或已经吊销。'],
+  invalid_person: ['体验页的身份证明无效', '刷新页面重试。还不行时，核对控制面和网关所在机器的时间。'],
   expired_api_key: ['密钥已过期', '延长它的有效期，或换一个新的。'],
   invalid_token: ['短期令牌无效', '令牌写错了，或签发它的密钥已经吊销。'],
   expired_token: ['短期令牌已过期', '重新换取一个。'],

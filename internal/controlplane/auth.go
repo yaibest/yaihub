@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +39,11 @@ type user struct {
 	CreatedAt  time.Time  `db:"created_at"`
 	LastLogin  *time.Time `db:"last_login_at"`
 
-	Source   api.UserSource `db:"source"`
-	Subject  string         `db:"subject"`
-	Projects []string       `db:"projects"`
+	Source    api.UserSource `db:"source"`
+	Subject   string         `db:"subject"`
+	Projects  []string       `db:"projects"`       // 所在的全部项目；通过鉴权之后，只剩没有停用他的
+	Admins    []string       `db:"admin_projects"` // 其中他是项目管理员的
+	Suspended []string       `db:"suspended"`      // 其中停用了他的
 
 	Description string `db:"description"` // 下面两项只有服务账号用
 	AllProjects bool   `db:"all_projects"`
@@ -48,10 +51,24 @@ type user struct {
 
 // userQuery 读出用户和他所在的项目。能管全部项目的服务账号，每次都现查有哪些项目。
 const userQuery = `SELECT u.*, CASE WHEN u.all_projects THEN (SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM projects)
-	ELSE (SELECT coalesce(array_agg(DISTINCT m.project ORDER BY m.project), '{}') FROM project_members m WHERE m.user_name=u.name) END AS projects FROM users u`
+	ELSE (SELECT coalesce(array_agg(DISTINCT m.project ORDER BY m.project), '{}') FROM project_members m WHERE m.user_name=u.name) END AS projects,
+	(SELECT coalesce(array_agg(x.project ORDER BY x.project), '{}') FROM member_settings x WHERE x.user_name=u.name AND x.admin AND EXISTS (SELECT 1 FROM project_members m WHERE m.project=x.project AND m.user_name=u.name)) AS admin_projects,
+	(SELECT coalesce(array_agg(x.project), '{}') FROM member_settings x WHERE x.user_name=u.name AND x.disabled) AS suspended FROM users u`
+
+// settle 去掉停用了他的项目：在那里他什么都看不到、做不了，和不在里面一样。
+func (u *user) settle() *user {
+	out := func(p string) bool { return slices.Contains(u.Suspended, p) }
+	u.Projects, u.Admins = slices.DeleteFunc(u.Projects, out), slices.DeleteFunc(u.Admins, out)
+	return u
+}
+
+// manages 判断他能不能管一个项目的成员和密钥。
+func (u *user) manages(project string) bool {
+	return u.Role == api.RoleAdmin || slices.Contains(u.Admins, project)
+}
 
 func (u *user) view() api.User {
-	return api.User{Name: u.Name, Role: u.Role, Source: u.Source, Projects: u.Projects, Disabled: u.Disabled, MustChangePassword: u.MustChange, CreatedAt: u.CreatedAt, LastLoginAt: deref(u.LastLogin)}
+	return api.User{Name: u.Name, Role: u.Role, Source: u.Source, Projects: u.Projects, AdminProjects: u.Admins, Disabled: u.Disabled, MustChangePassword: u.MustChange, CreatedAt: u.CreatedAt, LastLoginAt: deref(u.LastLogin)}
 }
 
 func randomPassword() string {
@@ -125,7 +142,7 @@ func (s *Server) authenticate(ctx context.Context, token string) (*user, error) 
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errUnauthorized
 	}
-	return &u, err
+	return u.settle(), err
 }
 
 // loginGuard 限制密码猜测：同一账号或同一来源连续失败 5 次后等 1 分钟。
@@ -281,6 +298,8 @@ func (s *Server) ListUsers(w http.ResponseWriter, r *http.Request) {
 	reply(w, r, http.StatusOK, out, err)
 }
 
+var errBadRole = invalid("角色应为 admin、operator、viewer 或 user")
+
 var userRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$`)
 
 // CreateUser 新建用户，首次登录必须改密码。
@@ -296,7 +315,7 @@ func (s *Server) CreateUser(w http.ResponseWriter, r *http.Request) {
 			return api.User{}, invalid("用户名只能包含字母、数字和 . _ @ -")
 		}
 		if !in.Role.Valid() {
-			return api.User{}, invalid("角色应为 admin、operator 或 viewer")
+			return api.User{}, errBadRole
 		}
 		h, err := hashPassword(in.Password)
 		if err != nil {
@@ -339,8 +358,10 @@ func setProjects(ctx context.Context, tx pgx.Tx, name string, projects []string)
 	if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE user_name=$1 AND source='manual'`, name); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name) SELECT x, $1 FROM unnest($2::text[]) x ON CONFLICT DO NOTHING`, name, projects)
-	return err
+	if _, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name) SELECT x, $1 FROM unnest($2::text[]) x ON CONFLICT DO NOTHING`, name, projects); err != nil {
+		return err
+	}
+	return forgetMarks(ctx, tx)
 }
 
 // keepAdmin 保证至少留一个可用的本地管理员：企业身份系统出问题时，靠他进来处理。
@@ -374,7 +395,7 @@ func (s *Server) UpdateUser(w http.ResponseWriter, r *http.Request, name string)
 			a.detail += "，项目 " + strings.Join(in.Projects, "、")
 		}
 		if !in.Role.Valid() {
-			return api.User{}, invalid("角色应为 admin、operator 或 viewer")
+			return api.User{}, errBadRole
 		}
 		var hash string
 		if in.Password != "" {

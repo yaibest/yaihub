@@ -147,7 +147,7 @@ function NextSteps({ d }: { d: Deployment }) {
       <div className="row mt">
         {service ? (
           <>
-            <LinkBtn small icon={MessageSquare} to={`${href('playground')}?service=${encodeURIComponent(service.name)}`} need="playground.use">去体验</LinkBtn>
+            <LinkBtn small icon={MessageSquare} to={`${href('playground')}?service=${encodeURIComponent(service.name)}`}>去体验</LinkBtn>
             <Btn small onClick={() => setCode(true)}>调用代码</Btn>
           </>
         ) : <LinkBtn small to={href('services')}>去建服务</LinkBtn>}

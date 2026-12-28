@@ -139,16 +139,12 @@ describe('体验', () => {
     await user.click(screen.getByRole('button', { name: 'Python' }))
     expect(await code()).toContain('client.images.edit(')
   })
-  it('没有可用副本时说明原因；只读用户不能调用', async () => {
+  it('没有可用副本时说明原因', async () => {
     const user = userEvent.setup()
-    const { unmount } = openApp('zhang', '#/playground?service=deepseek')
+    openApp('zhang', '#/playground?service=deepseek')
     await user.type(await screen.findByLabelText('消息'), '在吗')
     await user.click(screen.getByRole('button', { name: '发送' }))
     expect((await screen.findByRole('alert')).textContent).toContain('没有可用的副本')
-    unmount()
-    openApp('viewer', '#/playground')
-    expect(await screen.findByText(/需要运维或管理员角色/)).toBeTruthy()
-    expect(screen.queryByLabelText('消息')).toBeNull()
   })
 })
 

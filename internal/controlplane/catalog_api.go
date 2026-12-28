@@ -398,6 +398,9 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 			x.State = "partial"
 		}
 		x.RequestsPerMinute, x.TtftP95 = s.metrics.serviceRecent(v.Name)
+		if plainUser(ctx) != nil { // 使用者看不到它由哪些部署提供
+			x = api.Service{Name: x.Name, Project: x.Project, Version: x.Version, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{}}, State: x.State, Kind: x.Kind, Vision: x.Vision, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
+		}
 		out = append(out, x)
 	}
 	return out, nil
@@ -487,11 +490,34 @@ func checkKey(ctx context.Context, q store.Querier, in *api.ApiKeyInput) error {
 	return nil
 }
 
+// checkKeyServices 限制项目管理员往密钥上加的服务：只能是本项目的。已经在上面的可以留着，那是管理员放的。
+func checkKeyServices(ctx context.Context, q store.Querier, project string, services, old []string) error {
+	if u := auditOf(ctx).user; u == nil || u.Role == api.RoleAdmin {
+		return nil
+	}
+	for _, n := range services {
+		if slices.Contains(old, n) {
+			continue
+		}
+		var owner string
+		if err := q.QueryRow(ctx, `SELECT project FROM services WHERE name=$1`, n).Scan(&owner); err != nil {
+			return err
+		}
+		if !sees(ctx, owner) {
+			return notFound("服务", n)
+		}
+		if owner != project {
+			return forbidden("服务 %s 不属于项目 %s。项目管理员只能选本项目的服务，跨项目的请让管理员来加", n, project)
+		}
+	}
+	return nil
+}
+
 const keyQuery = `SELECT k.*, coalesce((SELECT sum(requests) FROM usage_minutes u WHERE u.key_id=k.id AND u.minute>=date_trunc('day', now())),0)::bigint AS today FROM api_keys k`
 
 // ListApiKeys 列出 API 密钥，不含明文。
 func (s *Server) ListApiKeys(w http.ResponseWriter, r *http.Request) { //nolint:revive // 名字由规范生成
-	ks, err := store.Many[apiKey](r.Context(), s.db, keyQuery+` WHERE $1::text[] IS NULL OR k.project=ANY($1) ORDER BY created_at DESC`, scopeOf(r.Context()))
+	ks, err := store.Many[apiKey](r.Context(), s.db, keyQuery+` WHERE $1::text[] IS NULL OR k.project=ANY($1) ORDER BY created_at DESC`, managedScope(r.Context()))
 	out := make([]api.ApiKey, len(ks))
 	for i := range ks {
 		out[i] = ks[i].view()
@@ -515,7 +541,16 @@ func (s *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) { //nolint
 		if err := checkKey(ctx, s.db, &in); err != nil {
 			return api.ApiKeyCreated{}, err
 		}
+		if u := auditOf(ctx).user; in.Project == "" && u.Role != api.RoleAdmin && len(u.Admins) == 1 {
+			in.Project = u.Admins[0]
+		}
 		project, err := resolveProject(ctx, s.db, in.Project, "")
+		if err == nil {
+			err = mustManage(ctx, project)
+		}
+		if err == nil {
+			err = checkKeyServices(ctx, s.db, project, in.Services, nil)
+		}
 		if err != nil {
 			return api.ApiKeyCreated{}, err
 		}
@@ -554,6 +589,13 @@ func (s *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, id string)
 		}
 		if in.Version == 0 {
 			return api.ApiKey{}, invalid("更新时要带上 version")
+		}
+		old, err := s.keyView(ctx, id)
+		if err != nil {
+			return api.ApiKey{}, err
+		}
+		if err := checkKeyServices(ctx, s.db, old.Project, in.Services, old.Services); err != nil {
+			return api.ApiKey{}, err
 		}
 		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, ipm=$11, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,
 			id, in.Version, in.Name, nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm)

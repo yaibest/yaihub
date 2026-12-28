@@ -3715,9 +3715,9 @@ type GatewaySnapshot struct {
 	Deployments      []*GwDeployment        `protobuf:"bytes,3,rep,name=deployments,proto3" json:"deployments,omitempty"`
 	Keys             []*GwKey               `protobuf:"bytes,4,rep,name=keys,proto3" json:"keys,omitempty"`
 	GatewayCount     int32                  `protobuf:"varint,5,opt,name=gateway_count,json=gatewayCount,proto3" json:"gateway_count,omitempty"`
-	InternalKeyHash  string                 `protobuf:"bytes,6,opt,name=internal_key_hash,json=internalKeyHash,proto3" json:"internal_key_hash,omitempty"` // 控制台体验页使用的内部密钥
+	InternalKeyHash  string                 `protobuf:"bytes,6,opt,name=internal_key_hash,json=internalKeyHash,proto3" json:"internal_key_hash,omitempty"` // 不再使用：体验页改用控制面签的身份证明，见 internal/wire 的 Person
 	Projects         []*GwProject           `protobuf:"bytes,7,rep,name=projects,proto3" json:"projects,omitempty"`
-	TokenKey         []byte                 `protobuf:"bytes,8,opt,name=token_key,json=tokenKey,proto3" json:"token_key,omitempty"` // 签发和校验短期令牌的密钥，所有网关相同
+	TokenKey         []byte                 `protobuf:"bytes,8,opt,name=token_key,json=tokenKey,proto3" json:"token_key,omitempty"` // 签发和校验短期令牌、体验页身份证明的密钥，所有网关相同
 	Voices           []*GwVoice             `protobuf:"bytes,9,rep,name=voices,proto3" json:"voices,omitempty"`
 	Servers          []string               `protobuf:"bytes,10,rep,name=servers,proto3" json:"servers,omitempty"`                                                // 全部控制面实例的地址，当前连接断开后依次尝试
 	MediaDomains     []string               `protobuf:"bytes,11,rep,name=media_domains,json=mediaDomains,proto3" json:"media_domains,omitempty"`                  // 允许引擎去下载图片、视频、音频的域名，小写
@@ -4017,6 +4017,7 @@ type GwService struct {
 	RequestTimeoutMs int64                  `protobuf:"varint,4,opt,name=request_timeout_ms,json=requestTimeoutMs,proto3" json:"request_timeout_ms,omitempty"`
 	CreatedUnix      int64                  `protobuf:"varint,5,opt,name=created_unix,json=createdUnix,proto3" json:"created_unix,omitempty"`
 	Routing          string                 `protobuf:"bytes,6,opt,name=routing,proto3" json:"routing,omitempty"` // 空或 least_inflight、least_load
+	Project          string                 `protobuf:"bytes,7,opt,name=project,proto3" json:"project,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -4089,6 +4090,13 @@ func (x *GwService) GetCreatedUnix() int64 {
 func (x *GwService) GetRouting() string {
 	if x != nil {
 		return x.Routing
+	}
+	return ""
+}
+
+func (x *GwService) GetProject() string {
+	if x != nil {
+		return x.Project
 	}
 	return ""
 }
@@ -5010,14 +5018,15 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\aGwVoice\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
-	"\bservices\x18\x03 \x03(\tR\bservices\"\xdf\x01\n" +
+	"\bservices\x18\x03 \x03(\tR\bservices\"\xf9\x01\n" +
 	"\tGwService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12-\n" +
 	"\atargets\x18\x02 \x03(\v2\x13.yaihub.v1.GwTargetR\atargets\x12$\n" +
 	"\x0estream_idle_ms\x18\x03 \x01(\x03R\fstreamIdleMs\x12,\n" +
 	"\x12request_timeout_ms\x18\x04 \x01(\x03R\x10requestTimeoutMs\x12!\n" +
 	"\fcreated_unix\x18\x05 \x01(\x03R\vcreatedUnix\x12\x18\n" +
-	"\arouting\x18\x06 \x01(\tR\arouting\"\\\n" +
+	"\arouting\x18\x06 \x01(\tR\arouting\x12\x18\n" +
+	"\aproject\x18\a \x01(\tR\aproject\"\\\n" +
 	"\bGwTarget\x12\x1e\n" +
 	"\n" +
 	"deployment\x18\x01 \x01(\tR\n" +

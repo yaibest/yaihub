@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // 多个页面共用的读取。
 import { api } from './client.ts'
+import { useCan } from '../lib/permissions.ts'
 import { useQuery } from './query.ts'
 
-export const useDeployments = () => useQuery('deployments', () => api('get', '/deployments'))
-export const useNodes = () => useQuery('nodes', () => api('get', '/nodes'))
+// 使用者看不到部署、节点、模型，不去读
+export const useDeployments = () => useQuery(useCan('platform.read') ? 'deployments' : null, () => api('get', '/deployments'))
+export const useNodes = () => useQuery(useCan('platform.read') ? 'nodes' : null, () => api('get', '/nodes'))
 export const useServices = () => useQuery('services', () => api('get', '/services'))
-export const useModels = () => useQuery('models', () => api('get', '/models'))
+export const useModels = () => useQuery(useCan('platform.read') ? 'models' : null, () => api('get', '/models'))
 export const useEngines = () => useQuery('engines', () => api('get', '/engines'), 0)
 export const usePresets = () => useQuery('presets', () => api('get', '/presets'), 0)
 export const useSecrets = () => useQuery('secrets', () => api('get', '/secrets'), 0)

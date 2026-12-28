@@ -327,7 +327,7 @@ func TestOidcLogin(t *testing.T) {
 
 func TestMapGroups(t *testing.T) {
 	dn := "cn=asr-team,ou=groups,dc=example,dc=com"
-	set := &api.Identity{DefaultRole: api.DefaultViewer, GroupRules: []api.GroupRule{{Group: "asr-team", Role: api.RoleOperator, Projects: []string{"b", "a"}}, {Group: "CN=Admins, OU=Groups,DC=example,DC=com", Role: api.RoleAdmin}}}
+	set := &api.Identity{DefaultRole: api.DefaultViewer, DefaultProjects: []string{"大家"}, GroupRules: []api.GroupRule{{Group: "guests", Role: api.RoleUser}, {Group: "asr-team", Role: api.RoleOperator, Projects: []string{"b", "a"}}, {Group: "CN=Admins, OU=Groups,DC=example,DC=com", Role: api.RoleAdmin}}}
 	for _, x := range []struct {
 		source   api.UserSource
 		groups   []string
@@ -336,11 +336,12 @@ func TestMapGroups(t *testing.T) {
 	}{
 		{api.UserLdap, []string{dn}, api.RoleOperator, "a,b"},
 		{api.UserLdap, []string{"cn=admins,ou=groups,dc=example,dc=com", dn}, api.RoleAdmin, "a,b"},
-		{api.UserLdap, []string{"cn=admins,ou=evil,dc=example,dc=com"}, api.RoleViewer, ""}, // 写了完整 DN 就要整个对上
-		{api.UserLdap, []string{"ou=asr-team,dc=example,dc=com"}, api.RoleViewer, ""},
+		{api.UserLdap, []string{"cn=admins,ou=evil,dc=example,dc=com"}, api.RoleViewer, "大家"}, // 写了完整 DN 就要整个对上
+		{api.UserLdap, []string{"ou=asr-team,dc=example,dc=com"}, api.RoleViewer, "大家"},
 		{api.UserOidc, []string{"asr-team"}, api.RoleOperator, "a,b"},
-		{api.UserOidc, []string{"ASR-team", dn}, api.RoleViewer, ""},
-		{api.UserOidc, nil, api.RoleViewer, ""},
+		{api.UserOidc, []string{"ASR-team", dn}, api.RoleViewer, "大家"},
+		{api.UserOidc, nil, api.RoleViewer, "大家"},
+		{api.UserOidc, []string{"guests"}, api.RoleUser, ""}, // 匹配到了就不看默认的，哪怕更低
 	} {
 		if role, ps := mapGroups(set, x.source, x.groups); role != x.role || strings.Join(ps, ",") != x.projects {
 			t.Errorf("%s %v → %s %v，应为 %s %s", x.source, x.groups, role, ps, x.role, x.projects)
@@ -590,6 +591,7 @@ func TestIdentitySettingsAreChecked(t *testing.T) {
 		"过滤条件没有用户名":       {Ldap: api.LdapSettings{Enabled: true, Url: "ldaps://ldap", BaseDn: "dc=x", UserFilter: "(uid=admin)"}},
 		"过滤条件语法不对":        {Ldap: api.LdapSettings{Enabled: true, Url: "ldaps://ldap", BaseDn: "dc=x", UserFilter: "(uid={username}"}},
 		"默认就是管理员":         {DefaultRole: "admin"},
+		"默认项目没有默认角色":      {DefaultProjects: []string{"default"}},
 		"角色不存在":           {GroupRules: []api.GroupRule{{Group: "a", Role: "root"}}},
 	} {
 		g.Identity = x

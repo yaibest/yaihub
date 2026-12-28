@@ -5,15 +5,15 @@ import { useState } from 'react'
 import { api } from '../api/client.ts'
 import { useDeployments, usePools, useProjects, useSecrets, useServices, useVoices } from '../api/hooks.ts'
 import { useFreshQuery, useQuery } from '../api/query.ts'
-import type { Limits, Project } from '../api/types.ts'
+import type { Limits, Project, ProjectMember } from '../api/types.ts'
 import { NAME_RULE } from '../lib/deploymentForm.ts'
 import { num } from '../lib/format.ts'
-import { ROLE_LABEL, useCan } from '../lib/permissions.ts'
+import { ROLE_LABEL, useCan, useUser } from '../lib/permissions.ts'
 import { go, href } from '../lib/router.ts'
-import { Btn, Empty, Load, Meter, Note, PageHead, Panel } from '../ui/basic.tsx'
+import { Btn, Empty, Load, MenuItem, Meter, Note, PageHead, Panel, RowMenu } from '../ui/basic.tsx'
 import { Check, Field, Input } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
-import { WARN } from '../ui/status.tsx'
+import { DISABLED, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
 const LIMITS = [
@@ -35,22 +35,22 @@ export function Quota({ project }: { project: Project }) {
 
 export function ProjectsPage() {
   const query = useProjects()
+  const platform = useCan('platform.read')
   const [creating, setCreating] = useState(false)
   return (
     <>
       <PageHead title="项目" sub="部署、服务、API 密钥、凭据、音色都属于一个项目。成员只能看到自己项目里的对象，管理员能看到全部。">
-        <Btn kind="primary" icon={Plus} need="project.write" onClick={() => setCreating(true)}>新建项目</Btn>
+        {platform && <Btn kind="primary" icon={Plus} need="project.write" onClick={() => setCreating(true)}>新建项目</Btn>}
       </PageHead>
       <Load query={query}>
         {(items) => (
-          <ListTable items={items} unit="个项目" empty="你还没有加入任何项目，请联系管理员。" head={<tr><th>项目</th><th>加速卡</th><th>资源池</th><th>调用限额</th><th className="num">部署</th><th className="num">服务</th><th className="num">成员</th></tr>}>
+          <ListTable items={items} unit="个项目" empty="你还没有加入任何项目，请联系管理员。" head={<tr><th>项目</th>{platform && <><th>加速卡</th><th>资源池</th></>}<th>调用限额</th>{platform && <th className="num">部署</th>}<th className="num">服务</th><th className="num">成员</th></tr>}>
             {(p) => (
               <tr key={p.name} className="click" onClick={(e) => !(e.target as Element).closest('a') && go(href('projects', p.name))}>
                 <td><a className="entity" href={href('projects', p.name)}>{p.name}</a><div className="small muted">{p.description}</div></td>
-                <td><Quota project={p} /></td>
-                <td className="small">{p.pools?.join('、') || <span className="muted">全部</span>}</td>
+                {platform && <><td><Quota project={p} /></td><td className="small">{p.pools?.join('、') || <span className="muted">全部</span>}</td></>}
                 <td className="small">{limitsText(p.limits)}</td>
-                <td className="num">{num(p.deployments ?? 0)}</td>
+                {platform && <td className="num">{num(p.deployments ?? 0)}</td>}
                 <td className="num">{num(p.services ?? 0)}</td>
                 <td className="num">{num(p.members.length)}</td>
               </tr>
@@ -66,6 +66,7 @@ export function ProjectsPage() {
 export function ProjectPage({ name }: { name: string }) {
   const query = useQuery(`project/${name}`, () => api('get', '/projects/{name}', { path: { name } }))
   const [open, setOpen] = useState<'edit' | 'move'>()
+  const platform = useCan('platform.read')
   return (
     <Load query={query}>
       {(p) => {
@@ -80,29 +81,87 @@ export function ProjectPage({ name }: { name: string }) {
               crumb={{ to: href('projects'), text: '项目' }}
               title={p.name}
               sub={p.description}
-              facts={[
+              facts={!platform ? [['调用限额', limitsText(p.limits)], ['对象', `${p.services ?? 0} 个服务，${p.apiKeys ?? 0} 个 API 密钥`]] : [
                 ['加速卡', <Quota key="q" project={p} />],
                 ['资源池', p.pools?.join('、') || '全部'],
                 ['调用限额', limitsText(p.limits)],
                 ['对象', `${p.deployments ?? 0} 个部署，${p.services ?? 0} 个服务，${p.apiKeys ?? 0} 个 API 密钥，${p.secrets ?? 0} 个凭据`],
               ]}
             >
-              <Btn need="project.write" onClick={() => setOpen('move')}>移入对象</Btn>
+              {platform && <><Btn need="project.write" onClick={() => setOpen('move')}>移入对象</Btn>
               <Btn need="project.write" onClick={() => setOpen('edit')}>编辑</Btn>
-              <Btn need="project.write" kind="danger" disabled={name === 'default' || objects > 0} title={name === 'default' ? '默认项目不能删除' : objects > 0 ? '里面还有对象，先删除或移走' : undefined} onClick={remove}>删除</Btn>
+              <Btn need="project.write" kind="danger" disabled={name === 'default' || objects > 0} title={name === 'default' ? '默认项目不能删除' : objects > 0 ? '里面还有对象，先删除或移走' : undefined} onClick={remove}>删除</Btn></>}
             </PageHead>
             {p.deviceQuota > 0 && p.devicesUsed >= p.deviceQuota && <Note status={WARN}>卡数配额已经用完。新的副本会等待，直到配额空出来或被调大。</Note>}
-            <Panel title="成员" note="角色是全局的，在“用户与角色”里修改">
-              {p.members.length === 0 ? <Empty>还没有成员。管理员不用加入也能看到。</Empty> : p.members.map((m) => (
-                <div className="item" key={m.user}><b>{m.user}</b><span className="row small muted">{m.role && ROLE_LABEL[m.role]}{m.fromGroup && <span className="tag">来自用户组</span>}</span></div>
-              ))}
-            </Panel>
+            <Members project={p} />
             {open === 'edit' && <ProjectDialog name={name} onClose={() => setOpen(undefined)} />}
             {open === 'move' && <MoveDialog name={name} onClose={() => setOpen(undefined)} />}
           </>
         )
       }}
     </Load>
+  )
+}
+
+/** 成员和他们在这个项目里的标记。项目管理员也能改。 */
+function Members({ project }: { project: Project }) {
+  const me = useUser()
+  const [adding, setAdding] = useState(false)
+  const path = (user: string) => ({ path: { name: project.name, user } })
+  const mark = (m: ProjectMember, patch: { admin?: boolean; disabled?: boolean }, done: string) =>
+    act(() => api('put', '/projects/{name}/members/{user}', { ...path(m.user), body: { admin: m.admin ?? false, disabled: m.disabled ?? false, ...patch } }), done)
+  const suspend = async (m: ProjectMember) => {
+    const ok = await confirmDialog({ title: `在 ${project.name} 里停用 ${m.user}？`, body: <p>他马上看不到这个项目，也不能用体验页调用它的服务。别的项目不受影响，恢复后照旧。</p>, confirm: '停用', danger: true })
+    if (ok) await mark(m, { disabled: true }, '已停用')
+  }
+  const remove = async (m: ProjectMember) => {
+    const ok = await confirmDialog({ title: `把 ${m.user} 移出 ${project.name}？`, body: <p>他马上看不到这个项目。账号和别的项目不受影响。</p>, confirm: '移出', danger: true })
+    if (ok) await act(() => api('delete', '/projects/{name}/members/{user}', path(m.user)), '已移出')
+  }
+  return (
+    <Panel title="成员" note="角色是全局的，由管理员在“用户与角色”里改。项目管理员可以管成员和 API 密钥。" actions={<Btn small icon={Plus} need="member.write" project={project.name} onClick={() => setAdding(true)}>加入成员</Btn>}>
+      {project.members.length === 0 ? <Empty>还没有成员。管理员不用加入也能看到。</Empty> : project.members.map((m) => {
+        const self = m.user === me.name && me.role !== 'admin'
+        const locked = self ? '不能改自己的，请让另一位项目管理员或管理员来改' : undefined
+        const menu = { need: 'member.write', project: project.name } as const
+        return (
+          <div className="item" key={m.user}>
+            <span className="row min-w-0 flex-1"><b>{m.user}</b><span className="small muted">{m.role && ROLE_LABEL[m.role]}</span>{m.admin && <span className="tag">项目管理员</span>}{m.fromGroup && <span className="tag">来自用户组</span>}{m.disabled && <Status info={DISABLED} />}</span>
+            <RowMenu name={m.user}>
+              <MenuItem {...menu} disabled={self} title={locked} onClick={() => mark(m, { admin: !m.admin }, m.admin ? '已取消' : '已设为项目管理员')}>{m.admin ? '取消项目管理员' : '设为项目管理员'}</MenuItem>
+              {m.disabled
+                ? <MenuItem {...menu} onClick={() => mark(m, { disabled: false }, '已恢复')}>恢复</MenuItem>
+                : <MenuItem {...menu} disabled={self || m.role === 'admin'} title={m.role === 'admin' ? '管理员能管全部项目，不能只在这里停用' : locked} onClick={() => suspend(m)}>在这个项目里停用</MenuItem>}
+              <MenuItem {...menu} danger disabled={self || m.fromGroup} title={m.fromGroup ? '由用户组带进来的，移出后下次登录又会加入。要改用户组，或先停用他' : locked} onClick={() => remove(m)}>移出项目</MenuItem>
+            </RowMenu>
+          </div>
+        )
+      })}
+      {adding && <AddMember project={project} onClose={() => setAdding(false)} />}
+    </Panel>
+  )
+}
+
+function AddMember({ project, onClose }: { project: Project; onClose: () => void }) {
+  // 只有管理员能列出全部用户；项目管理员要自己填用户名
+  const users = useQuery(useCan('user.manage') ? 'users' : null, () => api('get', '/users')).data ?? []
+  const inside = new Set(project.members.map((m) => m.user))
+  const [name, setName] = useState('')
+  const [admin, setAdmin] = useState(false)
+  const user = name.trim()
+  const add = async () => {
+    const ok = await act(() => api('put', '/projects/{name}/members/{user}', { path: { name: project.name, user }, body: { admin } }), `已加入 ${user}`)
+    if (ok) onClose()
+  }
+  return (
+    <Modal title={`把人加入 ${project.name}`} size="sm" onClose={onClose}>
+      <Field label="用户名" hint={inside.has(user) ? '他已经在这个项目里了。' : '要先有账号。用企业账号的人登录过一次就有了，用户名在他自己的账号菜单里。'}>
+        <Input list="users" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <datalist id="users">{users.filter((u) => !inside.has(u.name)).map((u) => <option key={u.name} value={u.name}>{ROLE_LABEL[u.role]}</option>)}</datalist>
+      <Check checked={admin} onChange={setAdmin}>项目管理员：可以管这个项目的成员和 API 密钥</Check>
+      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="member.write" project={project.name} disabled={!user || inside.has(user)} onClick={add}>加入</Btn></ModalFoot>
+    </Modal>
   )
 }
 

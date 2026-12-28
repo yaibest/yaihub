@@ -28,13 +28,15 @@ type BtnProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {
   icon?: LucideIcon
   /** 没有这个权限时按钮不可点，并说明需要什么角色。 */
   need?: Permission
+  /** 要动的对象在哪个项目里；项目管理员只能动自己项目的。 */
+  project?: string
   /** 返回 Promise 时，完成之前按钮不可重复点击。 */
   onClick?: () => unknown
 }
-export function Btn({ kind, small, icon: Icon, need, onClick, disabled, title, children, className, type = 'button', ...rest }: BtnProps) {
-  const { role } = useUser()
+export function Btn({ kind, small, icon: Icon, need, project, onClick, disabled, title, children, className, type = 'button', ...rest }: BtnProps) {
+  const user = useUser()
   const [busy, setBusy] = useState(false)
-  const denied = need !== undefined && !can(role, need)
+  const denied = need !== undefined && !can(user, need, project)
   const click = async () => {
     if (!onClick) return
     setBusy(true)
@@ -61,16 +63,17 @@ export function Btn({ kind, small, icon: Icon, need, onClick, disabled, title, c
   )
 }
 
-export function LinkBtn({ to, kind, small, icon: Icon, need, children }: {
+export function LinkBtn({ to, kind, small, icon: Icon, need, project, children }: {
   to: string
   kind?: 'primary' | 'ghost'
   small?: boolean
   icon?: LucideIcon
   need?: Permission
+  project?: string
   children: ReactNode
 }) {
-  const { role } = useUser()
-  if (need && !can(role, need)) return <Btn kind={kind} small={small} icon={Icon} need={need}>{children}</Btn>
+  const user = useUser()
+  if (need && !can(user, need, project)) return <Btn kind={kind} small={small} icon={Icon} need={need} project={project}>{children}</Btn>
   return (
     <a className={buttonVariants(look(kind, small))} href={to}>
       {Icon && <Icon data-icon="inline-start" aria-hidden />}
@@ -274,8 +277,9 @@ export function RowMenu({ name, children }: { name: string; children: ReactNode 
   )
 }
 
-export function MenuItem({ need, danger, disabled, title, to, onClick, children }: {
+export function MenuItem({ need, project, danger, disabled, title, to, onClick, children }: {
   need?: Permission
+  project?: string
   danger?: boolean
   disabled?: boolean
   title?: string
@@ -283,8 +287,8 @@ export function MenuItem({ need, danger, disabled, title, to, onClick, children 
   onClick?: () => unknown
   children: ReactNode
 }) {
-  const { role } = useUser()
-  const denied = need !== undefined && !can(role, need)
+  const user = useUser()
+  const denied = need !== undefined && !can(user, need, project)
   return (
     <DropdownMenuItem
       variant={danger ? 'destructive' : 'default'}

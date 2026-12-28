@@ -78,7 +78,7 @@ function VoiceDialog({ name, onClose }: { name: string; onClose: () => void }) {
               <div><dt>格式</dt><dd>{v.contentType} · {bytes(v.sizeBytes)}</dd></div>
             </dl>
             <h3 className="subhead">谁用过</h3>
-            {v.usage?.length ? v.usage.map((u) => <div className="item" key={u.keyId}><b>{u.keyId === 'internal' ? '体验页' : (u.keyName || `已删除的密钥 ${u.keyId}`)}</b><span className="small muted">{num(u.requests)} 次，最近 <Ago at={u.lastUsedAt} /></span></div>) : <Empty>还没有人用过</Empty>}
+            {v.usage?.length ? v.usage.map((u) => <div className="item" key={u.keyId}><b>{u.keyName || `已删除的密钥 ${u.keyId}`}</b><span className="small muted">{num(u.requests)} 次，最近 <Ago at={u.lastUsedAt} /></span></div>) : <Empty>还没有人用过</Empty>}
           </>
         )}
       </Load>

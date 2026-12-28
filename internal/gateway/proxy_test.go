@@ -29,9 +29,9 @@ import (
 )
 
 const (
-	userKey     = "yk-user"
-	internalKey = "yi-internal"
-	engineKey   = "ek"
+	userKey   = "yk-user"
+	engineKey = "ek"
+	tokenKey  = "0123456789abcdef"
 )
 
 var allPaths = []string{"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/rerank", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/realtime", "/v1/images/generations", "/v1/images/edits"}
@@ -51,7 +51,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	g := &rig{t: t, snap: &pb.GatewaySnapshot{
-		Version: 1, InternalKeyHash: wire.HashKey(internalKey), GatewayCount: 1,
+		Version: 1, TokenKey: []byte(tokenKey), GatewayCount: 1,
 		Services: []*pb.GwService{{Name: "svc", Targets: []*pb.GwTarget{{Deployment: "dep", Weight: 100}}, CreatedUnix: 7}},
 		Keys:     []*pb.GwKey{{Id: "k1", Hash: wire.HashKey(userKey)}},
 	}}
@@ -180,7 +180,7 @@ func TestEndpoints(t *testing.T) {
 	var seen atomic.Pointer[http.Request]
 	g.engine("dep", engine.Config{Tokens: 3, OnRequest: func(r *http.Request, _ []byte) { seen.Store(r) }})
 	for _, p := range allPaths[:6] {
-		body, opts := `{"model":"svc","input":"x","documents":["a"]}`, []opt{header("X-Request-Id", "r1"), header(headerDeployment, "other"), header("Cookie", "a=b"), header("X-Api-Key", "x")}
+		body, opts := `{"model":"svc","input":"x","documents":["a"]}`, []opt{header("X-Request-Id", "r1"), header("Cookie", "a=b"), header("X-Api-Key", "x")}
 		if p == "/v1/audio/transcriptions" {
 			var boundary string
 			body, boundary = form(t, [][2]string{{"file", "a.wav"}, {"model", "svc"}}, []byte("RIFF"))
@@ -195,7 +195,7 @@ func TestEndpoints(t *testing.T) {
 		if in.Get("Authorization") != "Bearer "+engineKey || in.Get("X-Request-Id") != "r1" {
 			t.Errorf("%s：引擎收到的请求头不对：%v", p, in)
 		}
-		for _, k := range []string{headerDeployment, headerReplica, "Cookie", "X-Api-Key"} {
+		for _, k := range []string{"Cookie", "X-Api-Key"} {
 			if in.Get(k) != "" {
 				t.Errorf("%s 不应传给引擎", k)
 			}
@@ -281,19 +281,82 @@ func TestAuth(t *testing.T) {
 	if c, b := g.chat(auth("yk-old")); c != 401 || code(b) != "expired_api_key" {
 		t.Errorf("%d %s", c, b)
 	}
-	// 内部密钥可以指定部署和副本，并看到由谁处理。
-	c, b, h := g.do("POST", "/v1/completions", `{"model":"随便"}`, auth(internalKey), header(headerDeployment, "dep2"), header(headerReplica, "dep2-1"))
-	if c != 200 || h.Get(headerReplica) != "dep2/1" || g.last().KeyId != internalKeyID {
-		t.Errorf("%d %s %v", c, b, h)
-	}
-	if c, _, _ := g.do("POST", "/v1/completions", `{"model":"x"}`, auth(internalKey), header(headerDeployment, "dep2"), header(headerReplica, "没有")); c != 503 {
-		t.Error(c)
-	}
 	r, err := http.Get(g.url + "/healthz")
 	if err != nil || r.StatusCode != 200 {
 		t.Error("健康检查不需要密钥")
 	}
 	_ = r.Body.Close()
+}
+
+// person 是体验页里某个人的身份证明。不给项目时能用全部项目的服务。
+func person(name string, projects ...string) string {
+	return wire.SignPerson([]byte(tokenKey), wire.Person{Name: name, Projects: projects, Expires: time.Now().Add(time.Minute).Unix()})
+}
+
+// 体验页的请求算在本人头上：只能用自己项目的服务，记录里是本人，遵守服务所属项目的上限。
+func TestPerson(t *testing.T) {
+	g := newRig(t)
+	g.engine("dep", engine.Config{Tokens: 3})
+	g.snap.Services[0].Project = "p"
+	g.snap.Services = append(g.snap.Services, &pb.GwService{Name: "别处", Project: "q", Targets: g.snap.Services[0].Targets})
+	g.snap.Projects = []*pb.GwProject{{Name: "p", Rpm: 2, MaxSessions: 1}, {Name: "q"}}
+	g.p.Apply(g.snap)
+	wang := auth(person("小王", "p"))
+	c, b, h := g.do("POST", "/v1/completions", `{"model":"svc"}`, wang)
+	if c != 200 || h.Get(headerReplica) != "dep/1" || h.Get("X-Ratelimit-Limit-Requests") != "2" || g.last().KeyId != "playground/小王" {
+		t.Errorf("%d %s %v %v", c, b, h, g.last())
+	}
+	if c, b, _ := g.do("POST", "/v1/completions", `{"model":"别处"}`, wang); c != 404 || !strings.Contains(b, "不在它所属的项目") {
+		t.Errorf("%d %s", c, b)
+	}
+	if _, b, _ := g.do("GET", "/v1/models", "", wang); !strings.Contains(b, `"svc"`) || strings.Contains(b, "别处") {
+		t.Error(b)
+	}
+	if c, b := g.chat(auth(person("管理员"))); c != 200 {
+		t.Errorf("%d %s", c, b)
+	}
+	if c, b := g.chat(auth(person("管理员"))); c != 429 || !strings.Contains(b, "项目 p") {
+		t.Errorf("项目的上限对体验页也有效：%d %s", c, b)
+	}
+	if c, b, _ := g.do("POST", "/v1/completions", `{"model":"别处"}`, auth(person("管理员"))); c != 200 {
+		t.Errorf("%d %s", c, b)
+	}
+	none := wire.SignPerson([]byte(tokenKey), wire.Person{Name: "新人", Projects: []string{}, Expires: time.Now().Add(time.Minute).Unix()})
+	if c, b := g.chat(auth(none)); c != 404 {
+		t.Errorf("没有加入项目的人什么都不能用：%d %s", c, b)
+	}
+	forged := wire.SignPerson([]byte("别的密钥"), wire.Person{Name: "小王", Expires: time.Now().Add(time.Minute).Unix()})
+	if c, b := g.chat(auth(forged)); c != 401 || code(b) != "invalid_person" {
+		t.Errorf("%d %s", c, b)
+	}
+	g.clock.Store(int64(2 * time.Minute))
+	if c, b := g.chat(wang); c != 401 || code(b) != "invalid_person" {
+		t.Errorf("过期后应失效：%d %s", c, b)
+	}
+}
+
+// 体验页的实时会话也占项目的会话数。
+func TestPersonSession(t *testing.T) {
+	g := newRig(t)
+	g.engine("dep", engine.Config{})
+	g.snap.Services[0].Project = "p"
+	g.snap.Projects = []*pb.GwProject{{Name: "p", MaxSessions: 1}}
+	g.p.Apply(g.snap)
+	ws, r, err := g.dialWS("?model=svc", withKey(person("小王", "p")))
+	if err != nil || r.Header.Get(headerReplica) != "dep/1" {
+		t.Fatal(err, r)
+	}
+	if _, r, err := g.dialWS("?model=svc", withKey(person("小李", "p"))); err == nil || r.StatusCode != 429 {
+		t.Fatal(err, r)
+	}
+	_ = ws.CloseNow()
+	wait(t, "名额放掉", func() bool {
+		ws, _, err := g.dialWS("?model=svc", withKey(person("小李", "p")))
+		if err == nil {
+			_ = ws.CloseNow()
+		}
+		return err == nil
+	})
 }
 
 func TestNotReady(t *testing.T) {

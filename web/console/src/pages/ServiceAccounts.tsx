@@ -48,7 +48,7 @@ export function ServiceAccountsTab({ creating, onCreated }: { creating: boolean;
               <tr key={a.name}>
                 <td><span className="strong">{a.name}</span>{a.description && <div className="small muted">{a.description}</div>}</td>
                 <td>{ROLE_LABEL[a.role]}</td>
-                <td className="small">{a.allProjects ? '全部项目' : a.projects?.join('、') || <span className="muted">没有项目，什么都管不了</span>}</td>
+                <td className="small">{a.allProjects ? '全部项目' : a.projects?.map((p) => (a.adminProjects?.includes(p) ? `${p}（项目管理员）` : p)).join('、') || <span className="muted">没有项目，什么都管不了</span>}</td>
                 <td className="small">
                   {a.tokens.map((t) => {
                     const e = expiry(t.expiresAt, now)
@@ -82,10 +82,11 @@ function AccountDialog({ current, onClose }: { current?: ServiceAccount; onClose
   // 没有默认值：少选一项就管到全部项目，是最容易出的错
   const [scope, setScope] = useState<'some' | 'all' | ''>(current ? (current.allProjects ? 'all' : 'some') : '')
   const [projects, setProjects] = useState<string[]>(current?.projects ?? [])
+  const [managed, setManaged] = useState<string[]>(current?.adminProjects ?? [])
   const [disabled, setDisabled] = useState(current?.disabled ?? false)
   const all = useProjects().data ?? []
   const save = async () => {
-    const body = { name: name.trim(), description: description.trim() || undefined, role, disabled, ...(scope === 'all' ? { allProjects: true } : { projects }) }
+    const body = { name: name.trim(), description: description.trim() || undefined, role, disabled, ...(scope === 'all' ? { allProjects: true } : { projects, adminProjects: managed.filter((p) => projects.includes(p)) }) }
     const ok = await act(() => current ? api('put', '/service-accounts/{name}', { path: { name: current.name }, body }) : api('post', '/service-accounts', { body }), current ? '已保存' : undefined, () => onClose())
     if (ok) onClose(current ? undefined : body.name)
   }
@@ -100,6 +101,12 @@ function AccountDialog({ current, onClose }: { current?: ServiceAccount; onClose
         <Choices label="能管哪些项目" value={scope} onChange={setScope} options={[{ value: 'all', title: '全部项目', text: '包括以后新建的。' }, { value: 'some', title: '指定的项目' }]} />
         {scope === 'some' && <div className="inset">{all.map((p) => <Check key={p.name} checked={projects.includes(p.name)} onChange={(on) => setProjects(on ? [...projects, p.name] : projects.filter((x) => x !== p.name))}>{p.name}</Check>)}</div>}
       </FieldGroup>
+      {scope === 'some' && projects.length > 0 && (
+        <FieldGroup label="在哪些项目里当项目管理员（可选）">
+          <div className="inset">{projects.map((p) => <Check key={p} checked={managed.includes(p)} onChange={(on) => setManaged(on ? [...managed, p] : managed.filter((x) => x !== p))}>{p}</Check>)}</div>
+          <p className="hint">可以管那个项目的成员和 API 密钥，适合自动开通、回收权限的脚本。</p>
+        </FieldGroup>
+      )}
       {current && <Check checked={disabled} onChange={setDisabled}>停用：令牌马上不能用，重新启用后照旧</Check>}
       <ModalFoot><Btn kind="ghost" onClick={() => onClose()}>取消</Btn><Btn kind="primary" need="user.manage" disabled={!name.trim() || !scope || (scope === 'some' && projects.length === 0)} onClick={save}>{current ? '保存' : '创建，下一步建令牌'}</Btn></ModalFoot>
     </Modal>

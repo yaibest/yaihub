@@ -3,10 +3,12 @@
 import { createContext, use } from 'react'
 import type { Role, User } from '../api/types.ts'
 
-const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 }
-export const ROLE_LABEL: Record<Role, string> = { admin: '管理员', operator: '运维', viewer: '只读' }
+const RANK: Record<Role, number> = { user: 0, viewer: 1, operator: 2, admin: 3 }
+export const ROLE_LABEL: Record<Role, string> = { admin: '管理员', operator: '运维', viewer: '只读', user: '使用者' }
 
 const NEED = {
+  // 部署、节点、模型、事件这些平台内部的东西，使用者看不到
+  'platform.read': 'viewer',
   'node.check': 'viewer',
   'node.operate': 'operator',
   'node.add': 'admin',
@@ -19,8 +21,10 @@ const NEED = {
   'preset.write': 'operator',
   'model.write': 'operator',
   'engine.write': 'operator',
+  'key.read': 'viewer',
   'key.write': 'admin',
-  'playground.use': 'operator',
+  'member.write': 'admin',
+  'project.read': 'viewer',
   'secret.write': 'admin',
   'settings.write': 'admin',
   'user.manage': 'admin',
@@ -33,9 +37,19 @@ const NEED = {
 
 export type Permission = keyof typeof NEED
 
-export const can = (role: Role, permission: Permission): boolean => RANK[role] >= RANK[NEED[permission]]
-export const needText = (permission: Permission): string => `需要${ROLE_LABEL[NEED[permission]]}角色`
+/** 项目管理员在自己的项目里也有的权限，不看他的角色。 */
+const PROJECT_ADMIN: readonly Permission[] = ['key.read', 'key.write', 'member.write', 'project.read']
 
-export const UserContext = createContext<User>({ name: '', role: 'viewer' })
+type Who = Pick<User, 'role' | 'adminProjects'>
+
+/** project 不写时，只要在任何一个项目里能做就算能做。 */
+export const can = (user: Who, permission: Permission, project?: string): boolean =>
+  RANK[user.role] >= RANK[NEED[permission]] ||
+  (PROJECT_ADMIN.includes(permission) && (project === undefined ? Boolean(user.adminProjects?.length) : (user.adminProjects?.includes(project) ?? false)))
+
+export const needText = (permission: Permission): string =>
+  `需要${ROLE_LABEL[NEED[permission]]}角色${PROJECT_ADMIN.includes(permission) ? '，或者是这个项目的项目管理员' : ''}`
+
+export const UserContext = createContext<User>({ name: '', role: 'user' })
 export const useUser = (): User => use(UserContext)
-export const useCan = (permission: Permission): boolean => can(use(UserContext).role, permission)
+export const useCan = (permission: Permission, project?: string): boolean => can(use(UserContext), permission, project)

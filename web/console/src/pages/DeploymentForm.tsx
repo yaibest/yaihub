@@ -12,7 +12,7 @@ import { bytes, kindLabel, sourceLabel } from '../lib/format.ts'
 import { crossNodeHint, devicesPerReplica } from '../lib/layout.ts'
 import { deployHref, modelFrom } from '../lib/hub.ts'
 import { keyTitle, switchEngine } from '../lib/params.ts'
-import { can, useUser } from '../lib/permissions.ts'
+import { useCan } from '../lib/permissions.ts'
 import { go, href } from '../lib/router.ts'
 import { badPair, fromLines, toLines } from '../lib/text.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
@@ -28,8 +28,8 @@ const SOURCES = [['huggingface', 'Hugging Face'], ['modelscope', 'ModelScope'], 
 
 export function DeploymentFormPage({ name, query }: { name?: string; query?: URLSearchParams }) {
   const engines = useEngines()
-  const { role } = useUser()
-  if (!can(role, 'deployment.write')) return <PageHead title="没有权限" sub="新建和编辑部署需要运维或管理员角色。" />
+  const allowed = useCan('deployment.write')
+  if (!allowed) return <PageHead title="没有权限" sub="新建和编辑部署需要运维或管理员角色。" />
   return (
     <Load query={engines}>
       {(list) => {

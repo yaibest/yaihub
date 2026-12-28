@@ -279,6 +279,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{name}/members/{user}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+                user: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** 加入成员，或修改他在这个项目里的权限。项目管理员也能用 */
+        put: operations["setProjectMember"];
+        post?: never;
+        /** 移出成员。项目管理员也能用 */
+        delete: operations["removeProjectMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{name}/move": {
         parameters: {
             query?: never;
@@ -1519,6 +1540,8 @@ export interface components {
             source?: components["schemas"]["UserSource"];
             /** @description 所在的项目；管理员能看到全部项目，不必加入 */
             projects?: string[];
+            /** @description 在哪些项目里是项目管理员 */
+            adminProjects?: string[];
             disabled?: boolean;
             mustChangePassword?: boolean;
             /** Format: date-time */
@@ -1526,8 +1549,11 @@ export interface components {
             /** Format: date-time */
             lastLoginAt?: string;
         };
-        /** @enum {string} */
-        Role: "admin" | "operator" | "viewer";
+        /**
+         * @description 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
+         * @enum {string}
+         */
+        Role: "admin" | "operator" | "viewer" | "user";
         /**
          * @description service 是服务账号，只在 /me 里出现
          * @enum {string}
@@ -1547,6 +1573,8 @@ export interface components {
             role: components["schemas"]["Role"];
             /** @description 能管哪些项目；allProjects 时为空 */
             projects?: string[];
+            /** @description 在其中哪些项目里是项目管理员 */
+            adminProjects?: string[];
             /** @description 能管全部项目，包括以后新建的 */
             allProjects?: boolean;
             disabled?: boolean;
@@ -1561,6 +1589,8 @@ export interface components {
             description?: string;
             role: components["schemas"]["Role"];
             projects?: string[];
+            /** @description 在 projects 里的哪几个是项目管理员，可以管成员和 API 密钥 */
+            adminProjects?: string[];
             allProjects?: boolean;
             disabled?: boolean;
         };
@@ -1602,6 +1632,14 @@ export interface components {
             role?: components["schemas"]["Role"];
             /** @description 由用户组映射得到，登录时自动更新 */
             fromGroup?: boolean;
+            /** @description 项目管理员，可以管这个项目的成员和 API 密钥 */
+            admin?: boolean;
+            /** @description 在这个项目里停用了，和移出一样；别的项目不受影响 */
+            disabled?: boolean;
+        };
+        ProjectMemberInput: {
+            admin?: boolean;
+            disabled?: boolean;
         };
         /** @description 0 表示不限 */
         Limits: {
@@ -3208,7 +3246,9 @@ export interface components {
              * @description 没有匹配任何用户组时的角色；空表示不允许登录
              * @enum {string}
              */
-            defaultRole?: "" | "viewer" | "operator";
+            defaultRole?: "" | "user" | "viewer" | "operator";
+            /** @description 用默认角色进来的人加入哪些项目 */
+            defaultProjects?: string[];
         };
         SettingTest: {
             /** @enum {string} */
@@ -3264,6 +3304,8 @@ export interface components {
             time: string;
             key?: string;
             keyName?: string;
+            /** @description 在体验页里调用的人 */
+            user?: string;
             service?: string;
             /** Format: int64 */
             requests: number;
@@ -3305,6 +3347,8 @@ export interface components {
             /** @description 密钥编号；空表示密钥不对 */
             key?: string;
             keyName?: string;
+            /** @description 在体验页里调用的人 */
+            user?: string;
             service?: string;
             /** @description 请求里写的服务名，找不到这个服务时才有 */
             model?: string;
@@ -4348,6 +4392,56 @@ export interface operations {
             header?: never;
             path: {
                 name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setProjectMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectMemberInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeProjectMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+                user: string;
             };
             cookie?: never;
         };
@@ -6623,6 +6717,8 @@ export interface operations {
         parameters: {
             query?: {
                 key?: string;
+                /** @description 只看这个人在体验页里的 */
+                user?: string;
                 service?: string;
                 project?: string;
                 since?: components["parameters"]["since"];
@@ -6658,6 +6754,8 @@ export interface operations {
                 kind?: "failed" | "slow";
                 /** @description 密钥编号 */
                 key?: string;
+                /** @description 只看这个人在体验页里的 */
+                user?: string;
                 service?: string;
                 deployment?: string;
                 project?: string;

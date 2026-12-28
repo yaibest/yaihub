@@ -480,7 +480,7 @@ func TestEndToEnd(t *testing.T) {
 		code, _ := a.do("GET", "/deployments/demo", nil)
 		return code == 404 && len(n.Members()) == 0
 	})
-	c.noLeaks("hf_supersecretvalue", key.Key, c.s.gatewayToken, c.s.playgroundKey)
+	c.noLeaks("hf_supersecretvalue", key.Key, c.s.gatewayToken)
 }
 
 // noLeaks 扫描整个数据库和主要接口，凭据的明文不能出现。
@@ -616,17 +616,28 @@ func TestPermissions(t *testing.T) {
 	c := newCluster(t, nil)
 	type caller struct {
 		*client
-		who  string
-		role api.Role
+		who     string
+		role    api.Role
+		manages bool // 是项目管理员
 	}
-	users := []caller{{c.admin, "管理员", api.RoleAdmin}}
-	for _, r := range []api.Role{api.RoleOperator, api.RoleViewer} {
-		c.admin.ok("POST", "/users", api.UserInput{Name: string(r), Role: r, Password: "initial-password"}, nil)
-		users = append(users, caller{c.login(string(r), "initial-password"), string(r), r})
+	users := []caller{{c.admin, "管理员", api.RoleAdmin, false}}
+	for _, r := range []api.Role{api.RoleOperator, api.RoleViewer, api.RoleUser} {
+		for _, manages := range []bool{false, true} { // 2-L1
+			name := fmt.Sprintf("%s-%t", r, manages)
+			c.admin.ok("POST", "/users", api.UserInput{Name: name, Role: r, Password: "initial-password"}, nil)
+			c.admin.ok("PUT", "/projects/default/members/"+name, api.ProjectMemberInput{Admin: manages}, nil)
+			users = append(users, caller{c.login(name, "initial-password"), name, r, manages})
+		}
+		if r == api.RoleUser {
+			continue // 服务账号没有这个角色
+		}
+		in := api.ServiceAccountInput{Name: "admin-" + string(r), Role: r, Projects: []string{defaultProject}, AdminProjects: []string{defaultProject}}
+		c.admin.ok("POST", "/service-accounts", in, nil)
+		users = append(users, caller{c.program(in.Name), "服务账号 " + in.Name, r, true})
 		for scope, in := range map[string]api.ServiceAccountInput{"一个项目": {Projects: []string{defaultProject}}, "全部项目": {AllProjects: true}} { // 2-K5
 			in.Name, in.Role = fmt.Sprintf("ci-%s-%t", r, in.AllProjects), r
 			c.admin.ok("POST", "/service-accounts", in, nil)
-			users = append(users, caller{c.program(in.Name), "服务账号 " + string(r) + " " + scope, r})
+			users = append(users, caller{c.program(in.Name), "服务账号 " + string(r) + " " + scope, r, false})
 		}
 	}
 	anon := *c.admin
@@ -649,7 +660,7 @@ func TestPermissions(t *testing.T) {
 		}
 		for _, x := range users {
 			code, b := x.do(method, p, map[string]any{})
-			if denied := code == 403 && strings.Contains(string(b), "需要“"); denied == allowed(x.role, need) {
+			if denied := code == 403 && strings.Contains(string(b), "需要“"); denied == (allowed(x.role, need) || x.manages && projectAdminCan[op]) {
 				t.Errorf("%s：%s 得到 %d %s，需要的角色是 %s", op, x.who, code, b, need)
 			}
 			if code >= 500 {

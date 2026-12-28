@@ -58,9 +58,7 @@ func (x *requestRow) view() api.RequestLog {
 		Deployment: x.Deployment, Replica: x.Replica, ReplicaId: x.ReplicaID, Attempts: x.Attempts, Status: x.Status, Code: x.Code, Stage: api.RequestStage(x.Stage), Stages: map[string]float64{},
 		TtftMs: x.Ttft, LatencyMs: x.Latency, InputTokens: x.In, OutputTokens: x.Out, Stream: x.Stream}
 	_ = json.Unmarshal(x.Stages, &out.Stages)
-	if x.Key == playgroundID {
-		out.KeyName = playgroundName
-	}
+	out.KeyName, out.User = keyTitle(x.Key, x.KeyName)
 	return out
 }
 
@@ -115,7 +113,7 @@ func saveRequests(ctx context.Context, tx pgx.Tx, rows [][]any, omitted []*pb.Om
 	return tx.SendBatch(ctx, b).Close()
 }
 
-// ListRequests 查失败的和慢的请求。看得到密钥或服务之一就看得到，和用量一样；密钥不对的请求不属于任何项目，只有管理员看得到。
+// ListRequests 查失败的和慢的请求。看得到密钥或服务之一就看得到，自己的总看得到，和用量一样；密钥不对的请求不属于任何项目，只有管理员看得到。
 func (s *Server) ListRequests(w http.ResponseWriter, r *http.Request, p api.ListRequestsParams) {
 	out, err := func() (out api.RequestList, err error) {
 		if p.Kind != "" && !p.Kind.Valid() {
@@ -131,28 +129,35 @@ func (s *Server) ListRequests(w http.ResponseWriter, r *http.Request, p api.List
 		} else {
 			p.Since, p.Until = time.Time{}, time.Time{}
 		}
-		ctx, scope := r.Context(), scopeOf(r.Context())
+		ctx, scope := r.Context(), managedScope(r.Context())
+		plain := plainUser(ctx) != nil
+		if plain && p.Deployment != "" {
+			return out, forbidden("使用者看不到部署，不能按部署筛选")
+		}
 		where := ` WHERE ($1='' OR l.id=$1) AND ($2='' OR (l.code<>'')=($2='failed')) AND ($3='' OR l.key_id=$3) AND ($4='' OR l.service=$4) AND ($5='' OR l.deployment=$5)
-			AND ($6::text[] IS NULL OR k.project=ANY($6) OR v.project=ANY($6)) AND ($7='' OR coalesce(k.project, v.project, '')=$7)
+			AND ($6::text[] IS NULL OR k.project=ANY($6) OR v.project=ANY($6) OR l.key_id=$10) AND ($11='' OR l.key_id=$11) AND ($7='' OR coalesce(k.project, v.project, '')=$7)
 			AND ($8::timestamptz IS NULL OR l.time>=$8) AND ($9::timestamptz IS NULL OR l.time<$9)`
-		args := []any{p.Id, string(p.Kind), p.Key, p.Service, p.Deployment, scope, p.Project, timePtr(p.Since), timePtr(p.Until)}
+		args := []any{p.Id, string(p.Kind), p.Key, p.Service, p.Deployment, scope, p.Project, timePtr(p.Since), timePtr(p.Until), ownKey(ctx), personKey(p.User)}
 		if err := s.db.QueryRow(ctx, `SELECT count(*)`+requestTables+where, args...).Scan(&out.Total); err != nil {
 			return out, err
 		}
-		rows, err := store.Many[requestRow](ctx, s.db, requestColumns+requestTables+where+` ORDER BY l.time DESC, l.seq DESC LIMIT $10 OFFSET $11`, append(args, limitOf(p.Limit, 100, 1000), max(p.Offset, 0))...)
+		rows, err := store.Many[requestRow](ctx, s.db, requestColumns+requestTables+where+` ORDER BY l.time DESC, l.seq DESC LIMIT $12 OFFSET $13`, append(args, limitOf(p.Limit, 100, 1000), max(p.Offset, 0))...)
 		if err != nil {
 			return out, err
 		}
 		out.Items = make([]api.RequestLog, len(rows))
 		for i := range rows {
 			out.Items[i] = rows[i].view()
+			if x := &out.Items[i]; plain {
+				x.Gateway, x.Deployment, x.Replica, x.ReplicaId, x.Attempts = "", "", 0, "", 0
+			}
 		}
 		if p.Id != "" {
 			return out, nil
 		}
 		err = s.db.QueryRow(ctx, `SELECT coalesce(sum(failed),0)::bigint, coalesce(sum(slow),0)::bigint FROM request_omitted o LEFT JOIN api_keys k ON k.id=o.key_id
-			WHERE minute>=date_trunc('minute', $1::timestamptz) AND minute<$2 AND ($3='' OR o.key_id=$3) AND ($4::text[] IS NULL OR k.project=ANY($4)) AND ($5='' OR k.project=$5)`,
-			p.Since, p.Until, p.Key, scope, p.Project).Scan(&out.OmittedFailed, &out.OmittedSlow)
+			WHERE minute>=date_trunc('minute', $1::timestamptz) AND minute<$2 AND ($3='' OR o.key_id=$3) AND ($4::text[] IS NULL OR k.project=ANY($4) OR o.key_id=$6) AND ($5='' OR k.project=$5) AND ($7='' OR o.key_id=$7)`,
+			p.Since, p.Until, p.Key, scope, p.Project, ownKey(ctx), personKey(p.User)).Scan(&out.OmittedFailed, &out.OmittedSlow)
 		return out, err
 	}()
 	reply(w, r, http.StatusOK, out, err)

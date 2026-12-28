@@ -531,6 +531,7 @@ func (e HubFitState) Valid() bool {
 // Defines values for IdentityDefaultRole.
 const (
 	DefaultOperator IdentityDefaultRole = "operator"
+	DefaultUser     IdentityDefaultRole = "user"
 	DefaultViewer   IdentityDefaultRole = "viewer"
 	NoDefaultRole   IdentityDefaultRole = ""
 )
@@ -539,6 +540,8 @@ const (
 func (e IdentityDefaultRole) Valid() bool {
 	switch e {
 	case DefaultOperator:
+		return true
+	case DefaultUser:
 		return true
 	case DefaultViewer:
 		return true
@@ -1018,6 +1021,7 @@ func (e RequestStage) Valid() bool {
 const (
 	RoleAdmin    Role = "admin"
 	RoleOperator Role = "operator"
+	RoleUser     Role = "user"
 	RoleViewer   Role = "viewer"
 )
 
@@ -1027,6 +1031,8 @@ func (e Role) Valid() bool {
 	case RoleAdmin:
 		return true
 	case RoleOperator:
+		return true
+	case RoleUser:
 		return true
 	case RoleViewer:
 		return true
@@ -2433,7 +2439,9 @@ type GroupRule struct {
 	// Group 用户组；LDAP 写完整 DN 或 CN
 	Group    string   `json:"group"`
 	Projects []string `json:"projects,omitempty,omitzero"`
-	Role     Role     `json:"role"`
+
+	// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
+	Role Role `json:"role"`
 }
 
 // Hint defines model for Hint.
@@ -2496,6 +2504,9 @@ type HubPage struct {
 
 // Identity 企业账号登录。本地账号始终可用
 type Identity struct {
+	// DefaultProjects 用默认角色进来的人加入哪些项目
+	DefaultProjects []string `json:"defaultProjects,omitempty,omitzero"`
+
 	// DefaultRole 没有匹配任何用户组时的角色；空表示不允许登录
 	DefaultRole IdentityDefaultRole `json:"defaultRole,omitempty,omitzero"`
 	GroupRules  []GroupRule         `json:"groupRules,omitempty,omitzero"`
@@ -3240,10 +3251,24 @@ type ProjectInput struct {
 
 // ProjectMember defines model for ProjectMember.
 type ProjectMember struct {
+	// Admin 项目管理员，可以管这个项目的成员和 API 密钥
+	Admin bool `json:"admin,omitempty,omitzero"`
+
+	// Disabled 在这个项目里停用了，和移出一样；别的项目不受影响
+	Disabled bool `json:"disabled,omitempty,omitzero"`
+
 	// FromGroup 由用户组映射得到，登录时自动更新
-	FromGroup bool   `json:"fromGroup,omitempty,omitzero"`
-	Role      Role   `json:"role,omitempty,omitzero"`
-	User      string `json:"user"`
+	FromGroup bool `json:"fromGroup,omitempty,omitzero"`
+
+	// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
+	Role Role   `json:"role,omitempty,omitzero"`
+	User string `json:"user"`
+}
+
+// ProjectMemberInput defines model for ProjectMemberInput.
+type ProjectMemberInput struct {
+	Admin    bool `json:"admin,omitempty,omitzero"`
+	Disabled bool `json:"disabled,omitempty,omitzero"`
 }
 
 // ProjectMove 一次移完；移完后服务和它的部署、部署和它的凭据、音色和限定的服务必须在同一个项目里
@@ -3478,6 +3503,9 @@ type RequestLog struct {
 
 	// TtftMs 只有流式请求有
 	TtftMs float64 `json:"ttftMs,omitempty,omitzero"`
+
+	// User 在体验页里调用的人
+	User string `json:"user,omitempty,omitzero"`
 }
 
 // RequestStage 核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回
@@ -3513,7 +3541,7 @@ type Revision struct {
 	Spec   DeploymentSpec `json:"spec"`
 }
 
-// Role defines model for Role.
+// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
 type Role string
 
 // Rollout defines model for Rollout.
@@ -3603,6 +3631,9 @@ type ServiceState string
 
 // ServiceAccount defines model for ServiceAccount.
 type ServiceAccount struct {
+	// AdminProjects 在其中哪些项目里是项目管理员
+	AdminProjects []string `json:"adminProjects,omitempty,omitzero"`
+
 	// AllProjects 能管全部项目，包括以后新建的
 	AllProjects bool      `json:"allProjects,omitempty,omitzero"`
 	CreatedAt   time.Time `json:"createdAt"`
@@ -3612,7 +3643,9 @@ type ServiceAccount struct {
 
 	// Projects 能管哪些项目；allProjects 时为空
 	Projects []string `json:"projects,omitempty,omitzero"`
-	Role     Role     `json:"role"`
+
+	// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
+	Role Role `json:"role"`
 
 	// Tokens 包括过期不久的
 	Tokens []ServiceToken `json:"tokens"`
@@ -3620,12 +3653,16 @@ type ServiceAccount struct {
 
 // ServiceAccountInput projects 和 allProjects 必须写一样，没有默认值
 type ServiceAccountInput struct {
-	AllProjects bool     `json:"allProjects,omitempty,omitzero"`
-	Description string   `json:"description,omitempty,omitzero"`
-	Disabled    bool     `json:"disabled,omitempty,omitzero"`
-	Name        string   `json:"name"`
-	Projects    []string `json:"projects,omitempty,omitzero"`
-	Role        Role     `json:"role"`
+	// AdminProjects 在 projects 里的哪几个是项目管理员，可以管成员和 API 密钥
+	AdminProjects []string `json:"adminProjects,omitempty,omitzero"`
+	AllProjects   bool     `json:"allProjects,omitempty,omitzero"`
+	Description   string   `json:"description,omitempty,omitzero"`
+	Disabled      bool     `json:"disabled,omitempty,omitzero"`
+	Name          string   `json:"name"`
+	Projects      []string `json:"projects,omitempty,omitzero"`
+
+	// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
+	Role Role `json:"role"`
 }
 
 // ServiceInput defines model for ServiceInput.
@@ -3868,10 +3905,15 @@ type UsageRow struct {
 	Time     time.Time `json:"time"`
 	TtftP50  float64   `json:"ttftP50,omitempty,omitzero"`
 	TtftP95  float64   `json:"ttftP95,omitempty,omitzero"`
+
+	// User 在体验页里调用的人
+	User string `json:"user,omitempty,omitzero"`
 }
 
 // User defines model for User.
 type User struct {
+	// AdminProjects 在哪些项目里是项目管理员
+	AdminProjects      []string  `json:"adminProjects,omitempty,omitzero"`
 	CreatedAt          time.Time `json:"createdAt,omitempty,omitzero"`
 	Disabled           bool      `json:"disabled,omitempty,omitzero"`
 	LastLoginAt        time.Time `json:"lastLoginAt,omitempty,omitzero"`
@@ -3880,7 +3922,9 @@ type User struct {
 
 	// Projects 所在的项目；管理员能看到全部项目，不必加入
 	Projects []string `json:"projects,omitempty,omitzero"`
-	Role     Role     `json:"role"`
+
+	// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
+	Role Role `json:"role"`
 
 	// Source service 是服务账号，只在 /me 里出现
 	Source UserSource `json:"source,omitempty,omitzero"`
@@ -3894,7 +3938,9 @@ type UserInput struct {
 
 	// Projects 由管理员指定的项目；不填时新用户加入 default，修改时保持不变
 	Projects []string `json:"projects,omitempty,omitzero"`
-	Role     Role     `json:"role"`
+
+	// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
+	Role Role `json:"role"`
 }
 
 // UserSource service 是服务账号，只在 /me 里出现
@@ -4100,7 +4146,10 @@ type ListRequestsParams struct {
 	Kind ListRequestsParamsKind `form:"kind,omitempty" json:"kind,omitempty,omitzero"`
 
 	// Key 密钥编号
-	Key        string `form:"key,omitempty" json:"key,omitempty,omitzero"`
+	Key string `form:"key,omitempty" json:"key,omitempty,omitzero"`
+
+	// User 只看这个人在体验页里的
+	User       string `form:"user,omitempty" json:"user,omitempty,omitzero"`
 	Service    string `form:"service,omitempty" json:"service,omitempty,omitzero"`
 	Deployment string `form:"deployment,omitempty" json:"deployment,omitempty,omitzero"`
 	Project    string `form:"project,omitempty" json:"project,omitempty,omitzero"`
@@ -4124,7 +4173,10 @@ type ListTuningsParams struct {
 
 // GetUsageParams defines parameters for GetUsage.
 type GetUsageParams struct {
-	Key     string `form:"key,omitempty" json:"key,omitempty,omitzero"`
+	Key string `form:"key,omitempty" json:"key,omitempty,omitzero"`
+
+	// User 只看这个人在体验页里的
+	User    string `form:"user,omitempty" json:"user,omitempty,omitzero"`
 	Service string `form:"service,omitempty" json:"service,omitempty,omitzero"`
 	Project string `form:"project,omitempty" json:"project,omitempty,omitzero"`
 	Since   Since  `form:"since,omitempty" json:"since,omitempty,omitzero"`
@@ -4233,6 +4285,9 @@ type CreateProjectJSONRequestBody = ProjectInput
 
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = ProjectInput
+
+// SetProjectMemberJSONRequestBody defines body for SetProjectMember for application/json ContentType.
+type SetProjectMemberJSONRequestBody = ProjectMemberInput
 
 // MoveToProjectJSONRequestBody defines body for MoveToProject for application/json ContentType.
 type MoveToProjectJSONRequestBody = ProjectMove
@@ -4518,6 +4573,12 @@ type ServerInterface interface {
 
 	// (PUT /projects/{name})
 	UpdateProject(w http.ResponseWriter, r *http.Request, name ObjectName)
+	// RemoveProjectMember 移出成员。项目管理员也能用
+	// (DELETE /projects/{name}/members/{user})
+	RemoveProjectMember(w http.ResponseWriter, r *http.Request, name ObjectName, user string)
+	// SetProjectMember 加入成员，或修改他在这个项目里的权限。项目管理员也能用
+	// (PUT /projects/{name}/members/{user})
+	SetProjectMember(w http.ResponseWriter, r *http.Request, name ObjectName, user string)
 	// MoveToProject 把对象移到这个项目
 	// (POST /projects/{name}/move)
 	MoveToProject(w http.ResponseWriter, r *http.Request, name ObjectName)
@@ -6856,6 +6917,76 @@ func (siw *ServerInterfaceWrapper) UpdateProject(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// RemoveProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "user" -------------
+	var user string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", r.PathValue("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveProjectMember(w, r, name, user)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) SetProjectMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "user" -------------
+	var user string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", r.PathValue("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetProjectMember(w, r, name, user)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // MoveToProject operation middleware
 func (siw *ServerInterfaceWrapper) MoveToProject(w http.ResponseWriter, r *http.Request) {
 
@@ -6996,6 +7127,19 @@ func (siw *ServerInterfaceWrapper) ListRequests(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "key"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
 		}
 		return
 	}
@@ -7644,6 +7788,19 @@ func (siw *ServerInterfaceWrapper) GetUsage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// ------------- Optional query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "service" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "service", r.URL.Query(), &params.Service, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -8062,6 +8219,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{name}", wrapper.DeleteProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{name}", wrapper.GetProject)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}", wrapper.UpdateProject)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{name}/members/{user}", wrapper.RemoveProjectMember)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}/members/{user}", wrapper.SetProjectMember)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects/{name}/move", wrapper.MoveToProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/pools", wrapper.ListPools)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/pools", wrapper.CreatePool)
