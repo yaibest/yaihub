@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION
 TEST_DB_PORT ?= 25439
 export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres
 
-.PHONY: all build tools generate check-generate console lint license test unit test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha
+.PHONY: all build tools generate check-generate console lint license test unit test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha soak-images soak
 
 all: build
 
@@ -82,3 +82,16 @@ faults:
 ## 控制面高可用：两个控制面加数据库主备，演练切换
 ha:
 	YAIHUB_E2E_HA=1 go test -tags e2e -count=1 -timeout 20m -run 'TestHA' -v ./test/e2e
+
+## 长稳测试用的镜像和测试程序（先 make images）。程序会报告自己的内存、句柄和协程数，正式镜像没有这个功能
+soak-images:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -tags soak -trimpath -ldflags "$(LDFLAGS)" -o bin/linux-$(ARCH)/soak/ ./cmd/yaihub ./cmd/yaihub-node
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go test -c -tags e2e -trimpath -o bin/linux-$(ARCH)/soak/soak.test ./test/e2e
+	docker build -q -f deploy/images/soak.Dockerfile --build-arg BASE=$(REGISTRY)-server:$(IMAGE_TAG) --build-arg PROGRAM=yaihub --build-arg TO=/yaihub -t $(REGISTRY)-server:soak bin
+	docker build -q -f deploy/images/soak.Dockerfile --build-arg BASE=$(REGISTRY)-node-dev:$(IMAGE_TAG) --build-arg PROGRAM=yaihub-node -t $(REGISTRY)-node-dev:soak bin
+
+## 长稳测试，例如 make soak SOAK=72h。做法和怎么放到别的机器上跑，见 docs/dev/soak.md
+SOAK ?= 72h
+soak:
+	COMPOSE_FILE=compose.yaml:compose.soak.yaml SERVER_IMAGE=$(REGISTRY)-server:soak GATEWAY_IMAGE=$(REGISTRY)-server:soak NODE_IMAGE=$(REGISTRY)-node-dev:soak \
+	YAIHUB_E2E_CARDS=16 YAIHUB_SOAK=$(SOAK) go test -tags e2e -count=1 -timeout 0 -run TestSoak -v ./test/e2e
