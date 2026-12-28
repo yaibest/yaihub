@@ -4828,7 +4828,7 @@ type GwService struct {
 	StreamIdleMs     int64                  `protobuf:"varint,3,opt,name=stream_idle_ms,json=streamIdleMs,proto3" json:"stream_idle_ms,omitempty"`
 	RequestTimeoutMs int64                  `protobuf:"varint,4,opt,name=request_timeout_ms,json=requestTimeoutMs,proto3" json:"request_timeout_ms,omitempty"`
 	CreatedUnix      int64                  `protobuf:"varint,5,opt,name=created_unix,json=createdUnix,proto3" json:"created_unix,omitempty"`
-	Routing          string                 `protobuf:"bytes,6,opt,name=routing,proto3" json:"routing,omitempty"` // 空或 least_inflight、least_load
+	Routing          string                 `protobuf:"bytes,6,opt,name=routing,proto3" json:"routing,omitempty"` // 空或 least_inflight、least_load、prefix
 	Project          string                 `protobuf:"bytes,7,opt,name=project,proto3" json:"project,omitempty"`
 	Price            *GwPrice               `protobuf:"bytes,8,opt,name=price,proto3" json:"price,omitempty"`                                             // 没填单价时为空
 	Fallback         []*GwTarget            `protobuf:"bytes,9,rep,name=fallback,proto3" json:"fallback,omitempty"`                                       // 备用目标：targets 都用不了时依次试，weight 不用

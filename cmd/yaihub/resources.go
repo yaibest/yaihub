@@ -455,6 +455,26 @@ func init() {
 		return nil
 	})})
 
+	register(command{"service routing", "名称 [least_inflight | least_load | prefix]", "看或改选副本的方式：least_inflight 正在处理的请求最少（默认），least_load 排队数和待处理 token 数最少，prefix 开头相同的请求去同一个副本", remote(1, 2, nil, func(ctx context.Context, s *session, p []string) error {
+		var v api.Service
+		if err := s.call(ctx, "GET", "/services/"+esc(p[0]), nil, &v); err != nil {
+			return err
+		}
+		if len(p) == 2 {
+			v.Spec.Routing = p[1]
+			if err := s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, &v); err != nil {
+				return err
+			}
+		}
+		fmt.Println("选副本：" + v.Balancing)
+		if v.CacheHitRate != nil {
+			fmt.Printf("最近 1 小时的输入 token 里，%.0f%% 命中了缓存\n", *v.CacheHitRate*100)
+		} else {
+			fmt.Println("最近 1 小时没有命中缓存的记录：可能没有请求，也可能引擎没有报告")
+		}
+		return nil
+	})})
+
 	var price api.ServicePrice
 	var none bool
 	register(command{"service price", "名称 [--input 元 --output 元]", "看或改服务的单价，用来算内部成本；只影响以后的请求", remote(1, 1, func(f *flag.FlagSet) {

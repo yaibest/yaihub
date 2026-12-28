@@ -18,6 +18,7 @@
 | 运行多个控制面，坏一台不停 | [控制面高可用](docs/guide/ha.md) |
 | 部署大语言模型 | [大语言模型](docs/guide/deploy-llm.md) |
 | 部署语音识别、语音合成 | [语音模型](docs/guide/deploy-speech.md) |
+| 前面放 LiteLLM、new-api，对外收费 | [接在 LiteLLM、new-api 后面](docs/guide/behind-gateway.md) |
 | 生成和修改图片 | [图片生成模型](docs/guide/deploy-image.md) |
 | 用平台还没内置的引擎或新版本 | [新增引擎版本](docs/guide/add-engine.md) |
 | 副本起不来、请求报错 | [排查失败](docs/guide/troubleshoot.md) |

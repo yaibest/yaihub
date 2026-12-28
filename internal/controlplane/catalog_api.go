@@ -234,7 +234,7 @@ func checkService(ctx context.Context, q store.Querier, name string, sp *api.Ser
 		}
 	}
 	if _, ok := balancingText[sp.Routing]; !ok {
-		return invalid("routing 应为 least_inflight 或 least_load：%q", sp.Routing)
+		return invalid("routing 应为 least_inflight、least_load 或 prefix：%q", sp.Routing)
 	}
 	if total == 0 {
 		return invalid("至少一个目标的分流权重要大于 0")
@@ -364,7 +364,7 @@ func (s *Server) DeleteService(w http.ResponseWriter, r *http.Request, name stri
 	noContent(w, r, err)
 }
 
-var balancingText = map[string]string{"": "最少在途请求", "least_inflight": "最少在途请求", "least_load": "按排队数和待处理 token 数"}
+var balancingText = map[string]string{"": "最少在途请求", "least_inflight": "最少在途请求", "least_load": "按排队数和待处理 token 数", "prefix": "按前缀，开头相同的去同一个副本"}
 
 func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, error) {
 	vs, err := store.Many[service](ctx, s.db, `SELECT * FROM services WHERE ($1='' OR name=$1) AND ($2::text[] IS NULL OR project=ANY($2)) ORDER BY name`, name, scopeOf(ctx))
@@ -456,6 +456,7 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 			x.OverloadedSince = &o.Since
 		}
 		x.RequestsPerMinute, x.TtftP95 = s.metrics.serviceRecent(v.Name)
+		x.CacheHitRate = s.metrics.cacheHits(v.Name)
 		if plainUser(ctx) != nil { // 使用者看不到它由哪些部署提供
 			x = api.Service{Name: x.Name, Project: x.Project, Version: x.Version, Spec: api.ServiceSpec{Targets: []api.ServiceTarget{}, Price: v.Spec.Price}, State: x.State, External: x.External, Kind: x.Kind, Vision: x.Vision, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
 		}

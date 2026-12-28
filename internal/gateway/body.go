@@ -36,6 +36,8 @@ type payload struct {
 	estimate   int64  // 大致的输入 token 数，用于按负载选副本
 	images     int64  // 要生成几张图片，只对图片接口有意义
 	endUsers   endUsers
+	body       []byte // JSON 请求体的原文，和顶层的字段
+	fields     []member
 	// open 按 names 改写后生成请求体。
 	open  func(names) (body io.Reader, size int64)
 	close func()
@@ -101,10 +103,15 @@ func members(b []byte) ([]member, error) {
 	if !json.Valid(b) {
 		return nil, errors.New("请求体不是合法的 JSON")
 	}
-	i := skipSpace(b, 0)
-	if b[i] != '{' {
+	if b[skipSpace(b, 0)] != '{' {
 		return nil, errors.New("请求体应为 JSON 对象")
 	}
+	return scan(b)
+}
+
+// scan 和 members 一样，但 b 已经确定是合法的 JSON 对象。
+func scan(b []byte) ([]member, error) {
+	i := skipSpace(b, 0)
 	var out []member
 	for i++; ; {
 		i = skipSpace(b, i)
@@ -139,7 +146,7 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &payload{close: func() {}, images: 1}
+	p := &payload{close: func() {}, images: 1, body: b, fields: ms}
 	type edit struct {
 		at   span
 		text string

@@ -552,6 +552,7 @@ type exchange struct {
 
 	benchmark string // 压测的副本
 	byLoad    bool
+	prefix    uint64 // 请求开头的哈希，服务选了按前缀才有
 	voice     *pb.GwVoice
 	previous  string // 引擎自己的响应标识
 	sticky    string // 要回到的副本
@@ -618,7 +619,7 @@ func (x *exchange) takeImages(pl *payload) (*ticket, *apiError) {
 	return t, e
 }
 
-// prepare 处理请求体里除服务名以外要识别的内容：音色和之前的响应。
+// prepare 处理请求体里除服务名以外要识别的内容：音色、之前的响应和请求的开头。
 func (x *exchange) prepare(pl *payload) *apiError {
 	if pl.voice != "" && slices.Contains(catalog.EndpointPaths["speech"], x.r.URL.Path) {
 		if v := x.cfg.voices[strings.ToLower(pl.voice)]; v != nil {
@@ -627,6 +628,9 @@ func (x *exchange) prepare(pl *payload) *apiError {
 			}
 			x.voice = v
 		}
+	}
+	if s := x.cfg.services[x.service]; s != nil && s.Routing == routingPrefix {
+		x.prefix = pl.prefixKey(x.r.URL.Path)
 	}
 	if pl.background && x.r.URL.Path == pathResponses {
 		return &apiError{status: http.StatusBadRequest, typ: "invalid_request_error", code: "background_not_supported", text: "不支持 background: true：结果要另外去取，平台不提供取结果的接口。请去掉它，需要边生成边返回时用 stream: true"}
@@ -791,12 +795,12 @@ func (x *exchange) overloaded() *apiError {
 
 // pick 选一个副本。分流的目标都用不了时，依次换到备用目标；换过去就不再回头。tried 是已经试过的。
 func (x *exchange) pick(ctx context.Context, tried map[string]bool, estimate int64) (*lease, *apiError) {
-	c := choice{path: x.r.URL.Path, tried: tried, estimate: estimate, byLoad: x.byLoad}
+	c := choice{path: x.r.URL.Path, tried: tried, estimate: estimate, byLoad: x.byLoad, prefix: x.prefix}
 	switch {
 	case x.benchmark != "":
-		c.only, c.benchmark = x.benchmark, true
+		c.only, c.benchmark, c.prefix = x.benchmark, true, 0
 	case x.sticky != "": // 之前的响应可能就是备用目标给的
-		c.only, c.sticky, c.endpoint = x.sticky, true, x.endpoint
+		c.only, c.sticky, c.endpoint, c.prefix = x.sticky, true, x.endpoint, 0
 	}
 	if isUpgrade(x.r) {
 		c.sessions = x.p.limits.sessions

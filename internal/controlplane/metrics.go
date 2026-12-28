@@ -97,6 +97,7 @@ type minuteStat struct {
 	minute         int64
 	requests, errs int64
 	tokens         int64 // 输入加输出
+	in, cached     int64 // 输入，和其中命中缓存的
 	ttft           hist
 }
 
@@ -247,6 +248,7 @@ func (m *metricStore) record(r *pb.RequestRecord) {
 		}
 		b.requests++
 		b.tokens += r.InputTokens + r.OutputTokens
+		b.in, b.cached = b.in+r.InputTokens, b.cached+r.CachedTokens
 		if failed(r.Status) && !r.Rejected {
 			b.errs++
 		}
@@ -301,6 +303,28 @@ func (m *metricStore) serviceRecent(name string) (rpm, ttft float64) {
 		}
 	}
 	return float64(n) / 5, quantile(h[:], .95)
+}
+
+// cacheHits 返回服务最近 1 小时的输入 token 里命中缓存的比例；没有命中过时返回空，因为分不清是引擎没有报告。
+func (m *metricStore) cacheHits(name string) *float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.traffic["service/"+name]
+	if t == nil {
+		return nil
+	}
+	now := time.Now().Unix() / 60
+	var in, cached int64
+	for i := range t {
+		if b := &t[i]; b.minute > now-60 {
+			in, cached = in+b.in, cached+b.cached
+		}
+	}
+	if cached == 0 {
+		return nil
+	}
+	rate := min(1, float64(cached)/float64(max(in, 1)))
+	return &rate
 }
 
 func (m *metricStore) engineStats(replica string, rank int) api.EngineStats {

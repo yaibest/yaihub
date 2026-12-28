@@ -198,6 +198,19 @@ it('服务：可以分流到 LoRA，并按引擎负载选副本', async () => {
   expect(body.spec.targets).toContainEqual(expect.objectContaining({ adapter: 'finance' }))
 })
 
+it('服务：按前缀选副本，并看得到缓存命中率', async () => {
+  const user = userEvent.setup()
+  openApp('admin', '#/services')
+  expect(await screen.findByText('负载均衡：按前缀，缓存命中 74%')).toBeTruthy()
+  await rowAction(user, 'embed', '调整分流')
+  await choose(user, await screen.findByRole('combobox', { name: '负载均衡' }), '按前缀')
+  expect(screen.getByText(/开头相同的请求去同一个副本/)).toBeTruthy()
+  await click(/保存/)
+  await waitFor(() => expect(writes()).toHaveLength(1))
+  expect((writes()[0]?.body as { spec: { routing: string } }).spec.routing).toBe('prefix')
+  expect(await screen.findByText('负载均衡：按前缀，最近 1 小时没有缓存命中的记录')).toBeTruthy()
+})
+
 describe('部署', () => {
   it('温备副本和运行中的副本分开显示', async () => {
     openApp('admin', '#/deployments/qwen3-asr-1.7b')

@@ -4035,8 +4035,11 @@ type SelfService struct {
 
 // Service defines model for Service.
 type Service struct {
-	Balancing string    `json:"balancing,omitempty,omitzero"`
-	CreatedAt time.Time `json:"createdAt,omitempty,omitzero"`
+	Balancing string `json:"balancing,omitempty,omitzero"`
+
+	// CacheHitRate 最近 1 小时输入 token 里命中缓存的比例，0 到 1；引擎没有报告命中数时不返回
+	CacheHitRate *float64  `json:"cacheHitRate,omitzero"`
+	CreatedAt    time.Time `json:"createdAt,omitempty,omitzero"`
 
 	// External 请求可能会发到公司外面的模型服务
 	External bool   `json:"external,omitempty,omitzero"`
@@ -4157,7 +4160,7 @@ type ServiceSpec struct {
 	// RequestTimeout 默认 30m
 	RequestTimeout string `json:"requestTimeout,omitempty,omitzero"`
 
-	// Routing 选副本的方式，默认 least_inflight
+	// Routing 选副本的方式：最少在途请求（默认）、按排队数和待处理 token 数、开头相同的请求去同一个副本
 	Routing string `json:"routing,omitempty,omitzero"`
 
 	// StreamIdleTimeout 默认 5m

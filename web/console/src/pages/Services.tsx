@@ -6,7 +6,7 @@ import { useCurrency, useDeployments, useExternals, useServices } from '../api/h
 import { refreshAll } from '../api/query.ts'
 import type { Deployment, Service } from '../api/types.ts'
 import { NAME_RULE } from '../lib/deploymentForm.ts'
-import { kindLabel, num } from '../lib/format.ts'
+import { kindLabel, num, percent } from '../lib/format.ts'
 import { useCan } from '../lib/permissions.ts'
 import { fromPriceForm, priceText, toPriceForm, type PriceForm } from '../lib/price.ts'
 import { href } from '../lib/router.ts'
@@ -20,7 +20,21 @@ import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from 
 import { SERVICE_STATUS, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
-export const ROUTING: Record<string, string> = { least_inflight: '最少在途请求', least_load: '最低负载' }
+type Routing = NonNullable<Service['spec']['routing']>
+
+export const ROUTING: Record<Routing, string> = { least_inflight: '最少在途请求', least_load: '最低负载', prefix: '按前缀' }
+
+const ROUTING_HINT: Record<Routing, string> = {
+  least_inflight: '选正在处理的请求最少的副本。',
+  least_load: '按引擎的排队数和还没处理的 token 数选，适合长短请求混在一起的对话服务。',
+  prefix: '开头相同的请求去同一个副本，算过的开头不用重算。适合多轮对话、对同一篇长文档反复提问。那个副本太忙时会换一个。',
+}
+
+/** 最近 1 小时的缓存命中率。没有数时，只有按前缀的服务才说明，因为要靠它看有没有用。 */
+function cacheText(s: Service): string {
+  if (typeof s.cacheHitRate === 'number') return `缓存命中 ${percent(s.cacheHitRate)}`
+  return s.spec.routing === 'prefix' ? '最近 1 小时没有缓存命中的记录' : ''
+}
 
 const MAX_FALLBACK = 5
 
@@ -77,7 +91,7 @@ export function ServicesPage() {
                       {s.spec.targets.length === 0 && <span className="muted">没有目标</span>}
                     </div>
                     {s.spec.fallback && s.spec.fallback.length > 0 && <div className="small">备用：{s.spec.fallback.map((t, i) => <span key={targetKey(t)} className="nowrap">{i > 0 && '、'}<TargetName target={t} /></span>)}</div>}
-                    <div className="small muted">负载均衡：{ROUTING[s.spec.routing ?? 'least_inflight'] ?? s.balancing}</div>
+                    <div className="small muted">负载均衡：{ROUTING[s.spec.routing ?? 'least_inflight']}{cacheText(s) && `，${cacheText(s)}`}</div>
                   </td>}
                   <td><Status info={SERVICE_STATUS[s.state]} />{platform && !s.spec.targets.every((t) => t.external) && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}{s.usingFallback && <div className="small">{s.usingFallback.busy ? '忙不过来，多出来的转给' : '正在用'}备用目标 <a className="nowrap" href={targetHref(s.usingFallback.target)}>{targetText(s.usingFallback.target)}</a>，<Ago at={s.usingFallback.since} />开始</div>}{s.overloadedSince && <div className="small">忙不过来，<Ago at={s.overloadedSince} />开始拒绝请求</div>}</td>
                   {platform && <><td className="num">{num(s.requestsPerMinute, 1)}</td><td className="num">{s.ttftP95 === undefined ? '—' : `${num(s.ttftP95)} ms`}</td></>}
@@ -155,7 +169,7 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
   const [name, setName] = useState(service?.name ?? '')
   const [weights, setWeights] = useState<Record<string, number>>(() =>
     Object.fromEntries((service?.spec.targets ?? []).map((t) => [targetKey(t), t.weight])))
-  const [routing, setRouting] = useState<'least_inflight' | 'least_load'>(service?.spec.routing ?? 'least_inflight')
+  const [routing, setRouting] = useState<Routing>(service?.spec.routing ?? 'least_inflight')
   const fallback = useDefaultProject()
   const [picked, setProject] = useState(service?.project)
   const project = picked ?? fallback
@@ -258,8 +272,8 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
           )}
         </>
       )}
-      <Field label="负载均衡" hint={routing === 'least_load' ? '按引擎的排队数和还没处理的 token 数选，适合长短请求混在一起的对话服务。' : '选正在处理的请求最少的副本。'}>
-        <Select value={routing} onChange={(e) => setRouting(e.target.value as typeof routing)}><option value="least_inflight">{ROUTING.least_inflight}</option><option value="least_load">{ROUTING.least_load}</option></Select>
+      <Field label="负载均衡" hint={ROUTING_HINT[routing]}>
+        <Select value={routing} onChange={(e) => setRouting(e.target.value as Routing)}>{(Object.keys(ROUTING) as Routing[]).map((k) => <option key={k} value={k}>{ROUTING[k]}</option>)}</Select>
       </Field>
       <details className="mt" open={Boolean(queue || wait || stream || timeout)}><summary>排队和超时</summary>
         <p className="hint">部署设了“每个副本同时处理几个请求”才会排队。排不上的先去备用目标，没有就马上返回现在忙。</p>
