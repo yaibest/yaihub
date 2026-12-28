@@ -33,6 +33,7 @@ export interface DeploymentForm {
   spreadLabel: string
   groupLabel: string
   maxSessions: string
+  maxInflight: string
   adapters: Adapter[]
   args: string
   env: string
@@ -54,7 +55,7 @@ export interface DeploymentForm {
 export const EMPTY_FORM: DeploymentForm = {
   project: '', name: '', source: 'huggingface', modelId: '', revision: '', tokenSecret: '', include: '', exclude: '',
   engine: '', engineVersion: '', image: '', tp: '1', pp: '1', dp: '1', ep: false, nodes: '', shared: false, memoryBudget: '', memoryOverhead: '',
-  replicas: '1', warmStandby: '0', priority: '0', deviceModel: '', selector: '', spreadLabel: '', groupLabel: '', maxSessions: '', adapters: [],
+  replicas: '1', warmStandby: '0', priority: '0', deviceModel: '', selector: '', spreadLabel: '', groupLabel: '', maxSessions: '', maxInflight: '', adapters: [],
   args: '', env: '', envSecrets: '', pip: '', apt: '', pipIndex: '', cpus: '', memory: '', shmSize: '',
   startupTimeout: '', drainTimeout: '', stallTimeout: '', standbyCaches: '', trustRemoteCode: false, offline: false,
 }
@@ -62,7 +63,7 @@ export const EMPTY_FORM: DeploymentForm = {
 const text = (value: string | number | null | undefined) => (value === undefined || value === null ? '' : String(value))
 
 /** 已有的部署、推荐的配置都能填进表单。 */
-export type FormSource = Pick<DeploymentInput, 'name' | 'spec' | 'project' | 'replicas' | 'warmStandby' | 'priority'>
+export type FormSource = Pick<DeploymentInput, 'name' | 'spec' | 'project' | 'replicas' | 'warmStandby' | 'priority' | 'maxInflight'>
 
 export function fromDeployment(d: FormSource): DeploymentForm {
   const { model, resources, placement, extras, ...spec } = d.spec
@@ -94,6 +95,7 @@ export function fromDeployment(d: FormSource): DeploymentForm {
     spreadLabel: text(placement?.spreadLabel),
     groupLabel: text(placement?.groupLabel),
     maxSessions: text(spec.maxSessions),
+    maxInflight: d.maxInflight ? text(d.maxInflight) : '',
     adapters: spec.adapters ?? [],
     args: fromLines(spec.args),
     env: fromPairs(spec.env),
@@ -170,7 +172,8 @@ export function toInput(f: DeploymentForm, base?: Pick<Deployment, 'spec'> & { v
   const replicas = Math.max(0, Math.floor(Number(f.replicas) || 0))
   const warmStandby = Math.max(0, Math.floor(Number(f.warmStandby) || 0))
   const priority = Math.trunc(Number(f.priority) || 0)
-  return { ...(f.project ? { project: f.project } : {}), name: f.name.trim(), replicas, warmStandby, priority, spec, ...(base?.version ? { version: base.version } : {}) }
+  const maxInflight = Math.max(0, Math.floor(Number(f.maxInflight) || 0))
+  return { ...(f.project ? { project: f.project } : {}), name: f.name.trim(), replicas, warmStandby, priority, maxInflight, spec, ...(base?.version ? { version: base.version } : {}) }
 }
 
 /** 由模型名得到默认的部署名。 */

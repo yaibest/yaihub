@@ -321,6 +321,7 @@ message RequestRecord {
   string end_user = 19;           // 最终用户，密钥打开了统计才有；空表示请求里没有写
   bool by_end_user = 20;          // 密钥打开了最终用户统计
   int64 cost = 21;                // 按当时的单价算出的成本，货币的十亿分之一；服务没填单价时是 0
+  bool rejected = 22;             // 平台忙不过来，没有交给副本；和出错分开算
 }
 message GatewayStats {
   int64 snapshot_version = 1;
@@ -333,6 +334,7 @@ message GatewayStats {
   bool limits_full = 8;                    // limits 是全部计数，替换之前上报的
   bool backlog = 9;                        // 上次断开期间攒下的用量还没有交完
   repeated FallbackUse fallbacks = 10;     // 正在用备用目标的服务
+  repeated string overloaded = 11;         // 最近因为忙不过来拒绝过请求的服务
 }
 // 一个服务的请求正转给备用目标。
 message FallbackUse {
@@ -342,7 +344,9 @@ message FallbackUse {
 }
 // 一个限流对象的计数。请求数和 token 数只在 minute 这一分钟内有效。
 message LimitCount {
-  string subject = 1;             // key/<标识>、project/<名字>、replica/<标识>
+  // key/<标识>、project/<名字>、replica/<标识>；过载保护用的都只有 inflight：busy/<副本> 是正在处理的，
+  // queue/<服务> 是正在排队的，waiting/<部署> 有人在排队时是 1
+  string subject = 1;
   int64 minute = 2;               // Unix 分钟
   int64 requests = 3;
   int64 tokens = 4;
@@ -456,6 +460,8 @@ message GwService {
   string project = 7;
   GwPrice price = 8;              // 没填单价时为空
   repeated GwTarget fallback = 9; // 备用目标：targets 都用不了时依次试，weight 不用
+  optional int32 max_queue = 10;  // 最多几个在排队，没有时和部署能同时处理的总数一样
+  int64 queue_timeout_ms = 11;    // 最多排多久，0 表示 10 秒
 }
 // 单价：前三项按每百万 token，图片按张。
 message GwPrice {
@@ -471,6 +477,7 @@ message GwTarget {
 }
 message GwDeployment {
   string name = 1;
+  int32 max_inflight = 2;         // 每个副本同时处理几个请求，0 表示不限
   repeated GwReplica replicas = 3;
 }
 message GwReplica {
@@ -524,6 +531,7 @@ message GwKey {
   GwQuota quota = 12;
   string person = 13;             // 个人密钥的主人
   EndUsers end_users = 14;
+  int32 priority = 15;            // 排队时先处理谁：1 高，0 普通，-1 低
   bool benchmark = 20;            // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
   string benchmark_replica = 21;  // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 }

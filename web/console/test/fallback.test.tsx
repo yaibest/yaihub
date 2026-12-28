@@ -56,7 +56,7 @@ it('部署是好的、只是接不下时，说法不一样', async () => {
   const s = service('chat-default')
   if (s) s.usingFallback = { target: 'glm-5.3-flash', busy: true, since: new Date(Date.now() - 330_000).toISOString() }
   openApp('viewer', '#/services')
-  expect((await screen.findByText(/^忙不过来/)).textContent).toMatch(/多出来的转给备用目标 glm-5\.3-flash/)
+  expect((await screen.findByText(/^忙不过来，多出来/)).textContent).toMatch(/多出来的转给备用目标 glm-5\.3-flash/)
 })
 
 it('部署页写明它是谁的备用，删除前提醒', async () => {

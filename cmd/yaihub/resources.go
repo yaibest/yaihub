@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -301,6 +302,7 @@ func init() {
 	})})
 	var to int
 	var down bool
+	register(command{"deploy limit", "名称 [个数]", "看或改每个副本同时处理几个请求，超过的在网关排队；0 表示不限。不重启副本", remote(1, 2, nil, runLimit)})
 	register(command{"deploy rollback", "名称 --to 修订", "切回旧修订", remote(1, 1, func(f *flag.FlagSet) {
 		f.IntVar(&to, "to", 0, "修订号")
 		f.BoolVar(&down, "allow-downtime", false, "只有 1 个副本且资源不够时，允许先停后起")
@@ -348,6 +350,9 @@ func init() {
 				state := string(v.State)
 				if u := v.UsingFallback; u != nil {
 					state += "，正在用备用目标 " + u.Target
+				}
+				if v.OverloadedSince != nil {
+					state += "，忙不过来，在拒绝请求"
 				}
 				add(v.Name, v.Project, state, v.ReadyReplicas, split, fmt.Sprintf("%.1f", v.RequestsPerMinute), fmt.Sprintf("%.0f ms", v.TtftP95))
 			}
@@ -407,6 +412,42 @@ func init() {
 		return nil
 	})})
 
+	var most int
+	var longest string
+	var reset bool
+	register(command{"service queue", "名称 [--max 50] [--timeout 10s]", "看或改排队：最多几个请求在排队，最多排多久。部署设了 deploy limit 才会排队", remote(1, 1, func(f *flag.FlagSet) {
+		f.IntVar(&most, "max", -1, "最多几个在排队，0 表示不排队；默认和部署能同时处理的总数一样多")
+		f.StringVar(&longest, "timeout", "", "最多排多久，默认 10s")
+		f.BoolVar(&reset, "default", false, "都改回默认")
+	}, func(ctx context.Context, s *session, p []string) error {
+		if reset && (most >= 0 || longest != "") {
+			return errUsage
+		}
+		var v api.Service
+		if err := s.call(ctx, "GET", "/services/"+esc(p[0]), nil, &v); err != nil {
+			return err
+		}
+		if reset || most >= 0 || longest != "" {
+			if reset {
+				v.Spec.MaxQueue, v.Spec.QueueTimeout = nil, ""
+			}
+			if most >= 0 {
+				v.Spec.MaxQueue = &most
+			}
+			if longest != "" {
+				v.Spec.QueueTimeout = longest
+			}
+			if err := s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, &v); err != nil {
+				return err
+			}
+		}
+		fmt.Println(queueText(&v.Spec))
+		if v.OverloadedSince != nil {
+			fmt.Printf("忙不过来，从 %s 开始拒绝请求\n", v.OverloadedSince.Local().Format(time.DateTime))
+		}
+		return nil
+	})})
+
 	var price api.ServicePrice
 	var none bool
 	register(command{"service price", "名称 [--input 元 --output 元]", "看或改服务的单价，用来算内部成本；只影响以后的请求", remote(1, 1, func(f *flag.FlagSet) {
@@ -441,7 +482,7 @@ func init() {
 		return s.call(ctx, "DELETE", "/services/"+esc(p[0]), nil, nil)
 	})})
 
-	var svcs, owner, project, endUsers string
+	var svcs, owner, project, endUsers, priority string
 	var mine bool
 	var days int
 	var usage quotaFlag
@@ -452,7 +493,7 @@ func init() {
 		}
 		return "/api-keys"
 	}
-	register(command{"key create", "名称 [--mine [--days 90]] [--project 项目] [--services 服务,服务] [--usage-quota 额度] [--end-users plain|hash]", "创建 API 密钥，明文只显示一次", remote(1, 1, func(f *flag.FlagSet) {
+	register(command{"key create", "名称 [--mine [--days 90]] [--project 项目] [--services 服务,服务] [--usage-quota 额度] [--end-users plain|hash] [--priority low]", "创建 API 密钥，明文只显示一次", remote(1, 1, func(f *flag.FlagSet) {
 		own(f)
 		f.IntVar(&days, "days", 0, "个人密钥多少天有效，最多 365，默认 90")
 		f.StringVar(&svcs, "services", "", "能访问哪些服务，默认是项目里的全部服务")
@@ -460,17 +501,20 @@ func init() {
 		f.StringVar(&owner, "owner", "", "归属人；个人密钥就是自己，不用写")
 		f.Var(&usage, "usage-quota", "这把密钥的"+quotaUsage)
 		f.StringVar(&endUsers, "end-users", "", "按最终用户统计用量：plain 原样记下标识，hash 只记哈希；默认不统计")
+		f.StringVar(&priority, "priority", "", "排队时谁先处理：high、normal 或 low，默认 normal；只有管理员能设 high")
 	}, func(ctx context.Context, s *session, p []string) error {
 		var services []string
 		if svcs != "" {
 			services = strings.Split(svcs, ",")
 		}
-		var in any = api.ApiKeyInput{Name: p[0], Project: project, Owner: owner, Services: services, Quota: usage.Quota, EndUsers: api.EndUsers(endUsers)}
+		var in any = api.ApiKeyInput{Name: p[0], Project: project, Owner: owner, Services: services, Quota: usage.Quota, EndUsers: api.EndUsers(endUsers), Priority: api.KeyPriority(priority)}
 		switch {
 		case mine && owner != "":
 			return errors.New("个人密钥归你自己，不能写 --owner")
 		case mine && endUsers != "":
 			return errors.New("--end-users 只用在应用密钥上，不能和 --mine 一起写")
+		case mine && priority != "":
+			return errors.New("--priority 只用在应用密钥上，不能和 --mine 一起写。个人密钥的请求优先级由项目管理员改")
 		case mine:
 			in = api.MyApiKeyInput{Name: p[0], Project: project, Services: services, Days: days, Quota: usage.Quota}
 		case days != 0:
@@ -488,7 +532,7 @@ func init() {
 		if err := s.call(ctx, "GET", keys(), nil, &ks); err != nil {
 			return err
 		}
-		table("编号\t名称\t项目\t前缀\t服务\t归属人\t种类\t状态\t有效期\t今日请求\t已用额度\t最近使用", func(add func(...any)) {
+		table("编号\t名称\t项目\t前缀\t服务\t归属人\t种类\t请求优先级\t状态\t有效期\t今日请求\t已用额度\t最近使用", func(add func(...any)) {
 			for _, k := range ks {
 				kind, state, until, used := "应用", "可用", "长期", ""
 				if k.Person != "" {
@@ -508,7 +552,7 @@ func init() {
 				case k.Paused != "":
 					state = "已暂停：" + k.Paused
 				}
-				add(k.Id, k.Name, k.Project, k.Prefix, strings.Join(k.Services, ","), k.Owner, kind, state, until, k.RequestsToday, quotaCell(k.Quota, k.QuotaUsed), used)
+				add(k.Id, k.Name, k.Project, k.Prefix, strings.Join(k.Services, ","), k.Owner, kind, priorityNames[k.Priority], state, until, k.RequestsToday, quotaCell(k.Quota, k.QuotaUsed), used)
 			}
 		})
 		return nil
@@ -756,6 +800,54 @@ func events(ctx context.Context, s *session, object string, watch bool) error {
 // targetText 是命令里写目标的格式：部署，或者部署:适配器。
 func targetText(deployment, adapter string) string {
 	return strings.TrimSuffix(deployment+":"+adapter, ":")
+}
+
+var priorityNames = map[api.KeyPriority]string{api.PriorityHigh: "高", api.PriorityNormal: "普通", api.PriorityLow: "低"}
+
+// runLimit 看或改每个副本同时处理几个请求。
+func runLimit(ctx context.Context, s *session, p []string) error {
+	var d api.Deployment
+	if err := s.call(ctx, "GET", "/deployments/"+esc(p[0]), nil, &d); err != nil {
+		return err
+	}
+	if len(p) == 2 {
+		n, err := strconv.Atoi(p[1])
+		if err != nil {
+			return errUsage
+		}
+		if err := s.call(ctx, "PUT", "/deployments/"+esc(p[0]), api.DeploymentInput{Name: p[0], Version: d.Version, Spec: d.Spec, AllowDowntime: d.AllowDowntime, MaxInflight: &n}, &d); err != nil {
+			return err
+		}
+	}
+	if d.MaxInflight == 0 {
+		fmt.Println("不限，请求全部直接转给引擎")
+	} else {
+		fmt.Printf("每个副本同时处理 %d 个请求，超过的在网关排队\n", d.MaxInflight)
+	}
+	var c api.DeploymentCapacity
+	if err := s.call(ctx, "GET", "/deployments/"+esc(p[0])+"/capacity", nil, &c); err != nil {
+		return err
+	}
+	switch a := c.MaxInflight; {
+	case a == nil:
+		fmt.Println("没有建议值：还没有容量档案。压测一次就有：yaihub bench run " + p[0])
+	case a.Value == 0:
+		fmt.Println("没有建议值：" + a.Message)
+	default:
+		fmt.Printf("建议 %d，来自 %s 的压测 %s\n", a.Value, a.MeasuredAt.Local().Format(time.DateOnly), a.BenchmarkId)
+	}
+	return nil
+}
+
+func queueText(sp *api.ServiceSpec) string {
+	n := "和部署能同时处理的总数一样多"
+	if sp.MaxQueue != nil {
+		if *sp.MaxQueue == 0 {
+			return "不排队：副本都满了就马上拒绝"
+		}
+		n = fmt.Sprintf("%d 个", *sp.MaxQueue)
+	}
+	return fmt.Sprintf("最多排队：%s；最多排 %s", n, cmp.Or(sp.QueueTimeout, "10s"))
 }
 
 func fallbackText(fs []api.ServiceFallback) string {

@@ -32,6 +32,7 @@ const (
 	stageRead     = "read"     // 收请求
 	stageRoute    = "route"    // 找服务、检查请求
 	stagePick     = "pick"     // 选副本
+	stageQueue    = "queue"    // 副本都满了，在排队
 	stageConnect  = "connect"  // 连副本
 	stageWait     = "wait"     // 等引擎返回第一段内容
 	stageGenerate = "generate" // 引擎陆续返回

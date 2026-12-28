@@ -37,7 +37,7 @@ func (k endUserKey) compare(o endUserKey) int {
 }
 
 // tally 是一组请求的次数和 token 数。
-type tally struct{ requests, in, cached, out, reasoning, images, cost, errors int64 }
+type tally struct{ requests, in, cached, out, reasoning, images, cost, errors, rejected int64 }
 
 func (t *tally) add(r *pb.RequestRecord) {
 	t.requests++
@@ -47,7 +47,10 @@ func (t *tally) add(r *pb.RequestRecord) {
 	t.reasoning += r.ReasoningTokens
 	t.images += r.Images
 	t.cost += r.Cost
-	if failed(r.Status) {
+	switch {
+	case r.Rejected:
+		t.rejected++
+	case failed(r.Status):
 		t.errors++
 	}
 }
@@ -61,6 +64,7 @@ func (t *tally) merge(o *tally) {
 	t.images += o.images
 	t.cost += o.cost
 	t.errors += o.errors
+	t.rejected += o.rejected
 }
 
 // endUserBatch 是一批用量里要按最终用户记的部分。
@@ -124,10 +128,10 @@ func (b *endUserBatch) save(ctx context.Context, tx pgx.Tx) error {
 	q := &pgx.Batch{}
 	for _, k := range slices.SortedFunc(maps.Keys(b.sums), endUserKey.compare) {
 		t := b.sums[k]
-		q.Queue(`INSERT INTO end_user_days AS t (day, key_id, end_user, service, project, requests, input_tokens, cached_tokens, output_tokens, reasoning_tokens, images, errors, cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		q.Queue(`INSERT INTO end_user_days AS t (day, key_id, end_user, service, project, requests, input_tokens, cached_tokens, output_tokens, reasoning_tokens, images, errors, cost, rejected) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 			ON CONFLICT (key_id, end_user, service, project, day) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, cached_tokens=t.cached_tokens+excluded.cached_tokens,
-			output_tokens=t.output_tokens+excluded.output_tokens, reasoning_tokens=t.reasoning_tokens+excluded.reasoning_tokens, images=t.images+excluded.images, errors=t.errors+excluded.errors, cost=t.cost+excluded.cost`,
-			k.day, k.id, k.user, k.service, k.project, t.requests, t.in, t.cached, t.out, t.reasoning, t.images, t.errors, t.cost)
+			output_tokens=t.output_tokens+excluded.output_tokens, reasoning_tokens=t.reasoning_tokens+excluded.reasoning_tokens, images=t.images+excluded.images, errors=t.errors+excluded.errors, cost=t.cost+excluded.cost, rejected=t.rejected+excluded.rejected`,
+			k.day, k.id, k.user, k.service, k.project, t.requests, t.in, t.cached, t.out, t.reasoning, t.images, t.errors, t.cost, t.rejected)
 	}
 	return tx.SendBatch(ctx, q).Close()
 }

@@ -247,7 +247,7 @@ func (m *metricStore) record(r *pb.RequestRecord) {
 		}
 		b.requests++
 		b.tokens += r.InputTokens + r.OutputTokens
-		if failed(r.Status) {
+		if failed(r.Status) && !r.Rejected {
 			b.errs++
 		}
 		if r.TtftMs > 0 {

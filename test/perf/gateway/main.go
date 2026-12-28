@@ -49,10 +49,10 @@ const (
 )
 
 type options struct {
-	concurrency, tokens, replicas, rounds, prompt int
-	duration, ttft, interval                      time.Duration
-	limit                                         float64
-	ws                                            bool
+	concurrency, tokens, replicas, inflight, rounds, prompt int
+	duration, ttft, interval                                time.Duration
+	limit                                                   float64
+	ws                                                      bool
 }
 
 func main() {
@@ -91,6 +91,7 @@ func run() error {
 	flag.IntVar(&o.concurrency, "c", 2000, "并发流式请求数")
 	flag.IntVar(&o.tokens, "tokens", 100, "每个请求生成的 token 数")
 	flag.IntVar(&o.replicas, "replicas", 4, "假副本数")
+	flag.IntVar(&o.inflight, "inflight", 0, "每个副本同时处理几个（maxInflight），0 是不打开过载保护")
 	flag.IntVar(&o.rounds, "rounds", 2, "三种方式各跑几轮，交替进行")
 	flag.IntVar(&o.prompt, "prompt", 4096, "提示词字节数")
 	flag.DurationVar(&o.duration, "d", 12*time.Second, "每轮时长")
@@ -172,7 +173,7 @@ func compare(o options) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	dep := &pb.GwDeployment{Name: "dep"}
+	dep := &pb.GwDeployment{Name: "dep", MaxInflight: int32(o.inflight)}
 	for i, a := range addrs {
 		dep.Replicas = append(dep.Replicas, &pb.GwReplica{Id: strconv.Itoa(i), Index: int32(i + 1), Endpoints: []string{a}, EngineKey: engineKey, State: "ready", Paths: []string{"/v1/chat/completions", "/v1/realtime"}})
 	}

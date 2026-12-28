@@ -18,7 +18,7 @@ describe('谁用得多', () => {
     openApp('admin', '#/usage')
     const box = await panel('谁用得多')
     expect(await box.findByText('知识库')).toBeTruthy()
-    expect(heads()).toEqual(['密钥', '请求', 'token 占比', '输入 token', '缓存命中', '输出 token', '其中推理', '图片', '成本（元）', '错误'])
+    expect(heads()).toEqual(['密钥', '请求', 'token 占比', '输入 token', '缓存命中', '输出 token', '其中推理', '图片', '成本（元）', '错误', '被拒绝'])
     expect(box.getAllByRole('row')[1]?.textContent).toContain('知识库')
     expect(row(box, '客服系统')[4]).toMatch(/^\d+%$/)
     // 上面的总数也写

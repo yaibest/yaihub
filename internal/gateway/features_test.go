@@ -614,7 +614,7 @@ func TestLoadScore(t *testing.T) {
 	mk := func(id string) *pb.GwReplica {
 		return &pb.GwReplica{Id: id, Endpoints: []string{id + ":1"}, State: "ready", Paths: []string{"/p"}}
 	}
-	b.update([]*pb.GwDeployment{{Name: "d", Replicas: []*pb.GwReplica{mk("a"), mk("b")}}})
+	b.update([]*pb.GwDeployment{{Name: "d", Replicas: []*pb.GwReplica{mk("a"), mk("b")}}}, fleet{all: 1})
 	c := choice{targets: []target{{"d", 1, ""}}, path: "/p", byLoad: true, estimate: 10}
 	b.replicas["a"].sampled, b.replicas["b"].sampled = now, now
 	big := c

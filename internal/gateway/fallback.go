@@ -60,6 +60,26 @@ func (p *Proxy) fallbacks() []*pb.FallbackUse {
 	return out
 }
 
+// overloadBook 记着最近因为忙不过来拒绝过请求的服务。
+type overloadBook struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (b *overloadBook) use(service string, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.last[service] = now
+}
+
+// services 列出还算过载的服务：最近一分钟里拒绝过。
+func (b *overloadBook) services(now time.Time) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.last, func(_ string, at time.Time) bool { return now.Sub(at) >= busyHold })
+	return slices.Sorted(maps.Keys(b.last))
+}
+
 // recovered 判断分流的目标是不是又能用了。quiet 是多久没有用过备用。
 func (b *balancer) recovered(targets []*pb.GwTarget, quiet time.Duration, busy bool) bool {
 	hold := fallbackHold

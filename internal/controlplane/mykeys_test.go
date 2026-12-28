@@ -142,9 +142,10 @@ func TestMyKeys(t *testing.T) { // 2-L2
 		var ks []api.ApiKey
 		pam.ok("GET", "/api-keys", nil, &ks)
 		k := ks[slices.IndexFunc(ks, func(k api.ApiKey) bool { return k.Id == first.ApiKey.Id })]
-		in := api.ApiKeyInput{Name: k.Name, Owner: k.Owner, Version: k.Version, ExpiresAt: k.ExpiresAt, Rpm: 1000, Services: []string{"red-svc"}}
+		in := api.ApiKeyInput{Name: k.Name, Owner: k.Owner, Version: k.Version, ExpiresAt: k.ExpiresAt, Rpm: 1000, Services: []string{"red-svc"}, Priority: api.PriorityLow}
+		uma.fails(http.StatusForbidden, "PUT", "/api-keys/"+k.Id, in) // 请求优先级本人改不了
 		pam.ok("PUT", "/api-keys/"+k.Id, in, &k)
-		if k.Person != "uma" || k.Rpm != 1000 {
+		if k.Person != "uma" || k.Rpm != 1000 || k.Priority != api.PriorityLow {
 			t.Errorf("%+v", k)
 		}
 		in.Version = k.Version

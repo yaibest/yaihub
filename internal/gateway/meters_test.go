@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,6 +168,43 @@ func TestMeters(t *testing.T) { // 2-K3
 	if !strings.Contains(out, `result="ok",service="svc",status="2xx"} 2`) {
 		t.Error("别的服务的计数不该变")
 	}
+}
+
+// 在排队的请求数按服务给出，排完了回到 0。
+func TestQueuedMeter(t *testing.T) { // 2-M1
+	r := newRig(t)
+	r.engine("dep", engine.Config{TTFT: 500 * time.Millisecond, Tokens: 1})
+	r.deployment("dep").MaxInflight = 1
+	r.snap.Services[0].MaxQueue = ptr(int32(5))
+	r.snap.Version, r.snap.MetricsToken = 3, "ym-1"
+	c, url := standIn(t, Config{MetricsListen: "127.0.0.1:0"})
+	c.snapshot(r.snap)
+	get := func(method, at, token, body string) string {
+		req, _ := http.NewRequestWithContext(t.Context(), method, at, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return "\n" + string(b)
+	}
+	queued := func(n int) func() bool {
+		return func() bool {
+			out := get("GET", "http://127.0.0.1:"+strconv.Itoa(int(c.hello.MetricsPort))+"/metrics", "ym-1", "")
+			return strings.Contains(out, fmt.Sprintf("\nyaihub_gateway_queued_requests{service=\"svc\"} %d\n", n))
+		}
+	}
+	wait(t, "没有人排队", queued(0))
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() { get("POST", url+"/v1/chat/completions", userKey, `{"model":"svc","messages":[]}`) })
+	}
+	wait(t, "两个在排队", queued(2))
+	wg.Wait()
+	wait(t, "排完了", queued(0))
 }
 
 // 对外用证书时，指标里有它的到期时间。

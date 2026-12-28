@@ -178,7 +178,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(sum(rate(yaihub_gateway_requests_total{service=\"$service\",result!=\"ok\",status!=\"4xx\"}[$__rate_interval])) or vector(0)) / sum(rate(yaihub_gateway_requests_total{service=\"$service\"}[$__rate_interval]))",
+          "expr": "(sum(rate(yaihub_gateway_requests_total{service=\"$service\",result!~\"ok|overloaded\",status!=\"4xx\"}[$__rate_interval])) or vector(0)) / sum(rate(yaihub_gateway_requests_total{service=\"$service\"}[$__rate_interval]))",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -1029,7 +1029,7 @@
         "h": 8
       },
       "type": "timeseries",
-      "title": "在途请求",
+      "title": "在途请求，和在网关里排队的",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1044,6 +1044,16 @@
           },
           "expr": "sum by (deployment) (yaihub_gateway_inflight_requests{deployment=~\"$deployment\"})",
           "legendFormat": "{{deployment}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(yaihub_gateway_queued_requests{service=\"$service\"})",
+          "legendFormat": "在网关里排队",
           "range": true
         }
       ],

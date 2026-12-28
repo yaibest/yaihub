@@ -573,6 +573,27 @@ func (e IdentityDefaultRole) Valid() bool {
 	}
 }
 
+// Defines values for KeyPriority.
+const (
+	PriorityHigh   KeyPriority = "high"
+	PriorityLow    KeyPriority = "low"
+	PriorityNormal KeyPriority = "normal"
+)
+
+// Valid indicates whether the value is a known member of the KeyPriority enum.
+func (e KeyPriority) Valid() bool {
+	switch e {
+	case PriorityHigh:
+		return true
+	case PriorityLow:
+		return true
+	case PriorityNormal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LaunchChangeKind.
 const (
 	ChangeAdded      LaunchChangeKind = "added"
@@ -1048,6 +1069,7 @@ const (
 	StageGenerate RequestStage = "generate"
 	StageLimit    RequestStage = "limit"
 	StagePick     RequestStage = "pick"
+	StageQueue    RequestStage = "queue"
 	StageRead     RequestStage = "read"
 	StageRoute    RequestStage = "route"
 	StageWait     RequestStage = "wait"
@@ -1065,6 +1087,8 @@ func (e RequestStage) Valid() bool {
 	case StageLimit:
 		return true
 	case StagePick:
+		return true
+	case StageQueue:
 		return true
 	case StageRead:
 		return true
@@ -1411,6 +1435,9 @@ type ApiKey struct {
 	Person string `json:"person,omitempty,omitzero"`
 	Prefix string `json:"prefix"`
 
+	// Priority 请求优先级：排队时按 8 比 4 比 1 出队。高只有管理员能设，默认普通
+	Priority KeyPriority `json:"priority,omitempty,omitzero"`
+
 	// Project 所属项目
 	Project string `json:"project,omitempty,omitzero"`
 
@@ -1449,6 +1476,9 @@ type ApiKeyInput struct {
 	MaxSessions int    `json:"maxSessions,omitempty,omitzero"`
 	Name        string `json:"name"`
 	Owner       string `json:"owner,omitempty,omitzero"`
+
+	// Priority 请求优先级：排队时按 8 比 4 比 1 出队。高只有管理员能设，默认普通
+	Priority KeyPriority `json:"priority,omitempty,omitzero"`
 
 	// Project 所属项目
 	Project string `json:"project,omitempty,omitzero"`
@@ -1925,7 +1955,10 @@ type Deployment struct {
 	Headroom *float64 `json:"headroom,omitempty"`
 
 	// Kind 模型类型
-	Kind            string `json:"kind,omitempty,omitzero"`
+	Kind string `json:"kind,omitempty,omitzero"`
+
+	// MaxInflight 每个副本同时处理几个请求，0 表示不限
+	MaxInflight     int    `json:"maxInflight,omitempty,omitzero"`
 	Message         string `json:"message,omitempty,omitzero"`
 	Name            string `json:"name"`
 	NearLimit       bool   `json:"nearLimit,omitempty,omitzero"`
@@ -1979,6 +2012,9 @@ type DeploymentCapacity struct {
 	// Load 最近 3 分钟的平均负载
 	Load float64 `json:"load"`
 
+	// MaxInflight 由容量档案给出的 maxInflight
+	MaxInflight *InflightAdvice `json:"maxInflight,omitempty,omitzero"`
+
 	// Message 没有余量数据的原因，或需要注意的地方
 	Message         string `json:"message,omitempty,omitzero"`
 	NearLimitReason string `json:"nearLimitReason,omitempty,omitzero"`
@@ -2007,8 +2043,11 @@ type DeploymentInput struct {
 	AllowDowntime bool `json:"allowDowntime,omitempty,omitzero"`
 
 	// ConfirmShared 确认引擎无法限制显存时仍然共享一张卡
-	ConfirmShared bool   `json:"confirmShared,omitempty,omitzero"`
-	Name          string `json:"name"`
+	ConfirmShared bool `json:"confirmShared,omitempty,omitzero"`
+
+	// MaxInflight 每个副本同时处理几个请求，超过的在网关排队；默认 0，不限。改它不产生新修订，不重启副本
+	MaxInflight *int   `json:"maxInflight,omitzero"`
+	Name        string `json:"name"`
 
 	// Priority -100 到 100，默认 0；大的先得到加速卡。不会停掉已在运行的副本
 	Priority *int `json:"priority,omitzero"`
@@ -2724,6 +2763,16 @@ type ImportedCommand struct {
 	Service string `json:"service,omitempty,omitzero"`
 }
 
+// InflightAdvice 由容量档案给出的 maxInflight
+type InflightAdvice struct {
+	BenchmarkId string    `json:"benchmarkId"`
+	MeasuredAt  time.Time `json:"measuredAt"`
+	Message     string    `json:"message,omitempty,omitzero"`
+
+	// Value 建议值，就是档案里的安全并发；0 表示给不出，原因见 message
+	Value int `json:"value"`
+}
+
 // Inventory defines model for Inventory.
 type Inventory struct {
 	Arch           string       `json:"arch,omitempty,omitzero"`
@@ -2745,6 +2794,9 @@ type Inventory struct {
 	Os             string       `json:"os,omitempty,omitzero"`
 	ToolkitVersion string       `json:"toolkitVersion,omitempty,omitzero"`
 }
+
+// KeyPriority 请求优先级：排队时按 8 比 4 比 1 出队。高只有管理员能设，默认普通
+type KeyPriority string
 
 // LaunchCandidate defines model for LaunchCandidate.
 type LaunchCandidate struct {
@@ -3757,7 +3809,7 @@ type RequestLog struct {
 	ReplicaId string `json:"replicaId,omitempty,omitzero"`
 	Service   string `json:"service,omitempty,omitzero"`
 
-	// Stage 核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回
+	// Stage 核对密钥、等限流的名额、收请求、找服务、选副本、排队等副本空出来、连副本、等引擎返回第一段内容、引擎陆续返回
 	Stage RequestStage `json:"stage"`
 
 	// Stages 每一步用了多少毫秒
@@ -3777,7 +3829,7 @@ type RequestLog struct {
 	User string `json:"user,omitempty,omitzero"`
 }
 
-// RequestStage 核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回
+// RequestStage 核对密钥、等限流的名额、收请求、找服务、选副本、排队等副本空出来、连副本、等引擎返回第一段内容、引擎陆续返回
 type RequestStage string
 
 // Resources defines model for Resources.
@@ -3884,6 +3936,9 @@ type Service struct {
 	Kind      string    `json:"kind,omitempty,omitzero"`
 	Name      string    `json:"name"`
 
+	// OverloadedSince 从什么时候开始因为忙不过来拒绝请求；现在没有拒绝时不返回
+	OverloadedSince *time.Time `json:"overloadedSince,omitzero"`
+
 	// Project 所属项目
 	Project           string  `json:"project,omitempty,omitzero"`
 	ReadyReplicas     int     `json:"readyReplicas,omitempty,omitzero"`
@@ -3974,8 +4029,14 @@ type ServiceSpec struct {
 	// Fallback 备用目标，targets 都用不了时按顺序试
 	Fallback []ServiceFallback `json:"fallback,omitempty,omitzero"`
 
+	// MaxQueue 最多几个请求在排队，0 表示不排队；不写时和它的部署能同时处理的总数一样多。部署设了 maxInflight 才会排队
+	MaxQueue *int `json:"maxQueue,omitzero"`
+
 	// Price 内部核算用的单价，前三项按每百万 token，图片按张。只影响以后的请求
 	Price *ServicePrice `json:"price,omitempty,omitzero"`
+
+	// QueueTimeout 最多排多久，默认 10s
+	QueueTimeout string `json:"queueTimeout,omitempty,omitzero"`
 
 	// RequestTimeout 默认 30m
 	RequestTimeout string `json:"requestTimeout,omitempty,omitzero"`
@@ -4198,7 +4259,9 @@ type UsageRow struct {
 
 	// EndUser 最终用户，按它汇总才有；空表示请求里没有写
 	EndUser string `json:"endUser,omitempty,omitzero"`
-	Errors  int64  `json:"errors"`
+
+	// Errors 出错的请求数，不含被拒绝的
+	Errors int64 `json:"errors"`
 
 	// Images 生成的图片张数
 	Images      int64   `json:"images,omitempty,omitzero"`
@@ -4216,9 +4279,12 @@ type UsageRow struct {
 	Project string `json:"project,omitempty,omitzero"`
 
 	// ReasoningTokens 输出里用于推理的，引擎给了才有
-	ReasoningTokens int64  `json:"reasoningTokens,omitempty,omitzero"`
-	Requests        int64  `json:"requests"`
-	Service         string `json:"service,omitempty,omitzero"`
+	ReasoningTokens int64 `json:"reasoningTokens,omitempty,omitzero"`
+
+	// Rejected 因为忙不过来被拒绝的请求数
+	Rejected int64  `json:"rejected,omitempty,omitzero"`
+	Requests int64  `json:"requests"`
+	Service  string `json:"service,omitempty,omitzero"`
 
 	// Target 处理请求的部署，按它汇总才有；空表示没有转给部署，或是升级前的记录
 	Target  string    `json:"target,omitempty,omitzero"`

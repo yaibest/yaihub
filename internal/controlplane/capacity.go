@@ -484,6 +484,7 @@ func (s *Server) capacityView(ctx context.Context, name string, target float64, 
 	case h.profile.Doc.Capacity.LowerBound:
 		out.Message = "压测时没有压到上限，实际容量不低于这里显示的值"
 	}
+	out.MaxInflight = inflightAdvice(h.profile)
 	if h.per > 0 {
 		if target == 0 {
 			target = out.PeakLoad

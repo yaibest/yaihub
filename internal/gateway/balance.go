@@ -35,6 +35,7 @@ var (
 	errNoReplica = errors.New("没有可用的副本")
 	errFull      = errors.New("全部副本的实时会话已满")
 	errNoPath    = errors.New("副本不支持这个接口")
+	errBusy      = errors.New("全部副本都在处理上限那么多的请求")
 )
 
 // replica 是一个副本的配置和本网关看到的运行状态。
@@ -52,6 +53,8 @@ type replica struct {
 	metrics        *pb.GwMetrics
 	voices         *pb.GwVoiceApi
 
+	limit        int64 // 同时处理几个请求，0 表示不限
+	busy         int64 // 正在处理的普通请求，不含压测和实时会话
 	inflight     int
 	unstarted    int     // 还没收到第一个字节的请求数
 	tokens       int64   // 这些请求的输入 token 数之和
@@ -71,18 +74,26 @@ type balancer struct {
 	paths    map[string]bool // 全部副本的接口白名单之和
 	average  float64         // 最近请求的平均输入 token 数
 	now      func() time.Time
+
+	// 过载保护，见 queue.go。
+	limits  *limiter
+	fleet   fleet
+	lanes   map[string]*lane // 部署 → 它前面的队
+	queued  map[string]int64 // 服务 → 在本网关排队的请求数
+	ticking bool
 }
 
 func newBalancer() *balancer {
-	b := &balancer{replicas: map[string]*replica{}, now: time.Now}
-	b.update(nil)
+	b := &balancer{replicas: map[string]*replica{}, now: time.Now, limits: newLimiter(), lanes: map[string]*lane{}, queued: map[string]int64{}}
+	b.update(nil, fleet{all: 1})
 	return b
 }
 
 // update 换上新的副本列表。进行中的请求不受影响。
-func (b *balancer) update(deps []*pb.GwDeployment) {
+func (b *balancer) update(deps []*pb.GwDeployment, f fleet) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.fleet = f
 	next, byDep := map[string]*replica{}, map[string][]*replica{}
 	b.paths = map[string]bool{}
 	for _, ps := range catalog.EndpointPaths {
@@ -112,6 +123,11 @@ func (b *balancer) update(deps []*pb.GwDeployment) {
 			}
 			r.draining, r.removed, r.paths = x.State != stateReady && !r.benchmark, false, map[string]bool{}
 			r.adapters, r.maxSessions, r.metrics, r.voices = x.AdapterModels, int64(x.MaxSessions), x.Metrics, x.VoiceApi
+			if r.limit != int64(d.MaxInflight) {
+				b.limits.set(busySubject+r.id, 0, 0, f)
+				r.limit = int64(d.MaxInflight)
+				b.count(r)
+			}
 			for _, p := range x.Paths {
 				r.paths[p], b.paths[p] = true, true
 			}
@@ -126,6 +142,7 @@ func (b *balancer) update(deps []*pb.GwDeployment) {
 		}
 	}
 	b.replicas, b.byDep = next, byDep
+	b.dispatch()
 }
 
 func (b *balancer) knownPath(p string) bool {
@@ -151,6 +168,9 @@ type lease struct {
 	estimate                                      int64
 	waiting                                       bool // 还没收到第一个字节
 	probe, done                                   bool
+	ordinary                                      bool // 算在“同时处理几个请求”里
+	limit                                         int64
+	fleet                                         fleet
 	voices                                        *pb.GwVoiceApi
 	maxSessions                                   int64
 	session                                       *ticket // 占用的会话名额
@@ -184,28 +204,45 @@ func (c *choice) usable(r *replica, now time.Time) bool {
 	return r.ejectedUntil.IsZero() || (!r.probing && !now.Before(r.ejectedUntil))
 }
 
+// ordinary 判断是不是普通请求。压测和实时会话不受“同时处理几个请求”的限制。
+func (c *choice) ordinary() bool { return !c.benchmark && c.sessions == nil }
+
+// able 判断副本能不能处理这个请求，不看忙不忙。
+func (c *choice) able(r *replica, t *target, now time.Time) (ok, wrongPath bool) {
+	if t.weight <= 0 && !c.sticky || !c.usable(r, now) || (t.adapter != "" && r.adapters[t.adapter] == "") {
+		return false, false
+	}
+	if !r.paths[c.path] || c.voice && r.voices == nil {
+		return false, true
+	}
+	return true, false
+}
+
 // pick 先按权重选部署，再在部署里选负担最轻的副本。
 func (b *balancer) pick(c choice) (*lease, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.choose(&c)
+}
+
+func (b *balancer) choose(c *choice) (*lease, error) {
 	now := b.now()
 	type option struct {
 		target
 		best []*replica
 	}
 	var options []option
-	total, wrongPath, full := int32(0), false, false
+	total, wrongPath, full, busy := int32(0), false, false, false
 	for _, t := range c.targets {
-		if t.weight <= 0 && !c.sticky {
-			continue
-		}
 		var able []*replica
+		turn := !c.ordinary() || b.turn(t.deployment)
 		for _, r := range b.byDep[t.deployment] {
-			if !c.usable(r, now) || (t.adapter != "" && r.adapters[t.adapter] == "") {
+			ok, wrong := c.able(r, &t, now)
+			if wrongPath = wrongPath || wrong; !ok {
 				continue
 			}
-			if !r.paths[c.path] || c.voice && r.voices == nil {
-				wrongPath = true
+			if c.ordinary() && (!turn || !b.room(r)) {
+				busy = true
 				continue
 			}
 			if c.sessions != nil && r.maxSessions > 0 && c.sessions(r.id) >= r.maxSessions {
@@ -217,12 +254,14 @@ func (b *balancer) pick(c choice) (*lease, error) {
 		if len(able) > 0 {
 			w := max(1, t.weight)
 			t.weight = w
-			options = append(options, option{t, lightest(able, b.measure(&c, able, now))})
+			options = append(options, option{t, lightest(able, b.measure(c, able, now))})
 			total += w
 		}
 	}
 	if len(options) == 0 {
 		switch {
+		case busy:
+			return nil, errBusy
 		case full:
 			return nil, errFull
 		case wrongPath:
@@ -244,9 +283,16 @@ func (b *balancer) pick(c choice) (*lease, error) {
 		at = r.next % len(r.endpoints)
 	}
 	l := &lease{b: b, r: r, replicaID: r.id, deployment: r.deployment, model: r.deployment, addr: r.endpoints[at], endpoint: at, engineKey: r.engineKeys[at], index: r.index,
-		estimate: c.estimate, waiting: true, voices: r.voices, maxSessions: r.maxSessions}
+		estimate: c.estimate, waiting: true, voices: r.voices, maxSessions: r.maxSessions, ordinary: c.ordinary()}
+	if l.ordinary {
+		l.limit, l.fleet = r.limit, b.fleet
+	}
 	if o.adapter != "" {
 		l.model = r.adapters[o.adapter]
+	}
+	if l.ordinary {
+		r.busy++
+		b.count(r)
 	}
 	r.inflight++
 	r.unstarted++
@@ -358,12 +404,18 @@ func (l *lease) release() {
 	}
 	l.settle()
 	l.r.inflight--
+	if l.ordinary {
+		l.r.busy--
+		l.b.count(l.r)
+		l.b.yield(l.r)
+	}
 	if l.probe {
 		l.r.probing, l.probe = false, false // 没有结论，留给下一个请求
 	}
 	if l.r.removed && l.r.inflight == 0 {
 		delete(l.b.replicas, l.r.id)
 	}
+	l.b.dispatch()
 }
 
 // stats 返回在途请求数和被摘除的副本。

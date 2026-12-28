@@ -627,7 +627,7 @@ func rebuildLedger(ctx context.Context, tx pgx.Tx, zone string) error {
 		return err
 	}
 	_, err := tx.Exec(ctx, `WITH u AS (
-			SELECT (minute AT TIME ZONE $1)::date AS day, input_tokens+output_tokens AS tokens, requests-errors AS requests, images, cost,
+			SELECT (minute AT TIME ZONE $1)::date AS day, input_tokens+output_tokens AS tokens, requests-errors-rejected AS requests, images, cost,
 				array_remove(ARRAY[CASE WHEN project<>'' THEN 'project/'||project END, CASE WHEN project<>'' AND person<>'' THEN 'person/'||project||'/'||person END,
 					CASE WHEN key_id<>'' AND key_id NOT LIKE 'playground/%' THEN 'key/'||key_id END], NULL) AS subjects
 			FROM usage_minutes WHERE minute>now()-interval '33 days')

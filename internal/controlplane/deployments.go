@@ -152,6 +152,7 @@ type change struct {
 	want     int
 	priority int
 	warm     int
+	inflight int
 	newRev   *Revision // 为空表示不产生新修订
 	kind     string
 	vision   *bool
@@ -199,13 +200,19 @@ func (s *Server) planChangeWith(ctx context.Context, fresh map[string]*engineVer
 		if c.old.Deleting {
 			return nil, nil, conflict("部署 %s 正在删除，请等它删完再重新创建", in.Name)
 		}
-		c.want, c.priority, c.warm = c.old.Want, c.old.Priority, c.old.Warm
+		c.want, c.priority, c.warm, c.inflight = c.old.Want, c.old.Priority, c.old.Warm, c.old.MaxInflight
 	}
 	if in.Priority != nil {
 		c.priority = *in.Priority
 	}
 	if in.WarmStandby != nil {
 		c.warm = *in.WarmStandby
+	}
+	if in.MaxInflight != nil {
+		c.inflight = *in.MaxInflight
+	}
+	if c.inflight < 0 || c.inflight > maxInflightLimit {
+		return nil, nil, invalid("maxInflight 应在 0–%d 之间，0 表示不限", maxInflightLimit)
 	}
 	if c.warm < 0 || c.warm > 100 {
 		return nil, nil, invalid("温备副本数应在 0–100 之间")
@@ -235,6 +242,9 @@ func (s *Server) planChangeWith(ctx context.Context, fresh map[string]*engineVer
 		}
 		if c.priority != c.old.Priority {
 			c.changes = append(c.changes, api.FieldChange{Field: "priority", From: fmt.Sprint(c.old.Priority), To: fmt.Sprint(c.priority)})
+		}
+		if c.inflight != c.old.MaxInflight {
+			c.changes = append(c.changes, api.FieldChange{Field: "maxInflight", From: fmt.Sprint(c.old.MaxInflight), To: fmt.Sprint(c.inflight)})
 		}
 	}
 	if c.newRev != nil {
@@ -294,7 +304,7 @@ func commit(ctx context.Context, tx pgx.Tx, c *change, expect int64) error {
 		return err
 	}
 	if c.old == nil {
-		tag, err := tx.Exec(ctx, `INSERT INTO deployments (name, replicas, revision, allow_downtime, kind, priority, warm_standby, project, vision) VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, name, c.want, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.in.Project, c.vision)
+		tag, err := tx.Exec(ctx, `INSERT INTO deployments (name, replicas, revision, allow_downtime, kind, priority, warm_standby, project, vision, max_inflight) VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, name, c.want, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.in.Project, c.vision, c.inflight)
 		if err != nil {
 			return err
 		}
@@ -317,7 +327,7 @@ func commit(ctx context.Context, tx pgx.Tx, c *change, expect int64) error {
 		} else {
 			c.kind, c.vision = c.old.Kind, c.old.Vision
 		}
-		tag, err := tx.Exec(ctx, `UPDATE deployments SET version=version+1, replicas=$3, revision=$4, allow_downtime=$5, kind=$6, priority=$7, warm_standby=$8, vision=$9, updated_at=now() WHERE name=$1 AND version=$2 AND NOT deleting`, name, c.old.Version, c.want, rev, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.vision)
+		tag, err := tx.Exec(ctx, `UPDATE deployments SET version=version+1, replicas=$3, revision=$4, allow_downtime=$5, kind=$6, priority=$7, warm_standby=$8, vision=$9, max_inflight=$10, updated_at=now() WHERE name=$1 AND version=$2 AND NOT deleting`, name, c.old.Version, c.want, rev, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.vision, c.inflight)
 		if err != nil {
 			return err
 		}
@@ -342,7 +352,7 @@ func (s *Server) announce(ctx context.Context, c *change) {
 		s.emit(ctx, api.LevelInfo, obj, "Created", fmt.Sprintf("创建了部署，%d 个副本", c.want))
 	case c.newRev != nil:
 		s.emit(ctx, api.LevelInfo, obj, "Updated", fmt.Sprintf("更新到修订 %d：%s", c.newRev.Number, changeSummary(c.changes)))
-	case c.priority != c.old.Priority || c.warm != c.old.Warm:
+	case c.priority != c.old.Priority || c.warm != c.old.Warm || c.inflight != c.old.MaxInflight:
 		s.emit(ctx, api.LevelInfo, obj, "Updated", changeSummary(c.changes))
 	case c.want != c.old.Want:
 		s.emit(ctx, api.LevelInfo, obj, "Scaled", fmt.Sprintf("副本数从 %d 改为 %d", c.old.Want, c.want))
@@ -553,7 +563,7 @@ func (s *Server) deploymentView(ctx context.Context, name string) (api.Deploymen
 
 func (s *Server) depView(d *Deployment, reps []*Replica, by usedBy) api.Deployment {
 	out := api.Deployment{Name: d.Name, Project: d.Project, Version: d.Version, Replicas: d.Want, Revision: d.Revision, Color: d.Color, Kind: d.Kind, Vision: d.Vision,
-		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
+		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, MaxInflight: d.MaxInflight, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
 		Services: by.services, FallbackFor: by.fallback, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if v := d.Revisions[d.Revision]; v != nil {
 		out.Spec = v.Input

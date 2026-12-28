@@ -55,7 +55,7 @@ func (x *exchange) pickSession(tried map[string]bool) (*lease, *apiError) {
 	for {
 		skip := maps.Clone(tried)
 		maps.Copy(skip, full)
-		l, e := x.pick(skip, 0)
+		l, e := x.pick(x.r.Context(), skip, 0)
 		if e != nil {
 			if len(full) > 0 {
 				e = sessionsFull("服务 " + x.service)

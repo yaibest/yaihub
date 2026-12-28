@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -53,6 +54,16 @@ type client struct {
 	http  *http.Client
 }
 
+// setAside 占一个系统不会随手分给别人的端口：先放掉、过一会儿再监听，中间不会被测试里的连接拿走。
+func setAside() (ln net.Listener, err error) {
+	for range 100 {
+		if ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", 12000+rand.N(8000))); err == nil {
+			break
+		}
+	}
+	return ln, err
+}
+
 func newCluster(t testing.TB, edit func(*Config)) *cluster {
 	t.Helper()
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -64,7 +75,7 @@ func newCluster(t testing.TB, edit func(*Config)) *cluster {
 		t.Fatal(err)
 	}
 	c := &cluster{t: t, dir: t.TempDir(), addr: ln.Addr().String()}
-	gln, err := net.Listen("tcp", "127.0.0.1:0")
+	gln, err := setAside()
 	if err != nil {
 		t.Fatal(err)
 	}

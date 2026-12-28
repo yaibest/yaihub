@@ -3,11 +3,12 @@
 import { useState } from 'react'
 import { api } from '../api/client.ts'
 import { useQuery } from '../api/query.ts'
-import type { Deployment, DeploymentCapacity } from '../api/types.ts'
+import type { Deployment, DeploymentCapacity, InflightAdvice } from '../api/types.ts'
 import { num } from '../lib/format.ts'
 import { href } from '../lib/router.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
-import { Ago, Callout, Empty, Load, Note, Panel } from '../ui/basic.tsx'
+import { Ago, Btn, Callout, Empty, Load, Note, Panel } from '../ui/basic.tsx'
+import { act } from '../ui/dialog.tsx'
 import { Field, Input, Select } from '../ui/form.tsx'
 import { LineChart, toPoints } from '../ui/chart.tsx'
 import { headroomText } from '../ui/deployments.tsx'
@@ -21,7 +22,36 @@ const UNITS = { tokens: 'token/秒', requests: '请求/秒' } as const
 const LINES: Record<string, string> = { load: '当前负载', capacity: '安全容量' }
 
 export function CapacityTab({ d }: { d: Deployment }) {
-  return d.kind === 'image' ? <Panel><Empty>图片生成还不能压测和自动调优，所以没有容量数据。处理得快不快，看“指标”里的请求数和延迟。</Empty></Panel> : <Capacity d={d} />
+  if (d.kind !== 'image') return <Capacity d={d} />
+  return (
+    <>
+      <Panel><Empty>图片生成还不能压测和自动调优，所以没有容量数据。处理得快不快，看“指标”里的请求数和延迟。</Empty></Panel>
+      <InflightPanel key={d.maxInflight} d={d} />
+    </>
+  )
+}
+
+/** 过载保护：每个副本同时处理几个请求。建议值来自容量档案，点一下填进来，保存了才生效。 */
+function InflightPanel({ d, advice }: { d: Deployment; advice?: InflightAdvice | null }) {
+  const [value, setValue] = useState(d.maxInflight ? String(d.maxInflight) : '')
+  const next = Math.max(0, Math.floor(Number(value) || 0))
+  const save = () => act(
+    () => api('put', '/deployments/{name}', { path: { name: d.name }, body: { name: d.name, version: d.version, spec: d.spec, allowDowntime: d.allowDowntime, maxInflight: next } }),
+    next ? `每个副本同时处理 ${num(next)} 个请求，几秒内生效` : '已改为不限，几秒内生效',
+  )
+  const from = advice && <a href={href('bench', advice.benchmarkId)}><Ago at={advice.measuredAt} />的压测</a>
+  return (
+    <Panel title="过载保护" note="改了不产生新修订，不重启副本">
+      <Field label="每个副本同时处理几个请求" hint="超过的在网关排队；排不下，或等得太久，马上告诉调用方现在忙，已经在处理的不会跟着变慢。最多排几个、排多久，在服务里设。">
+        <div className="row"><Input type="number" min={0} className="w-36" value={value} placeholder="不限" onChange={(e) => setValue(e.target.value)} /><Btn kind="primary" need="deployment.write" disabled={next === (d.maxInflight ?? 0)} onClick={save}>保存</Btn></div>
+      </Field>
+      {advice && advice.value > 0 && (
+        <div className="row mt"><span className="small">建议 {num(advice.value)} 个：{from}里，超过它就达不到延迟目标。</span>{advice.value !== next && <Btn small need="deployment.write" onClick={() => setValue(String(advice.value))}>填入建议值</Btn>}</div>
+      )}
+      {advice && advice.value === 0 && <p className="hint">没有建议值。{from}没有压到上限，{advice.message?.replace(/^.*?，/, '')}</p>}
+      {!advice && d.kind !== 'image' && <p className="hint">压测一次，就能给出建议值。</p>}
+    </Panel>
+  )
 }
 
 function Capacity({ d }: { d: Deployment }) {
@@ -58,6 +88,7 @@ function Capacity({ d }: { d: Deployment }) {
                 </>
               ) : <p className="hint">有了容量档案才能给出建议。</p>}
             </Panel>
+            <InflightPanel key={d.maxInflight} d={d} advice={c.maxInflight} />
             <Panel title="容量档案" note="绑定在一组具体配置上；配置变了就过期">
               {c.profiles.length === 0 ? <Empty>还没有容量档案</Empty> : (
                 <div className="data-table"><table>

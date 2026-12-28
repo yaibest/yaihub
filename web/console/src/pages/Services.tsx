@@ -79,7 +79,7 @@ export function ServicesPage() {
                     {s.spec.fallback && s.spec.fallback.length > 0 && <div className="small">备用：{s.spec.fallback.map((t, i) => <span key={targetKey(t.deployment, t.adapter)} className="nowrap">{i > 0 && '、'}<a href={href('deployments', t.deployment)}>{t.deployment}</a>{t.adapter && ` · ${t.adapter}`}</span>)}</div>}
                     <div className="small muted">负载均衡：{ROUTING[s.spec.routing ?? 'least_inflight'] ?? s.balancing}</div>
                   </td>}
-                  <td><Status info={SERVICE_STATUS[s.state]} />{platform && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}{s.usingFallback && <div className="small">{s.usingFallback.busy ? '忙不过来，多出来的转给' : '正在用'}备用目标 <a className="nowrap" href={href('deployments', s.usingFallback.target)}>{s.usingFallback.target}</a>，<Ago at={s.usingFallback.since} />开始</div>}</td>
+                  <td><Status info={SERVICE_STATUS[s.state]} />{platform && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}{s.usingFallback && <div className="small">{s.usingFallback.busy ? '忙不过来，多出来的转给' : '正在用'}备用目标 <a className="nowrap" href={href('deployments', s.usingFallback.target)}>{s.usingFallback.target}</a>，<Ago at={s.usingFallback.since} />开始</div>}{s.overloadedSince && <div className="small">忙不过来，<Ago at={s.overloadedSince} />开始拒绝请求</div>}</td>
                   {platform && <><td className="num">{num(s.requestsPerMinute, 1)}</td><td className="num">{s.ttftP95 === undefined ? '—' : `${num(s.ttftP95)} ms`}</td></>}
                   <td className="actions">
                     <RowMenu name={s.name}>
@@ -155,6 +155,8 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
   const project = picked ?? fallback
   const [stream, setStream] = useState(service?.spec.streamIdleTimeout ?? '')
   const [timeout, setTimeoutText] = useState(service?.spec.requestTimeout ?? '')
+  const [queue, setQueue] = useState(String(service?.spec.maxQueue ?? ''))
+  const [wait, setWait] = useState(service?.spec.queueTimeout ?? '')
   const editable = useCan('service.write')
   // 服务只能指向本项目的部署；已在分流里但已被删除的也要列出来，方便移除
   const targets = new Map<string, { deployment: string; adapter?: string }>()
@@ -184,6 +186,8 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
         routing,
         streamIdleTimeout: stream.trim() || undefined,
         requestTimeout: timeout.trim() || undefined,
+        maxQueue: queue.trim() === '' ? undefined : Math.max(0, Math.floor(Number(queue) || 0)),
+        queueTimeout: wait.trim() || undefined,
       },
     }
     const ok = await act(
@@ -227,8 +231,11 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
       <Field label="负载均衡" hint={routing === 'least_load' ? '按引擎的排队数和还没处理的 token 数选，适合长短请求混在一起的对话服务。' : '选正在处理的请求最少的副本。'}>
         <Select value={routing} onChange={(e) => setRouting(e.target.value as typeof routing)}><option value="least_inflight">{ROUTING.least_inflight}</option><option value="least_load">{ROUTING.least_load}</option></Select>
       </Field>
-      <details className="mt"><summary>超时</summary>
+      <details className="mt" open={Boolean(queue || wait || stream || timeout)}><summary>排队和超时</summary>
+        <p className="hint">部署设了“每个副本同时处理几个请求”才会排队。排不上的先去备用目标，没有就马上返回现在忙。</p>
         <div className="grid2">
+          <Field label="最多几个在排队" hint="0 表示不排队。"><Input type="number" min={0} value={queue} onChange={(e) => setQueue(e.target.value)} placeholder="和能同时处理的一样多" /></Field>
+          <Field label="最多排多久"><Input value={wait} onChange={(e) => setWait(e.target.value)} placeholder="10s" /></Field>
           <Field label="流式空闲超时"><Input value={stream} onChange={(e) => setStream(e.target.value)} placeholder="5m" /></Field>
           <Field label="请求总超时"><Input value={timeout} onChange={(e) => setTimeoutText(e.target.value)} placeholder="30m" /></Field>
         </div>

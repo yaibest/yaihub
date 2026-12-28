@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,7 @@ const (
 	codeClientClosed = "client_closed"
 	codeReplica      = "replica_error" // 引擎返回的错误，原样转给调用方
 	codeDisconnected = "replica_disconnected"
+	codeOverloaded   = "overloaded" // 副本都满了，也排不上队
 )
 
 // apiError 是返回给调用方的错误，格式与 OpenAI 一致。
@@ -202,6 +204,7 @@ type Proxy struct {
 
 	limits   *limiter
 	fallback *fallbackBook
+	overload *overloadBook
 	quotas   *quotaBook
 	sessions *sessionBook
 	voices   *voiceBook
@@ -211,7 +214,7 @@ const routingLeastLoad = "least_load"
 
 // NewProxy 新建处理器。spoolDir 存放上传中的大文件，record 接收用量记录。
 func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
-	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), fallback: newFallbackBook(), quotas: newQuotaBook(""), sessions: newSessionBook(), meters: newMeters()}
+	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), fallback: newFallbackBook(), overload: &overloadBook{last: map[string]time.Time{}}, quotas: newQuotaBook(""), sessions: newSessionBook(), meters: newMeters()}
 	// 副本所在的机器突然断网时，对端不会关闭连接。空闲 5 秒后每 3 秒探测一次，3 次没有回应就断开，
 	// 调用方在 15 秒左右收到错误，而不是一直等到超时。
 	d := &net.Dialer{Timeout: dialTimeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 3 * time.Second, Count: 3}, Control: limitUnacked}
@@ -223,16 +226,17 @@ func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
 		IdleConnTimeout: 4 * time.Second,
 	}
 	p.voices = newVoiceBook(p.transport)
+	p.bal.limits, p.limits.relaxed = p.limits, p.bal.recheck
 	p.cfg.Store(newConfig(&pb.GatewaySnapshot{}))
 	return p
 }
 
 // Apply 换上新的快照。
 func (p *Proxy) Apply(s *pb.GatewaySnapshot) {
-	p.bal.update(s.Deployments)
+	c, deployments := newConfig(s), map[string]bool{}
+	p.bal.update(s.Deployments, c.fleet)
 	p.sessions.update(s.Deployments)
 	p.quotas.setUnits(s.TimeZone, s.Currency)
-	c, deployments := newConfig(s), map[string]bool{}
 	for _, d := range s.Deployments {
 		deployments[d.Name] = true
 	}
@@ -506,10 +510,12 @@ type exchange struct {
 	model    string // 请求里写的服务名
 	service  string
 	targets  []target
-	fallback []target // 备用目标，按顺序
-	tier     int      // 现在用的是第几个备用目标，0 是还在用 targets
-	tries    int      // 在这一层试过几个副本
-	busy     bool     // 用备用目标是因为接不下，不是坏了
+	fallback []target      // 备用目标，按顺序
+	tier     int           // 现在用的是第几个备用目标，0 是还在用 targets
+	tries    int           // 在这一层试过几个副本
+	busy     bool          // 用备用目标是因为接不下，不是坏了
+	queued   time.Duration // 已经排了多久
+	dog      *watchdog
 	idle     time.Duration
 	total    time.Duration
 
@@ -717,8 +723,51 @@ func (x *exchange) pin(model, replica string) *apiError {
 	return nil
 }
 
+// acquire 选一个副本，都满了就排队。备用目标不排队：排不上才去的它。
+func (x *exchange) acquire(ctx context.Context, c choice) (*lease, error) {
+	if !c.ordinary() {
+		return x.p.bal.pick(c)
+	}
+	w := waiter{choice: c, service: x.service, key: x.who.id, priority: max(-1, min(1, x.who.key.GetPriority()))}
+	left := shareWait
+	if x.tier == 0 {
+		s := x.cfg.services[x.service]
+		if w.most = int64(s.GetMaxQueue()); s != nil && s.MaxQueue == nil {
+			w.most = x.p.bal.most(x.targets)
+		}
+		w.front = x.attempts > 0 // 轮到过，只是那个副本不行
+		left = cmp.Or(time.Duration(s.GetQueueTimeoutMs())*time.Millisecond, defaultQueueTimeout) - x.queued
+	}
+	var since time.Time
+	l, err := x.p.bal.acquire(ctx, w, time.Now().Add(left), func() {
+		since = time.Now()
+		x.enter(stageQueue)
+		x.dog.hold(left)
+	})
+	if !since.IsZero() {
+		x.dog.hold(0)
+		if x.tier == 0 {
+			x.queued += time.Since(since)
+		}
+	}
+	return l, err
+}
+
+// overloaded 是忙不过来时的回答。
+func (x *exchange) overloaded() *apiError {
+	x.p.overload.use(x.service, x.p.now())
+	why := "副本都在处理上限那么多的请求，排队的也满了"
+	if x.queued > 0 {
+		why = fmt.Sprintf("排了 %.3g 秒还没有轮到", max(x.queued.Seconds(), 0.1))
+	} else if s := x.cfg.services[x.service]; s != nil && s.MaxQueue != nil && *s.MaxQueue == 0 {
+		why = "副本都在处理上限那么多的请求，这个服务设成了不排队"
+	}
+	return &apiError{status: http.StatusServiceUnavailable, typ: "server_error", code: codeOverloaded, retryAfter: "5",
+		text: fmt.Sprintf("服务 %s 现在忙不过来：%s。请稍后重试，或让管理员增加副本", x.service, why)}
+}
+
 // pick 选一个副本。分流的目标都用不了时，依次换到备用目标；换过去就不再回头。tried 是已经试过的。
-func (x *exchange) pick(tried map[string]bool, estimate int64) (*lease, *apiError) {
+func (x *exchange) pick(ctx context.Context, tried map[string]bool, estimate int64) (*lease, *apiError) {
 	c := choice{path: x.r.URL.Path, tried: tried, estimate: estimate, byLoad: x.byLoad}
 	switch {
 	case x.benchmark != "":
@@ -740,18 +789,21 @@ func (x *exchange) pick(tried map[string]bool, estimate int64) (*lease, *apiErro
 		failed := errNoReplica
 		if x.tries <= maxRetries {
 			var l *lease
-			if l, failed = x.p.bal.pick(c); failed == nil {
+			if l, failed = x.acquire(ctx, c); failed == nil {
 				return l, nil
 			}
+			if ctx.Err() != nil {
+				return nil, &apiError{status: statusClientClosed, typ: "server_error", code: codeClientClosed, text: "调用方已断开"}
+			}
 		}
-		if err == nil {
+		if err == nil || errors.Is(failed, errBusy) {
 			err = failed
 		}
 		// 分流的目标还好好的，只是不支持这个接口，那是请求写错了，不转。
 		if c.only != "" || x.tier == len(x.fallback) || x.tier == 0 && errors.Is(failed, errNoPath) {
 			break
 		}
-		x.busy = x.busy || errors.Is(failed, errFull)
+		x.busy = x.busy || errors.Is(failed, errFull) || errors.Is(failed, errBusy)
 		x.tier, x.tries = x.tier+1, 0
 	}
 	what := "服务 " + x.service
@@ -763,6 +815,8 @@ func (x *exchange) pick(tried map[string]bool, estimate int64) (*lease, *apiErro
 		return nil, &apiError{status: http.StatusNotFound, typ: "invalid_request_error", code: "endpoint_not_supported", text: fmt.Sprintf("%s 不支持接口 %s。请换用支持它的服务，或在引擎版本的 endpoints 里声明这个接口", what, x.r.URL.Path)}
 	case errors.Is(err, errFull):
 		return nil, sessionsFull(what)
+	case errors.Is(err, errBusy):
+		return nil, x.overloaded()
 	case x.sticky != "" && !x.serves(x.sticky):
 		return nil, previousNotFound()
 	}
@@ -846,9 +900,12 @@ func (d *watchdog) toStream() {
 	d.timer.Reset(d.gap)
 }
 
-func (d *watchdog) tick() {
-	if d.idle.Load() {
-		d.timer.Reset(d.gap)
+func (d *watchdog) tick() { d.hold(0) }
+
+// hold 重新开始计时，并多给一段时间。排队不算“没有新内容”，但要算进总时长。
+func (d *watchdog) hold(more time.Duration) {
+	if d != nil && d.idle.Load() {
+		d.timer.Reset(d.gap + more)
 	}
 }
 
@@ -905,12 +962,19 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 	ctx, cancel := context.WithCancelCause(x.r.Context())
 	defer cancel(nil)
 	dog := x.watch(cancel, pl.stream)
+	x.dog = dog
 	defer dog.timer.Stop()
 
 	x.enter(stagePick)
 	tried := map[string]bool{}
-	l, e := x.pick(tried, pl.estimate)
-	if e != nil {
+	l, e := x.pick(ctx, tried, pl.estimate)
+	switch {
+	case ctx.Err() != nil:
+		if l != nil {
+			l.release()
+		}
+		return x.aborted(context.Cause(ctx)), tokens{}
+	case e != nil:
 		return x.reject(e), tokens{}
 	}
 	defer func() { l.release() }()
@@ -946,7 +1010,7 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 			l.fail()
 			slog.Warn("转发失败，已暂时摘除副本", "request", x.id, "deployment", l.deployment, "replica", l.index, "address", l.addr, "sent", sent, "error", err)
 			if !sent {
-				if n, _ := x.pick(tried, pl.estimate); n != nil {
+				if n := x.again(ctx, tried, pl.estimate); n != nil {
 					l.release()
 					l = n
 					continue
@@ -961,7 +1025,7 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 			l.fail()
 			slog.Warn("副本返回错误，已暂时摘除", "request", x.id, "deployment", l.deployment, "replica", l.index, "status", resp.StatusCode)
 			if resp.StatusCode == http.StatusServiceUnavailable {
-				if n, _ := x.pick(tried, pl.estimate); n != nil {
+				if n := x.again(ctx, tried, pl.estimate); n != nil {
 					_ = resp.Body.Close()
 					l.release()
 					l = n
@@ -981,6 +1045,14 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 		}
 		return resp.StatusCode, tk
 	}
+}
+
+// again 在一个副本不行之后再选一个，没有时返回空。
+func (x *exchange) again(ctx context.Context, tried map[string]bool, estimate int64) *lease {
+	at := x.steps.at
+	l, _ := x.pick(ctx, tried, estimate)
+	x.enter(at)
+	return l
 }
 
 // reject 返回一个错误，并记下错误代码。
@@ -1164,13 +1236,14 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 		x.code = codeReplica
 	}
 	project, person := x.owner()
+	rejected := x.code == codeOverloaded
 	if wire.Failed(int32(status)) { //nolint:gosec // HTTP 状态码
 		tk = tokens{} // 没有成功的不算用量
 	}
 	rec := &pb.RequestRecord{
 		Project: project, Person: person,
 		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out, CachedTokens: tk.cached, ReasoningTokens: tk.reasoning, Images: x.images,
-		Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码
+		Rejected: rejected, Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码
 	}
 	rec.EndUser, rec.ByEndUser = x.endUser()
 	rec.Cost = wire.Cost(x.price(), rec)
