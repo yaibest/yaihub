@@ -360,7 +360,9 @@ func TestAutoscaleLive(t *testing.T) { // 2-M4
 	c := newCluster(t, func(c *Config) { c.AdvertiseURL, c.ScaleMinute = "https://127.0.0.1:1", time.Second })
 	c.fakeEngine()
 	a := c.admin
-	c.node(simnode.Config{Name: "gpu-01", Devices: 4, Engines: true, Engine: func(e *engine.Config) { e.TTFT, e.TokenInterval, e.Tokens = 10*time.Millisecond, 100*time.Millisecond, 450 }})
+	c.node(simnode.Config{Name: "gpu-01", Devices: 4, Engines: true, Engine: func(e *engine.Config) {
+		e.TTFT, e.TokenInterval, e.Tokens = 10*time.Millisecond, 100*time.Millisecond, 450
+	}})
 	sp := localSpec()
 	sp.DrainTimeout = ""
 	var d api.Deployment
@@ -415,7 +417,10 @@ func TestAutoscaleLive(t *testing.T) { // 2-M4
 	tun.cut()
 	close(stop)
 	short.Wait()
-	eventually(t, 10*time.Second, "说明有网关断开", func() bool { d := c.deployment("demo"); return d.Autoscaling != nil && strings.Contains(d.Autoscaling.Note, "断开") })
+	eventually(t, 10*time.Second, "说明有网关断开", func() bool {
+		d := c.deployment("demo")
+		return d.Autoscaling != nil && strings.Contains(d.Autoscaling.Note, "断开")
+	})
 	time.Sleep(18 * time.Second)
 	if d = c.deployment("demo"); d.Replicas != 3 {
 		t.Errorf("有网关断开时减到了 %d 个", d.Replicas)

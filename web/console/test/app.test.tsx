@@ -75,7 +75,7 @@ describe('失败诊断', () => {
     await user.click(button('把上下文降到 65536 并重试'))
     await waitFor(() => expect(writes()).toHaveLength(1))
     expect(writes()[0]).toMatchObject({
-      method: 'PUT', path: '/deployments/glm-5.3-flash', body: { version: 5, replicas: 2, spec: { args: ['--enable-prefix-caching', '--max-model-len=65536'] } },
+      method: 'PUT', path: '/deployments/glm-5.3-flash', body: { version: 5, spec: { args: ['--enable-prefix-caching', '--max-model-len=65536'] } },
     })
     await waitFor(() => expect(screen.queryByRole('heading', { name: /显存不足/ })).toBeNull())
     expect(screen.getByLabelText('启动阶段').children).toHaveLength(7)

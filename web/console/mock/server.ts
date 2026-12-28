@@ -596,7 +596,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
           if (state.deployments.some((d) => d.name === input.name)) throw new Fail(409, 'conflict', `部署 ${input.name} 已存在，请换一个名字。`)
           if (input.spec.resources?.memoryBudget && input.spec.engine !== 'vllm' && !input.confirmShared) throw new Fail(409, 'confirm_required', `引擎版本 ${input.spec.engine} ${input.spec.engineVersion} 无法限制显存，和其他副本共享一张卡有风险。`)
           const plan = preview(input)
-          const d: Deployment = { project: input.project ?? 'default', priority: input.priority ?? 0, warmStandby: input.warmStandby ?? 0, maxInflight: input.maxInflight ?? 0, name: input.name, version: 1, replicas: input.replicas ?? 1, ready: 0, revision: 1, state: plan.waiting ? 'waiting' : 'starting', message: plan.waiting, color: state.deployments.length + 1, kind: 'chat', spec: input.spec, services: [], createdAt: new Date().toISOString() }
+          const d: Deployment = { project: input.project ?? 'default', autoscale: input.autoscale?.max ? input.autoscale : undefined, priority: input.priority ?? 0, warmStandby: input.warmStandby ?? 0, maxInflight: input.maxInflight ?? 0, name: input.name, version: 1, replicas: input.replicas ?? (input.autoscale?.max ? input.autoscale.min : 1), ready: 0, revision: 1, state: plan.waiting ? 'waiting' : 'starting', message: plan.waiting, color: state.deployments.length + 1, kind: 'chat', spec: input.spec, services: [], createdAt: new Date().toISOString() }
           state.deployments.push(d)
           state.revisions[d.name] = [{ number: 1, spec: d.spec, image: d.spec.image ?? 'vllm@sha256:0000', createdAt: d.createdAt ?? '', createdBy: user.name }]
           plan.placements.forEach((p, i) => state.replicas.push({ id: `${d.name}-r${i + 1}`, deployment: d.name, index: i + 1, revision: 1, state: 'starting', members: [{ rank: 0, node: p.node, devices: [], deviceIndexes: p.devices, phase: 'prepare_model', progress: 0.18 }] }))
@@ -622,6 +622,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
         }
         if (sub === 'actions') {
           const input = await body<{ action: string; replicas?: number; revision?: number; allowDowntime?: boolean }>()
+          if (input.action === 'scale' && d.autoscale) throw new Fail(409, 'conflict', `部署 ${name} 打开了自动扩缩，副本数由平台调整。要改就改上下限，或先关掉它。`)
           if (input.action === 'scale') Object.assign(d, { replicas: input.replicas, state: input.replicas === 0 ? 'stopped' : d.state })
           if (input.action === 'rollback') revise(d, find(state.revisions[name] ?? [], (r) => r.number === input.revision, '这份修订').spec, user.name, input.allowDowntime)
           if (input.action === 'retry') revise(d, d.spec, user.name, true)
@@ -638,7 +639,10 @@ export function createMock(options: { delay?: number } = {}): Mock {
         if (method === 'PUT') {
           const input = await body<DeploymentInput>()
           sameVersion(d.version, input.version)
+          if (input.autoscale) d.autoscale = input.autoscale.max ? input.autoscale : undefined
+          if (!d.autoscale) d.autoscaling = undefined
           d.replicas = input.replicas ?? d.replicas
+          if (d.autoscale) d.replicas = Math.min(d.autoscale.max, Math.max(d.autoscale.min, d.replicas))
           d.maxInflight = input.maxInflight ?? d.maxInflight
           if (JSON.stringify(d.spec) !== JSON.stringify(input.spec)) revise(d, input.spec, user.name, input.allowDowntime)
           d.version++

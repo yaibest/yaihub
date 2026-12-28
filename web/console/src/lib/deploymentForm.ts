@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 部署表单和 DeploymentInput 之间的转换。
 import type { Adapter, Deployment, DeploymentInput, DeploymentSpec, ModelSource } from '../api/types.ts'
+import { AUTOSCALE_OFF, autoscaleForm, autoscaleInput, NO_AUTOSCALE, type AutoscaleForm } from './autoscale.ts'
 import { compact, fromLines, fromPairs, toLines, toPairs } from './text.ts'
 
 export interface DeploymentForm {
@@ -26,6 +27,8 @@ export interface DeploymentForm {
   memoryBudget: string
   memoryOverhead: string
   replicas: string
+  /** 打开以后不看 replicas。 */
+  autoscale: AutoscaleForm
   warmStandby: string
   priority: string
   deviceModel: string
@@ -55,7 +58,7 @@ export interface DeploymentForm {
 export const EMPTY_FORM: DeploymentForm = {
   project: '', name: '', source: 'huggingface', modelId: '', revision: '', tokenSecret: '', include: '', exclude: '',
   engine: '', engineVersion: '', image: '', tp: '1', pp: '1', dp: '1', ep: false, nodes: '', shared: false, memoryBudget: '', memoryOverhead: '',
-  replicas: '1', warmStandby: '0', priority: '0', deviceModel: '', selector: '', spreadLabel: '', groupLabel: '', maxSessions: '', maxInflight: '', adapters: [],
+  replicas: '1', autoscale: NO_AUTOSCALE, warmStandby: '0', priority: '0', deviceModel: '', selector: '', spreadLabel: '', groupLabel: '', maxSessions: '', maxInflight: '', adapters: [],
   args: '', env: '', envSecrets: '', pip: '', apt: '', pipIndex: '', cpus: '', memory: '', shmSize: '',
   startupTimeout: '', drainTimeout: '', stallTimeout: '', standbyCaches: '', trustRemoteCode: false, offline: false,
 }
@@ -63,7 +66,7 @@ export const EMPTY_FORM: DeploymentForm = {
 const text = (value: string | number | null | undefined) => (value === undefined || value === null ? '' : String(value))
 
 /** 已有的部署、推荐的配置都能填进表单。 */
-export type FormSource = Pick<DeploymentInput, 'name' | 'spec' | 'project' | 'replicas' | 'warmStandby' | 'priority' | 'maxInflight'>
+export type FormSource = Pick<DeploymentInput, 'name' | 'spec' | 'project' | 'replicas' | 'autoscale' | 'warmStandby' | 'priority' | 'maxInflight'>
 
 export function fromDeployment(d: FormSource): DeploymentForm {
   const { model, resources, placement, extras, ...spec } = d.spec
@@ -88,6 +91,7 @@ export function fromDeployment(d: FormSource): DeploymentForm {
     memoryBudget: text(resources?.memoryBudget),
     memoryOverhead: text(resources?.memoryOverhead),
     replicas: text(d.replicas ?? 1),
+    autoscale: autoscaleForm(d.autoscale),
     warmStandby: text(d.warmStandby ?? 0),
     priority: text(d.priority ?? 0),
     deviceModel: text(resources?.deviceModel),
@@ -169,11 +173,13 @@ export function toInput(f: DeploymentForm, base?: Pick<Deployment, 'spec'> & { v
     maxSessions: optional(f.maxSessions) || undefined,
     adapters: f.adapters.map((a) => compact(a)),
   })
-  const replicas = Math.max(0, Math.floor(Number(f.replicas) || 0))
+  const count = f.autoscale.on
+    ? { autoscale: autoscaleInput(f.autoscale) }
+    : { replicas: Math.max(0, Math.floor(Number(f.replicas) || 0)), ...(base?.version ? { autoscale: AUTOSCALE_OFF } : {}) }
   const warmStandby = Math.max(0, Math.floor(Number(f.warmStandby) || 0))
   const priority = Math.trunc(Number(f.priority) || 0)
   const maxInflight = Math.max(0, Math.floor(Number(f.maxInflight) || 0))
-  return { ...(f.project ? { project: f.project } : {}), name: f.name.trim(), replicas, warmStandby, priority, maxInflight, spec, ...(base?.version ? { version: base.version } : {}) }
+  return { ...(f.project ? { project: f.project } : {}), name: f.name.trim(), ...count, warmStandby, priority, maxInflight, spec, ...(base?.version ? { version: base.version } : {}) }
 }
 
 /** 由模型名得到默认的部署名。 */

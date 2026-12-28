@@ -152,7 +152,11 @@ export function createState(now = Date.now()): MockState {
     dep(1, 'qwen4-35b-a3b', 'chat', 'running', 2, 2, spec('Qwen/Qwen4-35B-A3B', 'sglang', 'v1.0.1', 2, ['--context-length=65536']), { services: ['qwen4', 'chat-default'], revision: 3, headroom: 12, priority: 10, maxInflight: 48, nearLimit: true, nearLimitReason: '排队请求持续大于 0 已超过 1 分钟；KV 缓存使用率 93%。' }),
     dep(2, 'glm-5.3-flash', 'chat', 'partial', 2, 1, spec('zai-org/GLM-5.3-Flash', 'vllm', 'v0.35.0', 4, ['--max-model-len=131072', '--enable-prefix-caching']), { revision: 2, fallbackFor: ['chat-default'] }),
     dep(3, 'qwen3.8-27b', 'chat', 'updating', 2, 2, { ...spec('Qwen/Qwen3.8-27B', 'vllm', 'v0.35.0', 1, ['--max-model-len=32768']), adapters: [{ name: 'finance', model: { source: 'huggingface', id: 'corp/qwen3.8-finance-lora' } }] }, { revision: 4, services: ['chat-default'], rollout: { from: 3, to: 4, updated: 1, total: 2 } }),
-    dep(4, 'qwen3-asr-1.7b', 'asr', 'running', 2, 2, spec('Qwen/Qwen3-ASR-1.7B', 'vllm', 'v0.35.0', 1), { services: ['asr'], headroom: 64, warmStandby: 1, warmReady: 1 }),
+    dep(4, 'qwen3-asr-1.7b', 'asr', 'running', 2, 2, spec('Qwen/Qwen3-ASR-1.7B', 'vllm', 'v0.35.0', 1), {
+      services: ['asr'], headroom: 64, warmStandby: 1, warmReady: 1,
+      autoscale: { min: 1, max: 4, perReplica: 16, schedules: [{ cron: '0 8 * * 1-5', min: 2 }, { cron: '0 20 * * *', min: 1 }] },
+      autoscaling: { min: 1, inflight: 13.4, queued: 0, needed: 2, perReplica: 11.2, basis: 'perReplica', nextAt: new Date(now + 9 * 3600_000).toISOString(), nextMin: 2 },
+    }),
     dep(5, 'qwen3-tts-1.7b', 'tts', 'running', 1, 1, { ...spec('Qwen/Qwen3-TTS-1.7B', 'vllm-omni', 'v0.12.0', 1), resources: { layout: { tp: 1 }, memoryBudget: '12Gi' }, maxSessions: 20 }, { services: ['tts'] }),
     dep(6, 'qwen3-embedding-8b', 'embedding', 'updating', 1, 1, spec('Qwen/Qwen3-Embedding-8B', 'vllm', 'v0.34.0', 1), { services: ['embed'], revision: 2, rollout: { from: 1, to: 2, updated: 0, total: 1, blocked: '只有 1 个副本，且没有空闲的卡放新副本。要继续，需要先停旧副本再起新副本，期间服务中断约 3 分钟。' } }),
     dep(7, 'deepseek-r1', 'chat', 'waiting', 1, 0, spec('deepseek-ai/DeepSeek-R1', 'vllm', 'v0.35.0', 8), { services: [], coldStartSeconds: undefined, message: '没有节点同时空闲 8 张卡：gpu-01 空闲 2 张，gpu-02 空闲 4 张，gpu-03 空闲 4 张。' }),
@@ -382,7 +386,7 @@ export function createState(now = Date.now()): MockState {
     }),
     events: ([
       [52, 'serious', 'node/gpu-05', 'NodeLost', '节点失联，网关已停止转发'], [120, 'info', 'deployment/qwen3.8-27b', 'RolloutStarted', '开始滚动更新：修订 3 → 4'], [420, 'critical', 'deployment/glm-5.3-flash', 'ReplicaFailed', '副本 #2 失败：显存不足'],
-      [900, 'warn', 'deployment/deepseek-r1', 'Waiting', '等待资源：没有节点同时空闲 8 张卡'], [1500, 'good', 'deployment/qwen4-35b-a3b', 'ReplicaReady', '副本 #2 运行中'], [3400, 'info', 'service/chat-default', 'ServiceUpdated', '分流 100/0 → 90/10'], [7200, 'critical', 'node/gpu-06', 'DeviceFaulty', '卡 2 故障：Xid 79'],
+      [900, 'warn', 'deployment/deepseek-r1', 'Waiting', '等待资源：没有节点同时空闲 8 张卡'], [1500, 'good', 'deployment/qwen4-35b-a3b', 'ReplicaReady', '副本 #2 运行中'], [2600, 'info', 'deployment/qwen3-asr-1.7b', 'AutoScaled', '正在处理 21 个，每个副本 11.2 个，由 1 个加到 2 个'], [3400, 'info', 'service/chat-default', 'ServiceUpdated', '分流 100/0 → 90/10'], [5200, 'info', 'deployment/qwen3-asr-1.7b', 'AutoScaled', '最近 15 分钟最多正在处理 7 个，每个副本 11.2 个，由 2 个减到 1 个'], [7200, 'critical', 'node/gpu-06', 'DeviceFaulty', '卡 2 故障：Xid 79'],
     ] as const).map(([ago, level, object, reason, message], i) => ({ id: 500 - i, time: at(ago), level, object, reason, message, actor: reason === 'ServiceUpdated' ? 'zhang' : undefined })),
   }
 }

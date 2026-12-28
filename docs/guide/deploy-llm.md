@@ -98,6 +98,22 @@ printf '%s' "$HF_TOKEN" | ./yaihub secret set hf-token --type token
 
 滚动更新先起新副本、就绪后再停旧副本。空闲卡不够时改为先停后起，会提前提示；只有一个副本时需要确认。
 
+## 让平台自己加减副本
+
+流量有高有低时，给一个上下限，平台看正在处理和排队的请求数来加减：
+
+```bash
+./yaihub deploy autoscale qwen4-35b --min 1 --max 4 --per-replica 32   # 每个副本适合同时处理 32 个
+./yaihub deploy autoscale qwen4-35b --schedule "0 8 * * 1-5=3" --schedule "0 20 * * *=1"   # 上班前先加好
+./yaihub deploy autoscale qwen4-35b                                    # 看现在的负载，和为什么没加
+```
+
+- 不够用时 1 分钟左右就加，但新副本要等模型加载完才能用。每天都有的高峰，用 `--schedule` 提前加。
+- 连续 15 分钟用不完才减，一次减 1 个，先等手上的请求做完。
+- 卡不够时加到放得下的个数，不影响别的部署。
+
+`--per-replica` 不写时，用 `deploy limit` 设的上限；也没有，就用压测的结果。规则见 [设计](../design/18-traffic.md#4-自动扩缩)。
+
 ## 用流水线发布
 
 把部署的 YAML 放进代码仓库，由发布流水线提交，不用任何人的账号。

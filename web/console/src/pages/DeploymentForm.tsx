@@ -9,6 +9,7 @@ import type { Adapter, Deployment, DeploymentInput, DeploymentPreview, Engine, L
 import { defaultName, EMPTY_FORM, formLayout, freeName, fromDeployment, NAME_RULE, toInput, type DeploymentForm } from '../lib/deploymentForm.ts'
 import { readDraft } from '../lib/draft.ts'
 import { bytes, kindLabel, sourceLabel } from '../lib/format.ts'
+import { autoscaleProblem, type AutoscaleForm } from '../lib/autoscale.ts'
 import { crossNodeHint, devicesPerReplica } from '../lib/layout.ts'
 import { deployHref, modelFrom } from '../lib/hub.ts'
 import { keyTitle, switchEngine } from '../lib/params.ts'
@@ -16,6 +17,7 @@ import { useCan } from '../lib/permissions.ts'
 import { go, href } from '../lib/router.ts'
 import { badPair, fromLines, toLines } from '../lib/text.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
+import { AUTOSCALE_MODES, AutoscaleFields } from '../ui/autoscale.tsx'
 import { Btn, Callout, Code, Empty, Load, Note, PageHead, Panel, Segmented, Spinner } from '../ui/basic.tsx'
 import { Check, Field, Input, Select, Textarea } from '../ui/form.tsx'
 import { act, saveDeployment } from '../ui/dialog.tsx'
@@ -117,6 +119,7 @@ function Editor({ engines, current, seed: initial, onReload }: { engines: readon
     value: form[key],
     onChange: (e: { target: { value: string } }) => set({ [key]: e.target.value }),
   })
+  const setAuto = (autoscale: AutoscaleForm) => set({ autoscale })
   const setArgs = (args: readonly string[]) => {
     setArgsTouched(true)
     set({ args: fromLines(args) })
@@ -153,7 +156,7 @@ function Editor({ engines, current, seed: initial, onReload }: { engines: readon
               ? '每个适配器都要填名字和仓库名。'
               : Math.abs(Number(form.priority) || 0) > 100
                 ? '优先级在 -100 到 100 之间。'
-                : undefined
+                : autoscaleProblem(form.autoscale)
 
   /** 换引擎时，表单里的参数换成新引擎的写法；换不过去的列出来。 */
   const pickEngine = async (next: Engine) => {
@@ -272,8 +275,13 @@ function Editor({ engines, current, seed: initial, onReload }: { engines: readon
             </div>
             {crossNode && <Note status={WARN}>{crossNode}</Note>}
             </>}
+            <div className="row mt">
+              <span className="small muted">副本数</span>
+              <Segmented label="怎么定副本数" value={form.autoscale.on ? 'auto' : 'fixed'} options={AUTOSCALE_MODES} onChange={(m) => setAuto({ ...form.autoscale, on: m === 'auto' })} />
+            </div>
+            {form.autoscale.on && <div className="inset"><AutoscaleFields value={form.autoscale} onChange={setAuto} maxInflight={Number(form.maxInflight) || undefined} coldStart={base?.coldStartSeconds} /></div>}
             <div className="grid2">
-              <Field label="副本数"><Input type="number" min={0} {...bind('replicas')} /></Field>
+              {!form.autoscale.on && <Field label="副本数"><Input type="number" min={0} {...bind('replicas')} /></Field>}
               <Field label="加速卡型号">
                 <Select {...bind('deviceModel')}>
                   <option value="">不限</option>
@@ -477,7 +485,7 @@ export function PreviewPanel({ input, editing, children }: { input: DeploymentIn
   const [shown, setShown] = useState<DeploymentPreview>()
   if (data && data !== shown) setShown(data)
   const stale = input !== settled || (!data && !error)
-  const replicas = settled?.replicas ?? 1
+  const replicas = settled?.autoscale?.max ? settled.autoscale.min : (settled?.replicas ?? 1)
   return (
     <Panel title="预计放置" actions={stale && input ? <Spinner /> : undefined}>
       {!input && !shown && <Empty>填好模型和引擎后，这里显示预计放在哪些节点</Empty>}
