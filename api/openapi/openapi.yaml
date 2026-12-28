@@ -562,6 +562,14 @@ components:
         spec: { $ref: '#/components/schemas/EngineVersionSpec' }
         createdAt: { type: string, format: date-time }
     EngineVersionInput: { type: object, required: [yaml], properties: { yaml: { type: string }, version: { type: integer, format: int64 } } }
+    EngineMembers:
+      type: object
+      additionalProperties: false
+      description: 只按数据并行拆到多台机器时，成员的参数
+      properties:
+        all: { type: array, items: { type: string } }
+        non_leader: { type: array, items: { type: string } }
+        serve_from: { type: string, enum: [leader, all] }
     EngineVersionSpec:
       type: object
       required: [engine, name, image]
@@ -578,7 +586,7 @@ components:
         requires: { type: object, additionalProperties: false, x-go-type-name: EngineRequires, properties: { cuda: { type: string }, compute_capabilities: { type: array, items: { type: string } } } }
         args: { type: array, items: { type: string } }
         layout_args: { type: object, additionalProperties: { type: string } }
-        multi_node: { type: object, additionalProperties: false, x-go-type-name: EngineMultiNode, properties: { all: { type: array, items: { type: string } }, non_leader: { type: array, items: { type: string } }, serve_from: { type: string, enum: [leader, all] } } }
+        multi_node: { type: object, additionalProperties: false, x-go-type-name: EngineMultiNode, properties: { all: { type: array, items: { type: string } }, non_leader: { type: array, items: { type: string } }, serve_from: { type: string, enum: [leader, all] }, dp: { $ref: '#/components/schemas/EngineMembers' } } }
         aliases: { type: object, additionalProperties: { type: array, items: { type: string } } }
         params: { type: array, items: { $ref: '#/components/schemas/EngineParam' }, description: 控制台参数表单的字段；不写就只有文本框 }
         remote_code_args: { type: array, items: { type: string }, description: 打开远程代码时追加的参数 }
@@ -690,6 +698,7 @@ components:
         features: { type: object, additionalProperties: { type: boolean }, description: 官方配方里和默认不同的功能，名字见 Recommendation.features }
         replicas: { type: integer, minimum: 1, description: 几个副本，不填是 1 }
         devices: { type: integer, minimum: 1, description: 每个副本几张卡；不填由平台按放不放得下决定 }
+        nodes: { type: integer, minimum: 1, description: 每个副本分到几台机器；不填时一台放不下才分 }
         useImage: { type: boolean, nullable: true, x-go-type: '*bool', description: 用不用官方（或命令里）写的镜像；不填按 Recommendation.image 里的默认 }
     RecommendOption:
       type: object
@@ -801,7 +810,7 @@ components:
         notes: { type: array, items: { type: string }, description: 没有带过来的，和需要确认的 }
     CatalogRefresh: { type: object, properties: { confirm: { type: string, description: 上一次返回的摘要；带上它才会生效 } } }
     CatalogRefreshResult: { type: object, required: [digest, changes, applied], properties: { digest: { type: string }, changes: { type: array, items: { type: string } }, applied: { type: boolean } } }
-    Layout: { type: object, additionalProperties: false, properties: { tp: { type: integer }, pp: { type: integer }, dp: { type: integer }, ep: { type: boolean } } }
+    Layout: { type: object, additionalProperties: false, properties: { tp: { type: integer }, pp: { type: integer }, dp: { type: integer }, ep: { type: boolean }, nodes: { type: integer, description: 固定拆到几台机器；不填时一台放不下才拆 } } }
     Resources:
       type: object
       additionalProperties: false

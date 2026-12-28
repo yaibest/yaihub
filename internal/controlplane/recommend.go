@@ -109,7 +109,8 @@ type group struct {
 }
 
 // across 找分在几台机器上的一组卡：每台张数相同、型号相同，总数最少；一台放不下时才用。
-func across(cards []card, heads, only int, perCard func(n int) int64) (best group) {
+// only、count 不为 0 时，只考虑正好这么多张、这么多台。
+func across(cards []card, heads, only, count int, perCard func(n int) int64) (best group) {
 	type key struct {
 		model  string
 		memory int64
@@ -126,6 +127,9 @@ func across(cards []card, heads, only int, perCard func(n int) int64) (best grou
 	}
 	for k, nodes := range free {
 		for m := 2; m <= len(nodes); m++ {
+			if count > 0 && m != count {
+				continue
+			}
 			counts := slices.Sorted(maps.Values(nodes))
 			most := counts[len(counts)-m] // 有 m 台机器至少空着这么多张
 			for per := 1; per <= most; per++ {
@@ -144,13 +148,15 @@ func across(cards []card, heads, only int, perCard func(n int) int64) (best grou
 
 // group 找放得下的一组整卡：先在一台机器里找，放不下再分到几台机器上。
 func (e *estimator) group(perCard func(n int) int64) group {
-	if n, m := groupOf(e.cards, e.hints.AttentionHeads, e.in.Devices, perCard); n > 0 {
-		return group{n, 1, m}
+	if e.in.Nodes <= 1 {
+		if n, m := groupOf(e.cards, e.hints.AttentionHeads, e.in.Devices, perCard); n > 0 {
+			return group{n, 1, m}
+		}
 	}
-	if e.ev.MultiNode == nil || !e.chat {
+	if e.ev.MultiNode == nil || !e.chat || e.in.Nodes == 1 {
 		return group{}
 	}
-	return across(e.cards, e.hints.AttentionHeads, e.in.Devices, perCard)
+	return across(e.cards, e.hints.AttentionHeads, e.in.Devices, e.in.Nodes, perCard)
 }
 
 // slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到整张卡的百分之一；
@@ -276,6 +282,8 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	switch {
 	case in.Model.Id == "":
 		return out, invalid("model 和 command 要写一个")
+	case in.Nodes < 0 || in.Nodes > 64 || in.Nodes > 1 && in.Devices > 0 && in.Devices%in.Nodes != 0:
+		return out, invalid("每个副本 %d 张卡，不能平均分到 %d 台机器", in.Devices, in.Nodes)
 	case in.Replicas < 0 || in.Replicas > 64 || in.Devices < 0 || in.Devices > 1024:
 		return out, invalid("副本数应在 1 到 64 之间，每个副本的卡数应在 1 到 1024 之间")
 	}
@@ -498,6 +506,9 @@ func (e *estimator) run(out *api.Recommendation) error {
 		return nil
 	}
 	plans := e.plans(limit)
+	if p, ok := e.pasted(limit); ok {
+		plans = append(slices.DeleteFunc(plans, func(p plan) bool { return p.tier == api.TierBalanced }), p)
+	}
 	if p, ok := e.official(); ok {
 		plans = append([]plan{p}, plans...)
 	}
@@ -527,6 +538,17 @@ func (e *estimator) shortage() string {
 	}
 	best := maxFree(e.cards)
 	low := min(leanContext, cmp.Or(e.hints.ContextLength, leanContext))
+	if m := e.in.Nodes; m > 1 {
+		switch {
+		case e.ev.MultiNode == nil:
+			return fmt.Sprintf("引擎版本 %s %s 没有声明 multi_node，不能跨节点", e.ev.Engine, e.ev.Name)
+		case !e.chat:
+			return "这类模型不大，不用分到几台机器上"
+		case e.in.Devices > 0:
+			return fmt.Sprintf("放不下：要 %d 台机器，每台 %d 张空闲的同型号卡，每张至少约 %s 显存，现在没有", m, e.in.Devices/m, gibUp(e.need(e.in.Devices, low, 1)))
+		}
+		return fmt.Sprintf("放不下：没有 %d 台机器空着同型号、加起来够用的卡", m)
+	}
 	if d := e.in.Devices; d > 1 {
 		msg := fmt.Sprintf("放不下：要 %d 张空闲的同型号卡，每张至少约 %s 显存，现在没有", d, gibUp(e.need(d, low, 1)))
 		if h := e.hints.AttentionHeads; h > 0 && h%d != 0 {
@@ -554,7 +576,7 @@ func (e *estimator) plans(limit int) []plan {
 	var out []plan
 	best := maxFree(e.cards)
 	free := int64(0) // 不能限制显存的引擎不推荐共享
-	if len(e.ev.MemoryBudgetArgs) > 0 && best.Device != nil && e.in.Devices <= 1 {
+	if len(e.ev.MemoryBudgetArgs) > 0 && best.Device != nil && e.in.Devices <= 1 && e.in.Nodes <= 1 {
 		free = min(best.free, int64(float64(best.Info.MemoryBytes)*wholeUse)) // 共享给的不会比整张卡能用的还多
 	}
 	round := func(n int64) int64 {
@@ -697,8 +719,12 @@ func (e *estimator) whole(tier api.RecommendOptionTier, title string, g group, c
 	p := plan{tier: tier, title: title, devices: g.devices, memory: use, context: context, concurrency: e.holds(g.devices, context, use)}
 	switch {
 	case g.nodes > 1:
-		p.layout = &catalog.Layout{TP: g.devices / g.nodes, PP: g.nodes, DP: 1}
-		p.reasons = append(p.reasons, fmt.Sprintf("一台机器放不下，分到 %d 台，每台 %d 张：机器内张量并行，机器之间流水线并行", g.nodes, g.devices/g.nodes))
+		p.layout = &catalog.Layout{TP: g.devices / g.nodes, PP: g.nodes, DP: 1, Nodes: e.in.Nodes}
+		why := "一台机器放不下"
+		if e.in.Nodes > 0 {
+			why = "按你选的"
+		}
+		p.reasons = append(p.reasons, fmt.Sprintf("%s，分到 %d 台，每台 %d 张：机器内张量并行，机器之间流水线并行", why, g.nodes, g.devices/g.nodes))
 	case g.devices > 1 && e.in.Devices > 0:
 		p.reasons = append(p.reasons, fmt.Sprintf("按你选的，用 %d 张同型号的空闲卡做张量并行", g.devices))
 	case g.devices > 1:
@@ -732,12 +758,12 @@ func (e *estimator) describe(out *api.Recommendation) {
 // official 是照官方原样的一档：卡的型号和张数正好和官方写的一样时才有。
 func (e *estimator) official() (plan, bool) {
 	rc := e.launch.theirs.exact
-	if rc == nil || rc.Nodes > 1 || len(rc.Argv) == 0 {
+	if rc == nil {
 		return plan{}, false
 	}
-	x := e.launch.official()
+	x, nodes, problem := e.launch.layoutOf(e.launch.theirs.args)
 	n := x.Devices()
-	if e.in.Devices > 0 && e.in.Devices != n {
+	if problem != "" || nodes == 1 && rc.Nodes > 1 || e.in.Devices > 0 && e.in.Devices != n || e.in.Nodes > 0 && e.in.Nodes != nodes {
 		return plan{}, false
 	}
 	var same []card
@@ -746,20 +772,14 @@ func (e *estimator) official() (plan, bool) {
 			same = append(same, c)
 		}
 	}
-	count := map[string]int{}
-	for _, c := range same {
-		if c.whole {
-			count[c.Node]++
-		}
-	}
-	if !slices.ContainsFunc(same, func(c card) bool { return count[c.Node] >= n }) {
+	if free(same, n/nodes) < nodes {
 		return plan{}, false
 	}
-	p := e.whole(api.TierOfficial, "官方", group{n, 1, same[0].Info.MemoryBytes}, 0)
+	p := e.whole(api.TierOfficial, "官方", group{n, nodes, same[0].Info.MemoryBytes}, 0)
 	p.model, p.layout = same[0].Info.Model, &x
 	p.context = e.hints.ContextLength
 	if args, _ := catalog.ParamArgs(e.ev, map[string]string{catalog.ParamContext: "1"}); len(args) > 0 {
-		_, gs := catalog.SplitArgs(rc.Argv)
+		_, gs := catalog.SplitArgs(rc.Words())
 		for _, g := range gs {
 			if v, err := strconv.Atoi(strings.Join(g.Vals, "")); err == nil && strings.HasPrefix(args[0], g.Flag+"=") {
 				p.context = v
@@ -767,8 +787,75 @@ func (e *estimator) official() (plan, bool) {
 		}
 	}
 	p.concurrency = e.holds(n, p.context, p.memory)
-	p.reasons = []string{fmt.Sprintf("和官方写的一样：%d 张 %s，数值全部照官方的", n, rc.Profile.Name)}
+	what := fmt.Sprintf("%d 张 %s", n, rc.Profile.Name)
+	if nodes > 1 {
+		what = fmt.Sprintf("%d 台机器，每台 %d 张 %s", nodes, n/nodes, rc.Profile.Name)
+	}
+	p.reasons = []string{"和官方写的一样：" + what + "，数值全部照官方的"}
+	if s := split(x, nodes); s != "" {
+		p.reasons = append(p.reasons, s)
+	}
 	return p, true
+}
+
+// free 数一数有几台机器空着至少 per 张卡。
+func free(cards []card, per int) int {
+	count := map[string]int{}
+	for _, c := range cards {
+		if c.whole {
+			count[c.Node]++
+		}
+	}
+	n := 0
+	for _, x := range count {
+		if x >= per {
+			n++
+		}
+	}
+	return n
+}
+
+// split 说明跨节点时怎么拆。
+func split(x catalog.Layout, nodes int) string {
+	switch {
+	case nodes <= 1:
+		return ""
+	case x.DP > 1:
+		return fmt.Sprintf("数据并行分到 %d 台机器，每台 %d 份，各自对外服务", nodes, x.DP/nodes)
+	}
+	return "机器内张量并行，机器之间流水线并行，对网络的要求低"
+}
+
+// pasted 是粘贴的命令写明跨节点时的一档：用户有这么多台机器，就按命令的布局来。
+func (e *estimator) pasted(limit int) (plan, bool) {
+	l := e.launch
+	if l.pasted == nil || e.in.Devices > 0 || e.in.Nodes > 0 {
+		return plan{}, false
+	}
+	x, nodes, _ := l.layoutOf(l.theirs.args)
+	n := x.Devices()
+	if nodes <= 1 || n%nodes != 0 {
+		return plan{}, false
+	}
+	models := map[string][]card{}
+	for _, c := range e.cards {
+		models[c.Info.Model] = append(models[c.Info.Model], c)
+	}
+	for _, m := range catalog.SortedKeys(models) {
+		same := models[m]
+		if free(same, n/nodes) < nodes || float64(e.need(n, min(leanContext, limit), 1)) > float64(same[0].Info.MemoryBytes)*wholeUse {
+			continue
+		}
+		context := limit
+		for context > leanContext && float64(e.need(n, context, 1)) > float64(same[0].Info.MemoryBytes)*wholeUse {
+			context = max(context/2, leanContext)
+		}
+		p := e.whole(api.TierBalanced, "均衡", group{n, nodes, same[0].Info.MemoryBytes}, context)
+		p.layout, p.model = &x, m
+		p.reasons = []string{fmt.Sprintf("按命令写的，用 %d 台机器，每台 %d 张", nodes, n/nodes), split(x, nodes)}
+		return p, true
+	}
+	return plan{}, false
 }
 
 // place 用真正的调度规则放一遍，放不下的不推荐。
@@ -778,7 +865,7 @@ func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 	case p.budget > 0:
 		spec.Resources = api.Resources{Layout: api.Layout{Tp: 1}, MemoryBudget: strconv.FormatFloat(math.Floor(float64(p.budget)/(1<<30)*10)/10, 'f', -1, 64) + "Gi"}
 	case p.layout != nil:
-		spec.Resources.Layout = api.Layout{Tp: p.layout.TP, Pp: p.layout.PP, Dp: p.layout.DP, Ep: p.layout.EP}
+		spec.Resources.Layout = api.Layout{Tp: p.layout.TP, Pp: p.layout.PP, Dp: p.layout.DP, Ep: p.layout.EP, Nodes: p.layout.Nodes}
 	default:
 		spec.Resources.Layout.Tp = p.devices
 	}

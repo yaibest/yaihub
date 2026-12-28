@@ -399,7 +399,7 @@ func (m *Imported) readArgs(words []string) error {
 		revision = set(ev.Import.Revision)
 	}
 	if ev.MultiNode != nil {
-		nodes = set(slices.Concat(ev.MultiNode.All, ev.MultiNode.NonLeader))
+		nodes = set(nodeArgs(ev.MultiNode))
 	}
 	layout := map[string]string{}
 	for k, a := range ev.LayoutArgs {

@@ -438,6 +438,24 @@ func (e DeviceLinkType) Valid() bool {
 	}
 }
 
+// Defines values for EngineMembersServeFrom.
+const (
+	EngineMembersServeFromAll    EngineMembersServeFrom = "all"
+	EngineMembersServeFromLeader EngineMembersServeFrom = "leader"
+)
+
+// Valid indicates whether the value is a known member of the EngineMembersServeFrom enum.
+func (e EngineMembersServeFrom) Valid() bool {
+	switch e {
+	case EngineMembersServeFromAll:
+		return true
+	case EngineMembersServeFromLeader:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EngineParamType.
 const (
 	ParamBool   EngineParamType = "bool"
@@ -470,16 +488,16 @@ func (e EngineParamType) Valid() bool {
 
 // Defines values for EngineVersionSpecMultiNodeServeFrom.
 const (
-	All    EngineVersionSpecMultiNodeServeFrom = "all"
-	Leader EngineVersionSpecMultiNodeServeFrom = "leader"
+	EngineVersionSpecMultiNodeServeFromAll    EngineVersionSpecMultiNodeServeFrom = "all"
+	EngineVersionSpecMultiNodeServeFromLeader EngineVersionSpecMultiNodeServeFrom = "leader"
 )
 
 // Valid indicates whether the value is a known member of the EngineVersionSpecMultiNodeServeFrom enum.
 func (e EngineVersionSpecMultiNodeServeFrom) Valid() bool {
 	switch e {
-	case All:
+	case EngineVersionSpecMultiNodeServeFromAll:
 		return true
-	case Leader:
+	case EngineVersionSpecMultiNodeServeFromLeader:
 		return true
 	default:
 		return false
@@ -1963,6 +1981,16 @@ type Engine struct {
 	Versions    []string `json:"versions"`
 }
 
+// EngineMembers 只按数据并行拆到多台机器时，成员的参数
+type EngineMembers struct {
+	All       []string               `json:"all,omitempty,omitzero"`
+	NonLeader []string               `json:"non_leader,omitempty,omitzero"`
+	ServeFrom EngineMembersServeFrom `json:"serve_from,omitempty,omitzero"`
+}
+
+// EngineMembersServeFrom defines model for EngineMembers.ServeFrom.
+type EngineMembersServeFrom string
+
 // EngineParam defines model for EngineParam.
 type EngineParam struct {
 	Flag string `json:"flag"`
@@ -2136,7 +2164,10 @@ type EngineVersionSpecMultiNodeServeFrom string
 
 // EngineMultiNode defines model for EngineVersionSpec.multi_node.
 type EngineMultiNode struct {
-	All       []string                            `json:"all,omitempty,omitzero"`
+	All []string `json:"all,omitempty,omitzero"`
+
+	// Dp 只按数据并行拆到多台机器时，成员的参数
+	Dp        EngineMembers                       `json:"dp,omitempty,omitzero"`
 	NonLeader []string                            `json:"non_leader,omitempty,omitzero"`
 	ServeFrom EngineVersionSpecMultiNodeServeFrom `json:"serve_from,omitempty,omitzero"`
 }
@@ -2526,8 +2557,11 @@ type LaunchSourceKind string
 type Layout struct {
 	Dp int  `json:"dp,omitempty,omitzero"`
 	Ep bool `json:"ep,omitempty,omitzero"`
-	Pp int  `json:"pp,omitempty,omitzero"`
-	Tp int  `json:"tp,omitempty,omitzero"`
+
+	// Nodes 固定拆到几台机器；不填时一台放不下才拆
+	Nodes int `json:"nodes,omitempty,omitzero"`
+	Pp    int `json:"pp,omitempty,omitzero"`
+	Tp    int `json:"tp,omitempty,omitzero"`
 }
 
 // LdapSettings defines model for LdapSettings.
@@ -3179,6 +3213,9 @@ type RecommendInput struct {
 	Features map[string]bool `json:"features,omitempty,omitzero"`
 	Model    ModelRef        `json:"model,omitempty,omitzero"`
 	Name     string          `json:"name,omitempty,omitzero"`
+
+	// Nodes 每个副本分到几台机器；不填时一台放不下才分
+	Nodes int `json:"nodes,omitempty,omitzero"`
 
 	// Preset 不填用 general
 	Preset  string `json:"preset,omitempty,omitzero"`

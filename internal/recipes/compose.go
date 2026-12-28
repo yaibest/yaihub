@@ -105,6 +105,9 @@ type Choice struct {
 // SingleNode 是官方对“一台机器、张量并行”的叫法。
 const SingleNode = "single_node_tp"
 
+// Disaggregated 是官方对“预填充和解码分离”的叫法。
+const Disaggregated = "pd_cluster"
+
 // Composed 是拼出来的启动方式，还没有并行布局。
 type Composed struct {
 	Model   string

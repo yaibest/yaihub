@@ -1917,6 +1917,13 @@ export interface components {
             /** Format: int64 */
             version?: number;
         };
+        /** @description 只按数据并行拆到多台机器时，成员的参数 */
+        EngineMembers: {
+            all?: string[];
+            non_leader?: string[];
+            /** @enum {string} */
+            serve_from?: "leader" | "all";
+        };
         EngineVersionSpec: {
             kind?: string;
             engine: string;
@@ -1940,6 +1947,7 @@ export interface components {
                 non_leader?: string[];
                 /** @enum {string} */
                 serve_from?: "leader" | "all";
+                dp?: components["schemas"]["EngineMembers"];
             };
             aliases?: {
                 [key: string]: string[];
@@ -2159,6 +2167,8 @@ export interface components {
             replicas?: number;
             /** @description 每个副本几张卡；不填由平台按放不放得下决定 */
             devices?: number;
+            /** @description 每个副本分到几台机器；不填时一台放不下才分 */
+            nodes?: number;
             /** @description 用不用官方（或命令里）写的镜像；不填按 Recommendation.image 里的默认 */
             useImage?: boolean | null;
         };
@@ -2322,6 +2332,8 @@ export interface components {
             pp?: number;
             dp?: number;
             ep?: boolean;
+            /** @description 固定拆到几台机器；不填时一台放不下才拆 */
+            nodes?: number;
         };
         Resources: {
             deviceModel?: string;

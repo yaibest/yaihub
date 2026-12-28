@@ -29,6 +29,7 @@ type Request struct {
 	// 跨节点：每个成员至少放下一个完整的张量并行组（TP 张卡），最多拆成 Groups 个成员。
 	TP, Groups  int
 	MultiNode   bool // 引擎版本声明了 multi_node
+	Nodes       int  // 固定拆到几台机器；0 表示一台放不下才拆
 	SpreadLabel string
 	GroupLabel  string
 
@@ -53,7 +54,7 @@ func NewRequest(rev *Revision) (Request, error) {
 	r := Request{
 		Deployment: rev.Deployment, Project: rev.Project, ModelID: rev.ModelID, Devices: l.Devices(), Vendors: rev.Engine.Devices,
 		Model: rev.Spec.Resources.DeviceModel, Selector: pl.NodeSelector,
-		TP: l.TP, Groups: l.PP * l.DP, MultiNode: rev.Engine.MultiNode != nil, SpreadLabel: pl.SpreadLabel, GroupLabel: pl.GroupLabel,
+		TP: l.TP, Groups: l.PP * l.DP, MultiNode: rev.Engine.MultiNode != nil, Nodes: l.Nodes, SpreadLabel: pl.SpreadLabel, GroupLabel: pl.GroupLabel,
 	}
 	if b := rev.Spec.Resources.MemoryBudget; b != "" {
 		if r.Budget, err = catalog.ParseSize(b); err != nil {
@@ -282,8 +283,11 @@ func place(w *World, req Request, u, now *usage) (*Placement, string) {
 		}
 		return out
 	}
-	single := fit(req.Devices)
 	var best *candidate
+	var single map[string][]*candidate
+	if req.Nodes <= 1 {
+		single = fit(req.Devices)
+	}
 	for _, model := range catalog.SortedKeys(single) {
 		for _, c := range single[model] {
 			if best == nil || better(c, best) {
@@ -296,11 +300,17 @@ func place(w *World, req Request, u, now *usage) (*Placement, string) {
 	}
 	wait := waiting{req: req, free: maxFree, total: maxTotal, why: why, held: held, outside: outside, nodes: len(w.Nodes)}
 	// 单台节点有足够的卡，只是现在不空：等它，不拆开，拆开会更慢。
-	if maxTotal >= req.Devices || req.Groups <= 1 || !req.MultiNode {
+	first, last := 2, req.Groups
+	if req.Nodes > 1 {
+		first, last = req.Nodes, req.Nodes
+	} else if maxTotal >= req.Devices || req.Groups <= 1 || req.Nodes == 1 {
 		return nil, wait.String()
 	}
-	for n := 2; n <= req.Groups; n++ {
-		if req.Groups%n != 0 {
+	if !req.MultiNode {
+		return nil, wait.String()
+	}
+	for n := first; n <= last; n++ {
+		if req.Nodes == 0 && req.Groups%n != 0 {
 			continue
 		}
 		per := req.Devices / n
@@ -329,7 +339,11 @@ func place(w *World, req Request, u, now *usage) (*Placement, string) {
 			wait.members, wait.per, wait.freeNodes = n, per, free
 			return nil, wait.String()
 		}
-		out := &Placement{Reasons: []string{fmt.Sprintf("单台节点放不下 %d 张卡，拆成 %d 个成员，每个 %d 张", req.Devices, n, per)}}
+		why := fmt.Sprintf("单台节点放不下 %d 张卡，拆成 %d 个成员，每个 %d 张", req.Devices, n, per)
+		if req.Nodes > 1 {
+			why = fmt.Sprintf("按你指定的，拆到 %d 台节点，每台 %d 张", n, per)
+		}
+		out := &Placement{Reasons: []string{why}}
 		if where != "" {
 			out.Reasons = append(out.Reasons, fmt.Sprintf("全部成员在同一个 %s（%s）里", req.GroupLabel, where))
 		} else if req.GroupLabel != "" {
@@ -611,6 +625,9 @@ func (w waiting) String() string {
 		what = " " + req.Model
 	}
 	need := fmt.Sprintf("需要 %d 张同节点、同型号的%s", req.Devices, what)
+	if req.Nodes > 1 {
+		need = fmt.Sprintf("需要 %d 台节点，每台 %d 张同型号的%s", req.Nodes, req.Devices/req.Nodes, what)
+	}
 	if req.Budget > 0 {
 		need = fmt.Sprintf("需要一张还剩 %s 显存预算的%s", gib(req.Budget), what)
 	}
@@ -638,6 +655,14 @@ func (w waiting) String() string {
 		return need + "，没有符合条件的节点" + suffix
 	case w.members > 0:
 		return fmt.Sprintf("需要 %d 台节点，每台 %d 张同型号的%s；当前只有 %d 台有这么多空闲%s", w.members, w.per, what, w.freeNodes, suffix)
+	case req.Nodes > 1 && !req.MultiNode:
+		return "所选引擎版本没有声明 multi_node，不能跨节点；请换一个引擎版本，或不指定机器数"
+	case req.Nodes > 1:
+		msg := need + "，符合条件的节点不够"
+		if len(w.mixed) > 0 {
+			msg = fmt.Sprintf("%s，但各节点的卡型号不同（%s），而同一副本的卡必须同型号", need, strings.Join(w.mixed, "、"))
+		}
+		return msg + suffix
 	case w.total < req.Devices:
 		msg := fmt.Sprintf("%s，单台节点最多只有 %d 张。", need, w.total)
 		switch {

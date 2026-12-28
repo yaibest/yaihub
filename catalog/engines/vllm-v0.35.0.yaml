@@ -25,6 +25,9 @@ multi_node:
   all: ["--nnodes={{nnodes}}", "--node-rank={{node_rank}}", "--master-addr={{master_addr}}", "--master-port={{dist_port}}"]
   non_leader: [--headless]
   serve_from: leader
+  dp:                       # 每台机器各跑几份，自己对外服务；只有 MoE 模型支持
+    all: ["--data-parallel-size-local={{local_dp}}", "--data-parallel-start-rank={{start_rank}}", "--data-parallel-address={{master_addr}}", "--data-parallel-rpc-port={{dist_port}}", --data-parallel-hybrid-lb]
+    serve_from: all
 aliases:
   --tensor-parallel-size: [-tp]
   --data-parallel-size: [-dp]

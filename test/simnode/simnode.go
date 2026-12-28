@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/node/launch"
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/pki"
@@ -538,8 +539,10 @@ func (n *Node) advance(x *Member, now time.Time) {
 // serves 判断成员是否对外提供接口，规则与节点代理相同。
 func serves(d *pb.DesiredMember) bool {
 	var ev api.EngineVersionSpec
+	var spec api.DeploymentSpec
 	_ = json.Unmarshal(d.EngineJson, &ev)
-	return d.Size <= 1 || d.Rank == 0 || ev.MultiNode == nil || ev.MultiNode.ServeFrom != "leader"
+	_ = json.Unmarshal(d.SpecJson, &spec)
+	return catalog.Serves(&ev, spec.Resources, int(d.Size), int(d.Rank))
 }
 
 func (n *Node) reports() (*pb.InventoryReport, *pb.CacheReport, *pb.StatusReport) {

@@ -52,7 +52,7 @@ func FlagKinds(ev *api.EngineVersionSpec) func(flag string) FlagKind {
 		add(FlagLayout, a)
 	}
 	if m := ev.MultiNode; m != nil {
-		add(FlagNodes, slices.Concat(m.All, m.NonLeader)...)
+		add(FlagNodes, nodeArgs(m)...)
 	}
 	for _, a := range ev.Args { // 没有占位符的是引擎固定要写的，用户可以改
 		if strings.Contains(a, "{{") {
@@ -69,6 +69,11 @@ func FlagKinds(ev *api.EngineVersionSpec) func(flag string) FlagKind {
 		}
 		return FlagOther
 	}
+}
+
+// nodeArgs 是跨节点时用到的全部参数。
+func nodeArgs(m *api.EngineMultiNode) []string {
+	return slices.Concat(m.All, m.NonLeader, m.Dp.All, m.Dp.NonLeader)
 }
 
 // OtherModel 找出参数里要另外下载的模型，没有时返回空。self 是正在部署的模型，写它自己不算。

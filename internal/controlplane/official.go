@@ -92,6 +92,9 @@ func (l *launchPlan) useOfficial(r *recipes.Recipe, profiles map[string]recipes.
 	for _, e := range mine.Env {
 		l.theirs.env[e.Name] = e.Value
 	}
+	if rc.Strategy == recipes.Disaggregated {
+		l.source.Problem = "官方推荐把预填充和解码分到两组机器上，平台还不支持；这里用一个副本跑完整个请求的方式"
+	}
 	argv := rc.Words()
 	if usable && len(argv) > 0 && strings.EqualFold(mine.Model, l.model) && r.VariantOf(official(argv)) == l.variant {
 		_, l.theirs.args = catalog.SplitArgs(argv)
@@ -471,16 +474,26 @@ func (l *launchPlan) layout(spec *api.DeploymentSpec, canon func(string) string)
 	return out
 }
 
-// official 是官方那条命令的并行布局。
-func (l *launchPlan) official() catalog.Layout {
-	out := catalog.Layout{TP: 1, PP: 1, DP: 1}
+// layoutOf 把一条命令里的并行布局换成平台的，nodes 是分到几台机器。换不了时 problem 说明原因。
+// 官方的跨节点命令要一台一台地执行，这里换算成一个副本的布局，见 docs/design/15-easy-deploy.md#和多卡副本多节点结合。
+func (l *launchPlan) layoutOf(args []catalog.Arg) (out catalog.Layout, nodes int, problem string) {
+	out, nodes = catalog.Layout{TP: 1, PP: 1, DP: 1}, 1
 	canon := catalog.Canon(l.ev.Aliases)
 	by := map[string]string{}
 	for k, tpl := range l.ev.LayoutArgs {
 		by[canon(catalog.FlagName(tpl))] = k
 	}
-	_, gs := catalog.SplitArgs(l.theirs.exact.Argv)
-	for _, g := range gs {
+	if m := l.ev.MultiNode; m != nil {
+		for _, a := range slices.Concat(m.All, m.Dp.All) {
+			for _, k := range []string{"nnodes", "local_dp"} {
+				if strings.Contains(a, "{{"+k+"}}") {
+					by[canon(catalog.FlagName(a))] = k
+				}
+			}
+		}
+	}
+	local := 0
+	for _, g := range args {
 		n, err := strconv.Atoi(strings.Join(g.Vals, ""))
 		switch k := by[canon(g.Flag)]; {
 		case k == "ep":
@@ -492,9 +505,25 @@ func (l *launchPlan) official() catalog.Layout {
 			out.PP = n
 		case k == "dp":
 			out.DP = n
+		case k == "nnodes":
+			nodes = n
+		case k == "local_dp":
+			local = n
 		}
 	}
-	return out
+	if local > 0 && out.DP > local && out.DP%local == 0 {
+		nodes = out.DP / local
+		out.Nodes = nodes // 每台几份是固定的，不能让一台机器全放下
+		return out, nodes, ""
+	}
+	if nodes == 1 || out.PP >= nodes {
+		return out, nodes, ""
+	}
+	if out.TP%nodes != 0 {
+		return out, nodes, "张量并行 " + strconv.Itoa(out.TP) + " 不能平均分到 " + strconv.Itoa(nodes) + " 台机器"
+	}
+	out.TP, out.PP = out.TP/nodes, out.PP*nodes
+	return out, nodes, ""
 }
 
 // view 把功能的状态换成接口的格式。

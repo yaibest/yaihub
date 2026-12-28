@@ -709,7 +709,7 @@ func (m *member) probeReady(ctx context.Context) bool {
 // serves 判断这个成员是否对外提供接口；多成员副本里只有部分成员提供。
 func (m *member) serves() bool {
 	d := m.desired()
-	return d.Size <= 1 || d.Rank == 0 || m.engine.MultiNode == nil || m.engine.MultiNode.ServeFrom != "leader"
+	return catalog.Serves(&m.engine, m.spec.Resources, int(d.Size), int(d.Rank))
 }
 
 // warmup 发一个小请求，确认引擎真的能推理。

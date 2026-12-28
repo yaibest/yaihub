@@ -759,6 +759,23 @@ func (p *Placement) view() (api.PlacementPreview, []*Member) {
 	return v, ms
 }
 
+// spread 提醒张量并行跨了机器：每一步都要通信，没有 RDMA 会很慢。
+func spread(w *World, at []api.PlacementPreview) string {
+	msg := "张量并行跨了机器，每一步都要在机器之间通信"
+	var slow []string
+	for _, p := range at[:min(len(at), 1)] {
+		for _, m := range p.Members {
+			if n := w.Nodes[m.Node]; n != nil && !slices.ContainsFunc(n.Inventory.Nics, func(c api.Nic) bool { return c.RdmaDevice != "" }) {
+				slow = append(slow, n.Name)
+			}
+		}
+	}
+	if len(slow) > 0 {
+		return msg + "；" + strings.Join(slow, "、") + " 没有 RDMA 网卡，会很慢。可以改成机器内张量并行、机器之间流水线并行"
+	}
+	return msg + "，要用 RDMA 网络"
+}
+
 // fill 假设依次放 want 个副本，返回放下了几个。each 看每一次的结果，返回假就停。会改 w.Replicas。
 func fill(w *World, req Request, name string, want int, each func(i int, p *Placement, wait string) bool) int {
 	for i := range want {
@@ -844,6 +861,9 @@ func (s *Server) PreviewDeployment(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(out.Placements) > 0 && len(out.Placements[0].Members) > 1 {
 			out.Hints = append(out.Hints, api.Hint{Level: api.LevelInfo, Message: fmt.Sprintf("副本由 %d 个成员组成，分布在不同节点。这里显示 0 号成员的命令，其余成员只有编号和角色参数不同", len(out.Placements[0].Members))})
+		}
+		if l.Nodes > 1 && l.Devices()/l.Nodes < l.TP {
+			out.Hints = append(out.Hints, api.Hint{Level: api.LevelWarn, Message: spread(world, out.Placements)})
 		}
 		if req.Budget > 0 {
 			out.Hints = append(out.Hints, api.Hint{Level: api.LevelInfo, Message: "共享一张卡没有硬隔离：同卡的副本超出显存预算时会互相影响。平台会告警，但不会强制停止"})

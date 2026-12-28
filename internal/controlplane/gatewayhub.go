@@ -413,9 +413,8 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 			if err := gatewayFeatures(x, d.Name, rev, r); err != nil {
 				return nil, err
 			}
-			all := rev.Engine.MultiNode != nil && rev.Engine.MultiNode.ServeFrom == "all"
 			for _, m := range r.Members {
-				if m.Address == "" || m.Port == 0 || (m.Rank > 0 && !all) {
+				if m.Address == "" || m.Port == 0 || !catalog.Serves(&rev.Engine, rev.Spec.Resources, len(r.Members), m.Rank) {
 					continue
 				}
 				key := ""

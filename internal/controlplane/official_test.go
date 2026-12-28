@@ -425,3 +425,107 @@ func TestRecommendFromOfficial(t *testing.T) { // 2-J3、2-J6
 		}
 	}
 }
+
+// 官方的跨节点命令换算成一个副本的布局：机器数、总卡数不变。
+func TestOfficialAcrossNodes(t *testing.T) { // 2-J5
+	snap, err := bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := builtinEngine(t, "vllm")
+	args := func(s string) []catalog.Arg { _, gs := catalog.SplitArgs(strings.Fields(s)); return gs }
+	l := newLaunchPlan(ev, "o/m")
+	for cmd, want := range map[string]string{
+		"--tensor-parallel-size 16 --nnodes 2 --node-rank 0": "{TP:8 PP:2 DP:1 EP:false Nodes:0} 2",
+		"-tp 32 -n 4": "{TP:8 PP:4 DP:1 EP:false Nodes:0} 4",
+		"--data-parallel-size 16 --data-parallel-size-local 8 --enable-expert-parallel": "{TP:1 PP:1 DP:16 EP:true Nodes:2} 2",
+		"--data-parallel-size 2 --data-parallel-size-local 1 --tensor-parallel-size 4":  "{TP:4 PP:1 DP:2 EP:false Nodes:2} 2",
+		"--tensor-parallel-size 8 --pipeline-parallel-size 2 --nnodes 2":                "{TP:8 PP:2 DP:1 EP:false Nodes:0} 2",
+		"--tensor-parallel-size 8":                            "{TP:8 PP:1 DP:1 EP:false Nodes:0} 1",
+		"--data-parallel-size 8 --data-parallel-size-local 8": "{TP:1 PP:1 DP:8 EP:false Nodes:0} 1",
+		"--tensor-parallel-size 3 --nnodes 2":                 "{TP:3 PP:1 DP:1 EP:false Nodes:0} 2",
+	} {
+		x, n, problem := l.layoutOf(args(cmd))
+		if got := fmt.Sprintf("%+v %d", x, n); got != want || (problem != "") != strings.HasPrefix(cmd, "--tensor-parallel-size 3 ") {
+			t.Errorf("%s：得到 %s %s，应为 %s", cmd, got, problem, want)
+		}
+	}
+	// 全部官方的跨节点命令都换算得了。
+	n := 0
+	for repo, rs := range snap.repos {
+		rc := rs[0].Recommended
+		if rc == nil || rc.Profile.Brand != "NVIDIA" || len(rc.HeadArgv) == 0 {
+			continue
+		}
+		n++
+		_, gs := catalog.SplitArgs(rc.HeadArgv)
+		if x, nodes, problem := l.layoutOf(gs); problem != "" || nodes != rc.Nodes || x.Devices() != rc.Nodes*rc.Profile.GPUs {
+			t.Errorf("%s：%+v 分到 %d 台 %s，官方是 %d 台 %d 张", repo, x, nodes, problem, rc.Nodes, rc.Profile.GPUs)
+		}
+	}
+	if n < 15 {
+		t.Errorf("只核对了 %d 条", n)
+	}
+
+	run := func(model, command string, in api.RecommendInput, c recipes.Card, nodes ...int) api.Recommendation {
+		t.Helper()
+		s := newSim(t, nodes...)
+		for _, n := range s.w.Nodes {
+			for _, d := range n.Devices {
+				d.Info.Model, d.Info.MemoryBytes, d.Info.ComputeCapability = c.Model, c.Memory, c.Compute
+			}
+		}
+		h := qwen8
+		h.SizeBytes, h.AttentionHeads = 900*gb, 64
+		in.Model = api.ModelRef{Id: model, Source: api.SourceHuggingFace}
+		e := &estimator{world: s.w, ev: ev, hints: &h, in: in, launch: newLaunchPlan(ev, model)}
+		if command == "" {
+			e.launch.useOfficial(snap.repos[strings.ToLower(model)][0], snap.Hardware, recipes.OfficialURL, nil)
+		} else {
+			m, err := catalog.ImportCommand(command, []*api.EngineVersionSpec{ev})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.launch.usePasted(m, command, nil, nil)
+		}
+		var out api.Recommendation
+		if err := e.run(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	show := func(r api.Recommendation) string {
+		var out []string
+		for _, o := range r.Options {
+			x := o.Input.Spec.Resources.Layout
+			out = append(out, fmt.Sprintf("%s tp%d pp%d dp%d 台%d", o.Tier, x.Tp, max(x.Pp, 1), max(x.Dp, 1), max(len(o.Placement.Members), 1)))
+		}
+		return strings.Join(out, "，")
+	}
+	r := run("moonshotai/Kimi-K2-Instruct", "", api.RecommendInput{}, h200, 8, 8)
+	if got := show(r); !strings.HasPrefix(got, "official tp8 pp2 dp1 台2，") || !strings.Contains(strings.Join(r.Options[0].Reasons, ""), "2 台机器，每台 8 张 H200") {
+		t.Errorf("两台 H200：%s %s %+v", got, r.Problem, r.Launch)
+	}
+	if got := show(run("moonshotai/Kimi-K2-Instruct", "", api.RecommendInput{}, h200, 8)); strings.Contains(got, "official") {
+		t.Errorf("只有一台时不该有官方一档：%s", got)
+	}
+	cmd := "vllm serve o/moe --enable-expert-parallel --data-parallel-size 16 --data-parallel-size-local 8 --data-parallel-address $HEAD_IP --data-parallel-hybrid-lb --x 1"
+	r = run("o/moe", cmd, api.RecommendInput{}, h200, 8, 8)
+	if got := show(r); !strings.Contains(got, "balanced tp1 pp1 dp16 台2") || !strings.Contains(strings.Join(r.Options[len(r.Options)-1].Reasons, ""), "每台 8 份，各自对外服务") {
+		t.Errorf("粘贴的数据并行命令：%s %s", got, r.Problem)
+	}
+	for _, c := range r.Options[len(r.Options)-1].Changes {
+		if strings.HasPrefix(c.Name, "--data-parallel-") && c.Name != "--data-parallel-size" && (c.Kind != api.ChangeRemoved || c.Reason != "由平台生成") {
+			t.Errorf("跨节点的参数由平台生成：%+v", c)
+		}
+	}
+	// 机器不够时不照命令，按现有的卡算。
+	if got := show(run("o/moe", cmd, api.RecommendInput{}, h200, 8)); strings.Contains(got, "dp16") || got == "" {
+		t.Errorf("只有一台：%s", got)
+	}
+	// 用户可以指定分到几台。
+	r = run("o/m", "vllm serve o/m", api.RecommendInput{Nodes: 2, Devices: 16}, h200, 8, 8, 16)
+	if got := show(r); got != "balanced tp8 pp2 dp1 台2" || r.Options[0].Input.Spec.Resources.Layout.Nodes != 2 {
+		t.Errorf("指定两台：%s %s", got, r.Problem)
+	}
+}
