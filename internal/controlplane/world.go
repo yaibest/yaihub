@@ -21,6 +21,10 @@ type World struct {
 	// Inflight 是全部网关上报的在途请求数之和；没有上报的副本不在表里。
 	Inflight map[string]int
 	Gateways int
+	// 下面三项只在有部署打开了自动扩缩时才填，见 loadDemand。
+	Queued   map[string]float64 // 部署 → 正在排队的请求
+	Away     int                // 断开了、又没有正常退出的网关
+	Held     map[string]string  // 部署 → 正在做什么，所以先不加减
 	Projects map[string]*Project
 	// ServiceProject 是服务所在的项目，生成网关快照时填。
 	ServiceProject map[string]string
@@ -77,28 +81,34 @@ func (d *Device) Broken() bool {
 
 // Deployment 是部署和它的全部修订。
 type Deployment struct {
-	Name          string    `db:"name"`
-	Version       int64     `db:"version"`
-	Want          int       `db:"replicas"`
-	Revision      int       `db:"revision"`
-	Color         int       `db:"color"`
-	AllowDowntime bool      `db:"allow_downtime"`
-	Deleting      bool      `db:"deleting"`
-	Kind          string    `db:"kind"`
-	Vision        *bool     `db:"vision"`
-	Project       string    `db:"project"`
-	ColdStart     float64   `db:"cold_start"`
-	NearLimit     string    `db:"near_limit"`
-	Priority      int       `db:"priority"`
-	Warm          int       `db:"warm_standby"`
-	MaxInflight   int       `db:"max_inflight"`
-	CreatedAt     time.Time `db:"created_at"`
-	UpdatedAt     time.Time `db:"updated_at"`
+	Name          string  `db:"name"`
+	Version       int64   `db:"version"`
+	Want          int     `db:"replicas"`
+	Revision      int     `db:"revision"`
+	Color         int     `db:"color"`
+	AllowDowntime bool    `db:"allow_downtime"`
+	Deleting      bool    `db:"deleting"`
+	Kind          string  `db:"kind"`
+	Vision        *bool   `db:"vision"`
+	Project       string  `db:"project"`
+	ColdStart     float64 `db:"cold_start"`
+	NearLimit     string  `db:"near_limit"`
+	Priority      int     `db:"priority"`
+	Warm          int     `db:"warm_standby"`
+	MaxInflight   int     `db:"max_inflight"`
+	// Autoscale 不为空时，Want 由主控制面在上下限之间调整。
+	Autoscale *api.Autoscale `db:"autoscale"`
+	CreatedAt time.Time      `db:"created_at"`
+	UpdatedAt time.Time      `db:"updated_at"`
 
 	Revisions map[int]*Revision
 	// Blocked 说明滚动更新为什么停着，不落库。
 	Blocked string
 	gone    bool
+
+	per     float64 // 自动扩缩按每个副本处理几个请求算，0 表示不知道
+	perFrom string
+	scaled  bool // 这一轮改了 Want
 }
 
 // Revision 是部署配置的不可变快照。

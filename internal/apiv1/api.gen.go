@@ -1592,6 +1592,69 @@ type AuditLog struct {
 	Time   time.Time `json:"time"`
 }
 
+// Autoscale 按正在处理和正在排队的请求数，在上下限之间增减副本
+type Autoscale struct {
+	// Max 最多几个
+	Max int `json:"max"`
+
+	// Min 最少几个，1 以上
+	Min int `json:"min"`
+
+	// PerReplica 每个副本适合同时处理几个请求。不写时用 maxInflight，再没有就用容量档案的安全并发
+	PerReplica int `json:"perReplica,omitempty,omitzero"`
+
+	// Schedules 到点调整最少几个；一直用到下一条到点
+	Schedules []AutoscaleSchedule `json:"schedules,omitempty,omitzero"`
+
+	// Target 希望平时用到 perReplica 的几成，0 到 1，默认 0.7
+	Target float64 `json:"target,omitempty,omitzero"`
+}
+
+// AutoscaleSchedule defines model for AutoscaleSchedule.
+type AutoscaleSchedule struct {
+	// Cron 分 时 日 月 星期，按系统设置里的时区
+	Cron string `json:"cron"`
+
+	// Min 最少几个，在 min 和 max 之间
+	Min int `json:"min"`
+}
+
+// Autoscaling defines model for Autoscaling.
+type Autoscaling struct {
+	// Basis 每个副本处理几个是从哪里来的
+	Basis string `json:"basis,omitempty,omitzero"`
+
+	// Inflight 最近 1 分钟平均正在处理几个请求
+	Inflight float64 `json:"inflight"`
+
+	// Min 现在最少几个，算上时间表
+	Min int `json:"min"`
+
+	// Needed 按最近 1 分钟算需要几个副本
+	Needed int `json:"needed"`
+
+	// NextAt 时间表下一次什么时候到
+	NextAt *time.Time `json:"nextAt,omitzero"`
+
+	// NextMin 到时候最少几个
+	NextMin int `json:"nextMin,omitempty,omitzero"`
+
+	// Note 其他要知道的，例如有网关断开，所以不减
+	Note string `json:"note,omitempty,omitzero"`
+
+	// Paused 现在为什么不调整
+	Paused string `json:"paused,omitempty,omitzero"`
+
+	// PerReplica 按每个副本处理几个来算，就是 perReplica 乘 target
+	PerReplica float64 `json:"perReplica,omitempty,omitzero"`
+
+	// Queued 最近 1 分钟平均有几个请求在排队
+	Queued float64 `json:"queued"`
+
+	// Short 想加但没加上，还差什么
+	Short string `json:"short,omitempty,omitzero"`
+}
+
 // Benchmark defines model for Benchmark.
 type Benchmark struct {
 	Bottleneck Bottleneck `json:"bottleneck,omitempty,omitzero"`
@@ -1980,6 +2043,10 @@ type DeliveryStatusTarget string
 type Deployment struct {
 	AllowDowntime bool `json:"allowDowntime,omitempty,omitzero"`
 
+	// Autoscale 按正在处理和正在排队的请求数，在上下限之间增减副本
+	Autoscale   *Autoscale   `json:"autoscale,omitempty,omitzero"`
+	Autoscaling *Autoscaling `json:"autoscaling,omitempty,omitzero"`
+
 	// ColdStartSeconds 上一次实测的冷启动时间
 	ColdStartSeconds float64 `json:"coldStartSeconds,omitempty,omitzero"`
 
@@ -2081,6 +2148,9 @@ type DeploymentInput struct {
 	// AllowDowntime 只有 1 个副本时允许先停后起
 	AllowDowntime bool `json:"allowDowntime,omitempty,omitzero"`
 
+	// Autoscale 按正在处理和正在排队的请求数，在上下限之间增减副本
+	Autoscale *Autoscale `json:"autoscale,omitempty,omitzero"`
+
 	// ConfirmShared 确认引擎无法限制显存时仍然共享一张卡
 	ConfirmShared bool `json:"confirmShared,omitempty,omitzero"`
 
@@ -2092,7 +2162,9 @@ type DeploymentInput struct {
 	Priority *int `json:"priority,omitzero"`
 
 	// Project 所属项目。新建时不填：只在一个项目里就用它，否则用 default；修改时不填表示不变
-	Project  string         `json:"project,omitempty,omitzero"`
+	Project string `json:"project,omitempty,omitzero"`
+
+	// Replicas 副本数，默认 1。打开自动扩缩以后不能写
 	Replicas *int           `json:"replicas,omitzero"`
 	Spec     DeploymentSpec `json:"spec"`
 	Version  int64          `json:"version,omitempty,omitzero"`

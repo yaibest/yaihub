@@ -153,6 +153,7 @@ type change struct {
 	priority int
 	warm     int
 	inflight int
+	auto     *api.Autoscale
 	newRev   *Revision // 为空表示不产生新修订
 	kind     string
 	vision   *bool
@@ -200,7 +201,7 @@ func (s *Server) planChangeWith(ctx context.Context, fresh map[string]*engineVer
 		if c.old.Deleting {
 			return nil, nil, conflict("部署 %s 正在删除，请等它删完再重新创建", in.Name)
 		}
-		c.want, c.priority, c.warm, c.inflight = c.old.Want, c.old.Priority, c.old.Warm, c.old.MaxInflight
+		c.want, c.priority, c.warm, c.inflight, c.auto = c.old.Want, c.old.Priority, c.old.Warm, c.old.MaxInflight, c.old.Autoscale
 	}
 	if in.Priority != nil {
 		c.priority = *in.Priority
@@ -220,11 +221,14 @@ func (s *Server) planChangeWith(ctx context.Context, fresh map[string]*engineVer
 	if c.priority < -100 || c.priority > 100 {
 		return nil, nil, invalid("优先级应在 -100 到 100 之间")
 	}
-	if in.Replicas != nil {
-		c.want = *in.Replicas
+	if err := s.planAutoscale(ctx, c); err != nil {
+		return nil, nil, err
 	}
-	if c.want < 0 || c.want > 1000 {
-		return nil, nil, invalid("副本数应在 0–1000 之间")
+	if c.in.Replicas != nil {
+		c.want = *c.in.Replicas
+	}
+	if c.want < 0 || c.want > maxReplicas {
+		return nil, nil, invalid("副本数应在 0–%d 之间", maxReplicas)
 	}
 	if c.old == nil {
 		c.changes = diffFields(struct{}{}, in.Spec)
@@ -233,6 +237,9 @@ func (s *Server) planChangeWith(ctx context.Context, fresh map[string]*engineVer
 		if !sameSpec(in.Spec, c.oldRev.Input) && !sameSpec(in.Spec, c.oldRev.Spec) {
 			c.changes = diffFields(c.oldRev.Input, in.Spec)
 			c.newRev = &Revision{}
+		}
+		if from, to := autoscaleText(c.old.Autoscale), autoscaleText(c.auto); from != to {
+			c.changes = append(c.changes, api.FieldChange{Field: "autoscale", From: from, To: to})
 		}
 		if c.want != c.old.Want {
 			c.changes = append(c.changes, api.FieldChange{Field: "replicas", From: fmt.Sprint(c.old.Want), To: fmt.Sprint(c.want)})
@@ -304,7 +311,7 @@ func commit(ctx context.Context, tx pgx.Tx, c *change, expect int64) error {
 		return err
 	}
 	if c.old == nil {
-		tag, err := tx.Exec(ctx, `INSERT INTO deployments (name, replicas, revision, allow_downtime, kind, priority, warm_standby, project, vision, max_inflight) VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, name, c.want, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.in.Project, c.vision, c.inflight)
+		tag, err := tx.Exec(ctx, `INSERT INTO deployments (name, replicas, revision, allow_downtime, kind, priority, warm_standby, project, vision, max_inflight, autoscale) VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, name, c.want, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.in.Project, c.vision, c.inflight, c.auto)
 		if err != nil {
 			return err
 		}
@@ -327,7 +334,14 @@ func commit(ctx context.Context, tx pgx.Tx, c *change, expect int64) error {
 		} else {
 			c.kind, c.vision = c.old.Kind, c.old.Vision
 		}
-		tag, err := tx.Exec(ctx, `UPDATE deployments SET version=version+1, replicas=$3, revision=$4, allow_downtime=$5, kind=$6, priority=$7, warm_standby=$8, vision=$9, max_inflight=$10, updated_at=now() WHERE name=$1 AND version=$2 AND NOT deleting`, name, c.old.Version, c.want, rev, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.vision, c.inflight)
+		// 没有写明副本数时按库里现在的数算：自动扩缩可能刚改过。
+		least, most := 0, maxReplicas
+		if c.in.Replicas != nil {
+			least, most = c.want, c.want
+		} else if c.auto != nil {
+			least, most = c.auto.Min, c.auto.Max
+		}
+		tag, err := tx.Exec(ctx, `UPDATE deployments SET version=version+1, replicas=greatest($3, least($11, replicas)), revision=$4, allow_downtime=$5, kind=$6, priority=$7, warm_standby=$8, vision=$9, max_inflight=$10, autoscale=$12, updated_at=now() WHERE name=$1 AND version=$2 AND NOT deleting`, name, c.old.Version, least, rev, c.in.AllowDowntime, c.kind, c.priority, c.warm, c.vision, c.inflight, most, c.auto)
 		if err != nil {
 			return err
 		}
@@ -352,7 +366,7 @@ func (s *Server) announce(ctx context.Context, c *change) {
 		s.emit(ctx, api.LevelInfo, obj, "Created", fmt.Sprintf("创建了部署，%d 个副本", c.want))
 	case c.newRev != nil:
 		s.emit(ctx, api.LevelInfo, obj, "Updated", fmt.Sprintf("更新到修订 %d：%s", c.newRev.Number, changeSummary(c.changes)))
-	case c.priority != c.old.Priority || c.warm != c.old.Warm || c.inflight != c.old.MaxInflight:
+	case c.priority != c.old.Priority || c.warm != c.old.Warm || c.inflight != c.old.MaxInflight || autoscaleText(c.auto) != autoscaleText(c.old.Autoscale):
 		s.emit(ctx, api.LevelInfo, obj, "Updated", changeSummary(c.changes))
 	case c.want != c.old.Want:
 		s.emit(ctx, api.LevelInfo, obj, "Scaled", fmt.Sprintf("副本数从 %d 改为 %d", c.old.Want, c.want))
@@ -471,8 +485,11 @@ func (s *Server) DeploymentAction(w http.ResponseWriter, r *http.Request, name s
 			}
 			switch in.Action {
 			case "scale":
-				if in.Replicas < 0 || in.Replicas > 1000 {
-					return invalid("副本数应在 0–1000 之间")
+				if in.Replicas < 0 || in.Replicas > maxReplicas {
+					return invalid("副本数应在 0–%d 之间", maxReplicas)
+				}
+				if d.Autoscale != nil {
+					return scaledByPlatform(name)
 				}
 				reason, msg = "Scaled", fmt.Sprintf("副本数从 %d 改为 %d", d.Want, in.Replicas)
 				_, err = tx.Exec(ctx, `UPDATE deployments SET replicas=$2, version=version+1, updated_at=now() WHERE name=$1`, name, in.Replicas)
@@ -563,10 +580,13 @@ func (s *Server) deploymentView(ctx context.Context, name string) (api.Deploymen
 
 func (s *Server) depView(d *Deployment, reps []*Replica, by usedBy) api.Deployment {
 	out := api.Deployment{Name: d.Name, Project: d.Project, Version: d.Version, Replicas: d.Want, Revision: d.Revision, Color: d.Color, Kind: d.Kind, Vision: d.Vision,
-		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, MaxInflight: d.MaxInflight, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
+		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, MaxInflight: d.MaxInflight, Autoscale: d.Autoscale, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
 		Services: by.services, FallbackFor: by.fallback, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if v := d.Revisions[d.Revision]; v != nil {
 		out.Spec = v.Input
+	}
+	if d.Autoscale != nil {
+		out.Autoscaling = s.scaler.status(d.Name)
 	}
 	n := map[api.ReplicaState]int{}
 	from, updated := 0, 0

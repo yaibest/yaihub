@@ -2987,7 +2987,10 @@ export interface components {
             name: string;
             /** Format: int64 */
             version?: number;
+            /** @description 副本数，默认 1。打开自动扩缩以后不能写 */
             replicas?: number | null;
+            /** @description 自动扩缩。不写表示不变，max 写 0 表示关掉。改它不产生新修订 */
+            autoscale?: components["schemas"]["Autoscale"];
             spec: components["schemas"]["DeploymentSpec"];
             /** @description 只有 1 个副本时允许先停后起 */
             allowDowntime?: boolean;
@@ -3041,12 +3044,77 @@ export interface components {
             warmStandby?: number;
             /** @description 每个副本同时处理几个请求，0 表示不限 */
             maxInflight?: number;
+            /** @description 自动扩缩；没有打开时不返回 */
+            autoscale?: components["schemas"]["Autoscale"];
+            /** @description 自动扩缩现在的情况；没有打开，或控制面刚启动时不返回 */
+            autoscaling?: components["schemas"]["Autoscaling"];
             /** @description 已就绪的温备副本数 */
             warmReady?: number;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        /** @description 按正在处理和正在排队的请求数，在上下限之间增减副本 */
+        Autoscale: {
+            /** @description 最少几个，1 以上 */
+            min: number;
+            /** @description 最多几个 */
+            max: number;
+            /** @description 每个副本适合同时处理几个请求。不写时用 maxInflight，再没有就用容量档案的安全并发 */
+            perReplica?: number;
+            /**
+             * Format: double
+             * @description 希望平时用到 perReplica 的几成，0 到 1，默认 0.7
+             */
+            target?: number;
+            /** @description 到点调整最少几个；一直用到下一条到点 */
+            schedules?: components["schemas"]["AutoscaleSchedule"][];
+        };
+        AutoscaleSchedule: {
+            /** @description 分 时 日 月 星期，按系统设置里的时区 */
+            cron: string;
+            /** @description 最少几个，在 min 和 max 之间 */
+            min: number;
+        };
+        Autoscaling: {
+            /** @description 现在最少几个，算上时间表 */
+            min: number;
+            /**
+             * Format: double
+             * @description 最近 1 分钟平均正在处理几个请求
+             */
+            inflight: number;
+            /**
+             * Format: double
+             * @description 最近 1 分钟平均有几个请求在排队
+             */
+            queued: number;
+            /** @description 按最近 1 分钟算需要几个副本 */
+            needed: number;
+            /**
+             * Format: double
+             * @description 按每个副本处理几个来算，就是 perReplica 乘 target
+             */
+            perReplica?: number;
+            /**
+             * @description 每个副本处理几个是从哪里来的
+             * @enum {string}
+             */
+            basis?: "perReplica" | "maxInflight" | "profile";
+            /** @description 现在为什么不调整 */
+            paused?: string;
+            /** @description 想加但没加上，还差什么 */
+            short?: string;
+            /** @description 其他要知道的，例如有网关断开，所以不减 */
+            note?: string;
+            /**
+             * Format: date-time
+             * @description 时间表下一次什么时候到
+             */
+            nextAt?: string | null;
+            /** @description 到时候最少几个 */
+            nextMin?: number;
         };
         Rollout: {
             from: number;

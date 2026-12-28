@@ -7,6 +7,7 @@ import { copyHref } from '../lib/hub.ts'
 import { kindLabel, num } from '../lib/format.ts'
 import { layoutText } from '../lib/layout.ts'
 import { go, href } from '../lib/router.ts'
+import { autoscaleText } from './autoscale.tsx'
 import { MenuItem, Meter, RowMenu, seriesClass } from './basic.tsx'
 import { act, errorText, toast, withShared } from './dialog.tsx'
 import { useProjectScope } from './project.tsx'
@@ -48,7 +49,7 @@ export function DeploymentTable({ items, empty }: { items: readonly Deployment[]
             </div>
           </td>
           <td><Status info={DEPLOYMENT_STATUS[d.state]} /></td>
-          <td className="digits">{d.ready} / {d.replicas}{d.warmStandby ? <div className="small muted">温备 {d.warmReady ?? 0} / {d.warmStandby}</div> : null}</td>
+          <td className="digits">{d.ready} / {d.replicas}{d.autoscale && <div className="small muted">{autoscaleText(d.autoscale)}</div>}{d.warmStandby ? <div className="small muted">温备 {d.warmReady ?? 0} / {d.warmStandby}</div> : null}</td>
           <td className="digits">{d.headroom === undefined ? <span className="muted">{headroomText(d)}</span> : (
             <div className="flex w-28 items-center gap-3"><div className="flex-1"><Meter value={d.headroom / 100} label="余量" /></div><span className="w-10 text-right">{headroomText(d)}</span></div>
           )}</td>

@@ -144,6 +144,7 @@ engine: sglang
 engineVersion: v1.0.1          # 也可以写 image: 直接指定镜像，其余沿用该引擎版本
 replicas: 2
 maxInflight: 48                # 可选：每个副本同时处理几个，超过的在网关排队
+# autoscale: { min: 1, max: 6 } # 可选：自动扩缩，写了就不写 replicas
 resources:
   layout: { tp: 2 }            # 并行布局；共享卡改写 memoryBudget: 8Gi
 placement:

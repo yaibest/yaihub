@@ -23,12 +23,13 @@ import (
 // deploymentYAML 把部署配置写成 yaihub apply 能用的 YAML。
 func deploymentYAML(in *api.DeploymentInput) ([]byte, error) {
 	b, err := json.Marshal(struct {
-		Kind     string `json:"kind"`
-		Name     string `json:"name"`
-		Project  string `json:"project,omitempty"`
-		Replicas *int   `json:"replicas,omitempty"`
+		Kind      string         `json:"kind"`
+		Name      string         `json:"name"`
+		Project   string         `json:"project,omitempty"`
+		Replicas  *int           `json:"replicas,omitempty"`
+		Autoscale *api.Autoscale `json:"autoscale,omitempty"`
 		api.DeploymentSpec
-	}{"Deployment", in.Name, in.Project, in.Replicas, in.Spec})
+	}{"Deployment", in.Name, in.Project, in.Replicas, in.Autoscale, in.Spec})
 	if err != nil {
 		return nil, err
 	}

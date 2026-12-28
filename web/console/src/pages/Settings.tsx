@@ -100,7 +100,7 @@ function Platform({ current, reload }: TabProps) {
         <Gateways />
       </FormSection>
       <FormSection title="额度与用量" note="额度在项目、成员和密钥上分别定，单价在服务上定。">
-        <Field label="时区" hint="额度的一天和一个月、用量按天汇总，都从这个时区的零点开始。改了以后，这个月已经用掉的会按新的重新算。">
+        <Field label="时区" hint="额度的一天和一个月、用量按天汇总，都从这个时区的零点开始；自动扩缩的时间表也按它算。改了以后，这个月已经用掉的会按新的重新算。">
           <Input list="time-zones" autoComplete="off" disabled={!allowed} placeholder="Asia/Shanghai" value={f.timeZone} onChange={(e) => setF({ ...f, timeZone: e.target.value })} />
         </Field>
         <datalist id="time-zones">{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z} />)}</datalist>

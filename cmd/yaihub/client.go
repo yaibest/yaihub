@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -127,6 +128,7 @@ func (s *session) call(ctx context.Context, method, path string, in, out any) er
 		return e
 	}
 	if out != nil && len(b) > 0 {
+		reflect.ValueOf(out).Elem().SetZero() // 返回里省略的字段是零值，不能留着上一次的
 		return json.Unmarshal(b, out)
 	}
 	return nil

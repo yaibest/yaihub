@@ -33,6 +33,7 @@ const (
 
 // tuneRun 是一次正在进行的调优。
 type tuneRun struct {
+	of     string // 给哪个部署调优
 	cancel context.CancelCauseFunc
 	base   api.DeploymentSpec
 	mu     sync.Mutex
@@ -230,7 +231,7 @@ func (s *Server) createTuning(ctx context.Context, in api.TuningInput) (api.Tuni
 	}
 
 	t.CreatedAt = time.Now()
-	run := &tuneRun{base: rev.Spec, doc: t}
+	run := &tuneRun{of: t.Deployment, base: rev.Spec, doc: t}
 	s.bench.mu.Lock()
 	defer s.bench.mu.Unlock()
 	if s.bench.ctx == nil || s.bench.ctx.Err() != nil {

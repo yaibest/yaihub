@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Copy, KeyRound, MessageSquare, Pencil } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { stringify } from 'yaml'
 import { api } from '../api/client.ts'
 import { useModels, useServices } from '../api/hooks.ts'
@@ -11,10 +11,11 @@ import { useNow } from '../lib/clock.ts'
 import { layoutText } from '../lib/layout.ts'
 import { copyHref } from '../lib/hub.ts'
 import { go, href } from '../lib/router.ts'
+import { AutoscaleDialog, autoscaleText, ScaleDialog } from '../ui/autoscale.tsx'
 import { Ago, Btn, Callout, Code, Empty, LinkBtn, Load, Meter, Note, PageHead, Panel, seriesClass, Tabs } from '../ui/basic.tsx'
-import { Field, Input, Select } from '../ui/form.tsx'
+import { Select } from '../ui/form.tsx'
 import { MetricCharts } from '../ui/chart.tsx'
-import { act, confirmDialog, Modal, ModalFoot, withDowntime } from '../ui/dialog.tsx'
+import { act, confirmDialog, withDowntime } from '../ui/dialog.tsx'
 import { DiagnosisCard } from '../ui/DiagnosisCard.tsx'
 import { LogView } from '../ui/LogView.tsx'
 import { PhaseSteps, phaseLabel } from '../ui/phases.tsx'
@@ -31,7 +32,7 @@ const TABS = [['replicas', '副本'], ['metrics', '指标'], ['capacity', '容�
 export function toYaml(d: Deployment): string {
   const { model, engine, engineVersion, ...rest } = d.spec
   return stringify({
-    kind: 'Deployment', name: d.name, project: d.project, model, engine, engineVersion, replicas: d.replicas,
+    kind: 'Deployment', name: d.name, project: d.project, model, engine, engineVersion, ...(d.autoscale ? { autoscale: d.autoscale } : { replicas: d.replicas }),
     ...(d.warmStandby ? { warmStandby: d.warmStandby } : {}), ...(d.priority ? { priority: d.priority } : {}), ...(d.maxInflight ? { maxInflight: d.maxInflight } : {}), ...rest,
   })
 }
@@ -57,7 +58,8 @@ export const rollback = (d: Deployment, revision: number) =>
 export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
   const deployment = useQuery(`deployment/${name}`, () => api('get', '/deployments/{name}', { path: { name } }))
   const replicas = useQuery(`replicas/${name}`, () => api('get', '/deployments/{name}/replicas', { path: { name } }))
-  const [scaling, setScaling] = useState(false)
+  const [open, setOpen] = useState<'scale' | 'auto'>()
+  const close = () => setOpen(undefined)
   return (
     <Load query={deployment}>
       {(d) => {
@@ -89,7 +91,7 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
                 ['引擎', `${d.spec.engine} ${d.spec.engineVersion}`],
                 ['每副本', layoutText(d.spec.resources)],
                 ['项目', d.project ? <a key="p" href={href('projects', d.project)}>{d.project}</a> : '—'],
-                ['副本', `${d.ready} / ${d.replicas} 运行中${d.warmStandby ? `，温备 ${d.warmReady ?? 0} / ${d.warmStandby}` : ''}`],
+                ['副本', <Fragment key="r">{d.ready} / {d.replicas} 运行中{d.warmStandby ? `，温备 ${d.warmReady ?? 0} / ${d.warmStandby}` : ''}{d.autoscale && <>{' '}<button type="button" className="link nowrap" onClick={() => setOpen('auto')}>{autoscaleText(d.autoscale)}</button></>}</Fragment>],
                 ['余量', <a key="h" href={href('deployments', d.name, 'capacity')}>{headroomText(d)}</a>],
                 ...(d.maxInflight ? [['同时处理', <a key="m" href={href('deployments', d.name, 'capacity')}>每个副本 {num(d.maxInflight)} 个请求</a>] as const] : []),
                 ...(d.priority ? [['优先级', d.priority] as const] : []),
@@ -100,7 +102,7 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
                 ['冷启动', d.coldStartSeconds ? duration(d.coldStartSeconds) : '还没有实测'],
               ]}
             >
-              <Btn need="deployment.write" onClick={() => setScaling(true)}>扩缩</Btn>
+              <Btn need="deployment.write" onClick={() => setOpen('scale')}>扩缩</Btn>
               <LinkBtn need="deployment.write" icon={Pencil} to={href('deploy-edit', d.name)}>编辑</LinkBtn>
               <LinkBtn need="deployment.write" icon={Copy} to={copyHref(d.name)}>复制</LinkBtn>
               <Btn need="deployment.write" kind="danger" onClick={remove}>删除</Btn>
@@ -117,7 +119,7 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
             {d.nearLimit && (
               <Callout tone="warn" title="接近上限">
                 <p>{d.nearLimitReason ?? '引擎信号显示这个部署快要处理不过来了。'}</p>
-                <div className="row mt"><Btn small need="deployment.write" onClick={() => setScaling(true)}>增加副本</Btn><LinkBtn small to={href('deployments', d.name, 'metrics')}>查看指标</LinkBtn></div>
+                <div className="row mt"><Btn small need="deployment.write" onClick={() => setOpen('scale')}>{d.autoscale ? '调整上限' : '增加副本'}</Btn><LinkBtn small to={href('deployments', d.name, 'metrics')}>查看指标</LinkBtn></div>
               </Callout>
             )}
             <Tabs current={tab} items={TABS.map(([key, text]) => [key, text, href('deployments', d.name, key)])} />
@@ -129,7 +131,8 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
             {tab === 'yaml' && (
               <Panel title="YAML" note={<>和界面上的配置等价，可以用 <code>yaihub apply -f</code> 提交</>}><Code text={toYaml(d)} /></Panel>
             )}
-            {scaling && <ScaleDialog d={d} onClose={() => setScaling(false)} />}
+            {open === 'scale' && <ScaleDialog d={d} onClose={close} />}
+            {open === 'auto' && <AutoscaleDialog d={d} onEdit={() => setOpen('scale')} onClose={close} />}
           </>
         )
       }}
@@ -359,31 +362,5 @@ function RevisionList({ d, items }: { d: Deployment; items: readonly Revision[] 
         </Panel>
       )}
     </>
-  )
-}
-
-function ScaleDialog({ d, onClose }: { d: Deployment; onClose: () => void }) {
-  const [count, setCount] = useState(String(d.replicas))
-  const value = Number(count)
-  const valid = count !== '' && Number.isInteger(value) && value >= 0
-  const save = async () => {
-    if (value === 0) {
-      const ok = await confirmDialog({ title: '停止全部副本？', body: <p>副本数为 0 时，这个部署不再处理请求。</p>, confirm: '停止', danger: true })
-      if (!ok) return
-    }
-    const done = await act(
-      () => withDowntime((allowDowntime) =>
-        api('post', '/deployments/{name}/actions', { path: { name: d.name }, body: { action: 'scale', replicas: value, allowDowntime } })),
-      `副本数已改为 ${value}`,
-    )
-    if (done) onClose()
-  }
-  return (
-    <Modal title={`扩缩 ${d.name}`} size="sm" onClose={onClose}>
-      <Field label="副本数" hint={`${d.spec.resources?.memoryBudget ? `每个副本和其他副本共享一张卡，显存预算 ${d.spec.resources.memoryBudget}` : `每个副本占 ${layoutText(d.spec.resources)}`}。扩缩不产生新修订，减少副本时先排空再停止。`}>
-        <Input type="number" min={0} value={count} onChange={(e) => setCount(e.target.value)} />
-      </Field>
-      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" disabled={!valid || value === d.replicas} onClick={save}>保存</Btn></ModalFoot>
-    </Modal>
   )
 }

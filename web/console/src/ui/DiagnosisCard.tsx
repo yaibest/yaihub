@@ -19,7 +19,6 @@ export const retryWithSuggestion = (deployment: Deployment, replica: Replica) =>
       body: {
         name: deployment.name,
         version: deployment.version,
-        replicas: deployment.replicas,
         priority: deployment.priority,
         warmStandby: deployment.warmStandby,
         spec: suggestion ? applySuggestion(deployment.spec, suggestion) : deployment.spec,
