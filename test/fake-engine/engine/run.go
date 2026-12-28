@@ -24,6 +24,7 @@ var flags = map[string]bool{
 	"--host": true, "--port": true, "--api-key": true, "--served-model-name": true, "--model": true,
 	"--tensor-parallel-size": true, "-tp": true, "--pipeline-parallel-size": true, "-pp": true, "--data-parallel-size": true, "-dp": true,
 	"--nnodes": true, "-n": true, "--node-rank": true, "-r": true, "--master-addr": true, "--master-port": true,
+	"--data-parallel-size-local": true, "--data-parallel-start-rank": true, "--data-parallel-address": true, "--data-parallel-rpc-port": true, "--data-parallel-hybrid-lb": false,
 	"--gpu-memory-utilization": true, "--max-model-len": true, "--max-num-seqs": true, "--max-num-batched-tokens": true, "--dtype": true, "--quantization": true,
 	"--seed": true, "--tool-call-parser": true, "--reasoning-parser": true, "--chat-template": true, "--limit-mm-per-prompt": true, "--revision": true,
 	"--max-loras": true, "--max-lora-rank": true, "--enable-lora": false,

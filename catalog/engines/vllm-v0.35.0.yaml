@@ -3,6 +3,7 @@
 kind: EngineVersion
 engine: vllm
 name: v0.35.0
+version: 0.35.0
 title: vLLM
 description: 大语言模型、向量、重排、语音识别
 image: vllm/vllm-openai:v0.35.0
@@ -24,6 +25,9 @@ multi_node:
   all: ["--nnodes={{nnodes}}", "--node-rank={{node_rank}}", "--master-addr={{master_addr}}", "--master-port={{dist_port}}"]
   non_leader: [--headless]
   serve_from: leader
+  dp:                       # 每台机器各跑几份，自己对外服务；只有 MoE 模型支持
+    all: ["--data-parallel-size-local={{local_dp}}", "--data-parallel-start-rank={{start_rank}}", "--data-parallel-address={{master_addr}}", "--data-parallel-rpc-port={{dist_port}}", --data-parallel-hybrid-lb]
+    serve_from: all
 aliases:
   --tensor-parallel-size: [-tp]
   --data-parallel-size: [-dp]
@@ -36,6 +40,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     flag: --max-model-len
     type: tokens
     suggest: [auto, "8192", "32768", "131072"]
+    sized: true
   - key: max_concurrency
     title: 最大并发请求
     help: 一批里最多同时处理几个请求。调大提高吞吐，单个请求会变慢。
@@ -43,6 +48,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     type: int
     min: 1
     suggest: ["16", "64", "256"]
+    sized: true
   - key: performance_mode
     title: 性能侧重
     help: 低延迟适合实时对话，高吞吐适合批量任务。
@@ -60,6 +66,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     min: 0.1
     max: 0.98
     portable: false
+    sized: true
   - key: batch_tokens
     title: 单批 token 数
     help: 一步最多处理多少 token。调大提高吞吐，但会拖慢正在输出的请求。
@@ -67,6 +74,7 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     type: tokens
     suggest: ["4096", "16384", "65536"]
     portable: false
+    sized: true
   - key: quantization
     title: 量化方式
     help: 一般不用填，引擎会从模型里读出来。
@@ -90,6 +98,48 @@ import:                 # 从命令导入时怎样认出它
   model: [--model]
   revision: [--revision]
   modelscope_env: [VLLM_USE_MODELSCOPE]
+  # 下面几项只管从命令和官方配方带来的内容，对照过 v0.35.0 的 arg_utils.py、cli_args.py 和 envs.py。
+  code_args:            # 会加载或执行别的代码
+    - --tool-parser-plugin
+    - --reasoning-parser-plugin
+    - --io-processor-plugin
+    - --logits-processors
+    - --middleware
+    - --worker-cls
+    - --worker-extension-cls
+    - --scheduler-cls
+    - --model-class-overrides
+    - --kv-transfer-config          # 里面可以写要加载的模块
+    - --tool-server                 # demo 会执行模型写的代码
+  ignore_args:
+    - --allowed-local-media-path    # 图片和音频的地址由网关检查
+    - --allowed-media-domains
+    - --trust-request-chat-template # 放宽对请求的限制
+    - --trust-request-mm-kwargs
+    - --allowed-origins             # 只有网关能访问引擎
+    - --allow-credentials
+    - --ssl-keyfile
+    - --ssl-certfile
+    - --ssl-ca-certs
+    - --root-path
+    - --uds
+    - --grpc
+    - --grpc-port
+    - --download-dir                # 模型由平台下载
+    - --distributed-executor-backend # 跨卡、跨节点的启动方式由平台决定
+    - --config                      # 命令旁边的文件带不过来
+  ignore_env:
+    - VLLM_USE_RUST_FRONTEND        # 下面的指标和接口是按 Python 前端核对的
+    - VLLM_RUST_FRONTEND_PATH
+    - VLLM_SERVER_DEV_MODE
+    - VLLM_ALLOW_INSECURE_SERIALIZATION
+    - VLLM_ALLOW_RUNTIME_LORA_UPDATING
+    - VLLM_PLUGINS
+    - VLLM_API_KEY
+    - VLLM_HOST_IP
+    - VLLM_PORT
+    - VLLM_LOGGING_CONFIG_PATH
+  other_models: [--speculative-config.model, --tokenizer, --hf-config-path]
 adapters:
   args: [--enable-lora, --lora-modules]
   each: ["{{adapter_name}}={{adapter_path}}"]

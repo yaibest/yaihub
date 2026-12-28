@@ -90,6 +90,18 @@ describe('有未保存的修改时离开', () => {
     expect(await screen.findByRole('heading', { name: '模型源' })).toBeTruthy()
     await waitFor(() => expect(location.hash).toBe('#/settings/environment'))
   })
+  it('官方配方：能关掉、能改地址、能马上更新；关掉后不能更新', async () => {
+    const user = userEvent.setup()
+    openApp('admin', '#/settings/platform')
+    expect(await screen.findByText(/^现有 158 份/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: '立即更新' }))
+    await waitFor(() => expect(screen.getByText(/^现有 158 份/).textContent).toContain('那次有 3 份新的或改过的'))
+    await user.type(screen.getByLabelText('从哪里更新'), 'https://recipes.corp')
+    await user.click(screen.getByRole('checkbox', { name: '每天自动更新' }))
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(server.mock.state.settings).toMatchObject({ recipesOff: true, recipesUrl: 'https://recipes.corp' }))
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '立即更新' }).disabled).toBe(true))
+  })
   it('保存后可以直接离开', async () => {
     const user = userEvent.setup()
     await edit(user)

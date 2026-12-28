@@ -182,6 +182,34 @@ func TestBuildArgs(t *testing.T) {
 			}
 		})
 	}
+	// 数据并行分到几台机器：换成 dp 这一组参数，每台写清楚负责哪几份；每台放不下完整的几份时仍用原来的。
+	dp, err := ParseEngineVersion([]byte(strings.Replace(minimal, "non_leader: [--headless] }", "non_leader: [--headless], dp: { all: [\"--local={{local_dp}}\", \"--start={{start_rank}}\"], serve_from: all } }", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		l          Layout
+		size, rank int
+		want       string
+		serves     bool
+	}{
+		{Layout{TP: 1, PP: 1, DP: 16, EP: true}, 2, 1, "--dp=16 --ep --local=8 --start=8", true},
+		{Layout{TP: 1, PP: 1, DP: 16, EP: true}, 4, 3, "--dp=16 --ep --local=4 --start=12", true},
+		{Layout{TP: 4, PP: 1, DP: 2, EP: true}, 2, 0, "--dp=2 --ep --local=1 --start=0", true},
+		{Layout{TP: 1, PP: 2, DP: 3}, 6, 1, "--pp=2 --dp=3 --n=6 --rank=1 --headless", false},
+		{Layout{TP: 8, PP: 2, DP: 1}, 2, 1, "--pp=2 --n=2 --rank=1 --headless", false},
+	} {
+		v := base
+		v.Layout, v.NNodes, v.NodeRank = c.l, c.size, c.rank
+		got, err := BuildArgs(dp, &api.DeploymentSpec{}, v)
+		if s := strings.Join(got, " "); err != nil || !strings.HasSuffix(s, " "+c.want) {
+			t.Errorf("%+v：得到 %s %v，应以 %s 结尾", c.l, s, err, c.want)
+		}
+		r := api.Resources{Layout: api.Layout{Tp: c.l.TP, Pp: c.l.PP, Dp: c.l.DP, Ep: c.l.EP}}
+		if s := Serves(dp, r, c.size, c.rank); s != c.serves {
+			t.Errorf("%+v：%d 号对外提供接口 %v，应为 %v", c.l, c.rank, s, c.serves)
+		}
+	}
 	v := base
 	if _, err := v.expandAll([]string{"--m={{memory_fraction_free}}"}); err == nil {
 		t.Error("不知道空闲显存时应报错，不能写成 0")
@@ -207,6 +235,9 @@ func TestResolveLayout(t *testing.T) {
 		{api.Resources{Layout: api.Layout{Tp: 2, Dp: 4, Ep: true}, Devices: 8}, 8, false},
 		{api.Resources{Layout: api.Layout{Tp: 2}, Devices: 3}, 0, true},
 		{api.Resources{Devices: -1}, 0, true},
+		{api.Resources{Layout: api.Layout{Tp: 16, Nodes: 2}}, 16, false},
+		{api.Resources{Layout: api.Layout{Tp: 3, Nodes: 2}}, 0, true},
+		{api.Resources{Layout: api.Layout{Tp: 2, Nodes: -1}}, 0, true},
 	}
 	for _, c := range cases {
 		l, err := ResolveLayout(c.r)

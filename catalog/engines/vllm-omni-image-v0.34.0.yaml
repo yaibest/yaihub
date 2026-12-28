@@ -4,6 +4,7 @@
 kind: EngineVersion
 engine: vllm-omni-image
 name: v0.34.0
+version: 0.34.0
 title: vLLM-Omni 图片生成
 description: 按文字生成和编辑图片
 image: vllm/vllm-omni:v0.34.0

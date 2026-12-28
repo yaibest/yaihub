@@ -75,7 +75,7 @@ var placeholderRe = regexp.MustCompile(`\{\{\s*([^{}]*?)\s*\}\}`)
 
 var knownPlaceholders = map[string]bool{
 	"model_path": true, "served_name": true, "bind_addr": true, "port": true, "api_key": true,
-	"tp": true, "pp": true, "dp": true, "device_count": true, "nnodes": true, "node_rank": true,
+	"tp": true, "pp": true, "dp": true, "local_dp": true, "start_rank": true, "device_count": true, "nnodes": true, "node_rank": true,
 	"master_addr": true, "dist_port": true, "memory_fraction": true, "memory_fraction_free": true, "adapter_name": true, "adapter_path": true,
 }
 
@@ -135,6 +135,16 @@ func ParseEngineVersion(data []byte) (*api.EngineVersionSpec, error) {
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+	if _, ok := parseVersion(ev.Version); ev.Version != "" && !ok {
+		return nil, bad("version", "应为 0.35.0 这样的版本号；只有两段时要加引号")
+	}
+	if m := ev.Import; m != nil {
+		for _, a := range slices.Concat(m.CodeArgs, m.IgnoreArgs, m.OtherModels) {
+			if !strings.HasPrefix(a, "-") {
+				return nil, bad("import", "参数名应以 - 开头：%q", a)
+			}
+		}
 	}
 	for k := range ev.LayoutArgs {
 		if k != "tp" && k != "pp" && k != "dp" && k != "ep" {
@@ -240,6 +250,32 @@ func ParseEngineVersion(data []byte) (*api.EngineVersionSpec, error) {
 type Layout struct {
 	TP, PP, DP int
 	EP         bool
+	Nodes      int // 固定拆到几台机器；0 表示一台放不下才拆
+}
+
+// Members 是跨节点时成员的参数，和由谁对外提供接口。
+func Members(ev *api.EngineVersionSpec, l Layout, size int) *api.EngineMembers {
+	m := ev.MultiNode
+	switch {
+	case m == nil:
+		return nil
+	case len(m.Dp.All) > 0 && l.DP > 1 && size > 1 && l.DP%size == 0: // 每台机器上都是几份完整的副本
+		return &m.Dp
+	}
+	return &api.EngineMembers{All: m.All, NonLeader: m.NonLeader, ServeFrom: api.EngineMembersServeFrom(m.ServeFrom)}
+}
+
+// Serves 判断一个成员是否对外提供推理接口；多成员副本默认只有 0 号提供。
+func Serves(ev *api.EngineVersionSpec, r api.Resources, size, rank int) bool {
+	if size <= 1 || rank == 0 {
+		return true
+	}
+	l, err := ResolveLayout(r)
+	if err != nil {
+		return false
+	}
+	m := Members(ev, l, size)
+	return m != nil && m.ServeFrom == "all"
 }
 
 // Devices 是每个副本需要的卡数。
@@ -247,8 +283,8 @@ func (l Layout) Devices() int { return l.TP * l.PP * l.DP }
 
 // ResolveLayout 从部署的资源得到并行布局；devices: N 等价于 tp: N。
 func ResolveLayout(r api.Resources) (Layout, error) {
-	l := Layout{TP: r.Layout.Tp, PP: r.Layout.Pp, DP: r.Layout.Dp, EP: r.Layout.Ep}
-	for _, x := range []int{l.TP, l.PP, l.DP, r.Devices} {
+	l := Layout{TP: r.Layout.Tp, PP: r.Layout.Pp, DP: r.Layout.Dp, EP: r.Layout.Ep, Nodes: r.Layout.Nodes}
+	for _, x := range []int{l.TP, l.PP, l.DP, l.Nodes, r.Devices} {
 		if x < 0 {
 			return l, errors.New("并行布局和卡数不能是负数")
 		}
@@ -266,6 +302,9 @@ func ResolveLayout(r api.Resources) (Layout, error) {
 		if !set {
 			l.TP = r.Devices
 		}
+	}
+	if l.Nodes > 0 && l.Devices()%l.Nodes != 0 {
+		return l, fmt.Errorf("每个副本 %d 张卡，不能平均分到 %d 台机器", l.Devices(), l.Nodes)
 	}
 	return l, nil
 }
@@ -299,6 +338,10 @@ func (v Vars) lookup(name string) (string, bool) {
 		return strconv.Itoa(v.Layout.PP), true
 	case "dp":
 		return strconv.Itoa(v.Layout.DP), true
+	case "local_dp":
+		return strconv.Itoa(v.Layout.DP / max(v.NNodes, 1)), true
+	case "start_rank":
+		return strconv.Itoa(v.Layout.DP / max(v.NNodes, 1) * v.NodeRank), true
 	case "device_count":
 		return strconv.Itoa(v.DeviceCount), true
 	case "nnodes":
@@ -365,12 +408,13 @@ func BuildArgs(ev *api.EngineVersionSpec, dep *api.DeploymentSpec, v Vars) ([]st
 		}
 	}
 	if v.NNodes > 1 {
-		if ev.MultiNode == nil {
+		m := Members(ev, v.Layout, v.NNodes)
+		if m == nil {
 			return nil, fmt.Errorf("引擎版本 %s %s 没有声明 multi_node，不能跨节点", ev.Engine, ev.Name)
 		}
-		base = append(base, ev.MultiNode.All...)
+		base = append(base, m.All...)
 		if v.NodeRank > 0 {
-			base = append(base, ev.MultiNode.NonLeader...)
+			base = append(base, m.NonLeader...)
 		}
 	}
 	if v.MemoryFraction > 0 {
@@ -413,8 +457,8 @@ func adapterArgs(ev *api.EngineVersionSpec, dep *api.DeploymentSpec, v Vars) ([]
 	return out, nil
 }
 
-// flagName 返回参数名；不是参数时返回空。负数不算参数。
-func flagName(s string) string {
+// FlagName 返回参数名；不是参数时返回空。负数不算参数。
+func FlagName(s string) string {
 	if len(s) < 2 || s[0] != '-' {
 		return ""
 	}
@@ -426,7 +470,7 @@ func flagName(s string) string {
 }
 
 // Canon 返回把别名统一后的参数名映射函数。
-func canon(aliases map[string][]string) func(string) string {
+func Canon(aliases map[string][]string) func(string) string {
 	norm := func(s string) string { return strings.ReplaceAll(s, "_", "-") }
 	m := map[string]string{}
 	for k, vs := range aliases {
@@ -445,17 +489,17 @@ func canon(aliases map[string][]string) func(string) string {
 
 // MergeArgs 去掉 base 中被 extra 覆盖的参数，再原样追加 extra。
 func MergeArgs(base, extra []string, aliases map[string][]string) []string {
-	c := canon(aliases)
+	c := Canon(aliases)
 	over := map[string]bool{}
 	for _, s := range extra {
-		if n := flagName(s); n != "" {
+		if n := FlagName(s); n != "" {
 			over[c(n)] = true
 		}
 	}
 	out := make([]string, 0, len(base)+len(extra))
 	drop := false
 	for _, s := range base {
-		if n := flagName(s); n != "" {
+		if n := FlagName(s); n != "" {
 			drop = over[c(n)]
 		}
 		if !drop {
@@ -467,16 +511,16 @@ func MergeArgs(base, extra []string, aliases map[string][]string) []string {
 
 // OverriddenFlags 列出 extra 覆盖了哪些由平台生成的参数，用于提示。
 func OverriddenFlags(base, extra []string, aliases map[string][]string) []string {
-	c := canon(aliases)
+	c := Canon(aliases)
 	have := map[string]bool{}
 	for _, s := range base {
-		if n := flagName(s); n != "" {
+		if n := FlagName(s); n != "" {
 			have[c(n)] = true
 		}
 	}
 	var out []string
 	for _, s := range extra {
-		if n := flagName(s); n != "" && have[c(n)] {
+		if n := FlagName(s); n != "" && have[c(n)] {
 			out = append(out, n)
 		}
 	}

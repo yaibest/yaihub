@@ -19,15 +19,15 @@ const MaxTuning = 6
 
 // ReadParam 读出启动参数里某个用途的值，写法和参数表单一致；没写时为空。重复时以最后一个为准。
 func ReadParam(ev *api.EngineVersionSpec, args []string, p *api.EngineParam) string {
-	c := canon(ev.Aliases)
+	c := Canon(ev.Aliases)
 	found, value := false, ""
 	for i, a := range args {
-		n := flagName(a)
+		n := FlagName(a)
 		if n == "" || c(n) != c(p.Flag) {
 			continue
 		}
 		found, value = true, strings.TrimPrefix(a[len(n):], "=")
-		if value == "" && i+1 < len(args) && flagName(args[i+1]) == "" {
+		if value == "" && i+1 < len(args) && FlagName(args[i+1]) == "" {
 			value = args[i+1]
 		}
 	}
@@ -48,7 +48,7 @@ func ReadParam(ev *api.EngineVersionSpec, args []string, p *api.EngineParam) str
 
 // SetParams 把一组用途的值写进启动参数，替换原来的，其余参数不动。引擎没有的用途列在 skipped 里。
 func SetParams(ev *api.EngineVersionSpec, args []string, values map[string]string) (out, skipped []string) {
-	c := canon(ev.Aliases)
+	c := Canon(ev.Aliases)
 	set := map[string]bool{}
 	for _, p := range ev.Params {
 		if _, ok := values[p.Key]; ok {
@@ -57,7 +57,7 @@ func SetParams(ev *api.EngineVersionSpec, args []string, values map[string]strin
 	}
 	drop := false
 	for _, a := range args {
-		if n := flagName(a); n != "" {
+		if n := FlagName(a); n != "" {
 			drop = set[c(n)]
 		}
 		if !drop {

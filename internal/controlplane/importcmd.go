@@ -4,6 +4,7 @@ package controlplane
 
 import (
 	"cmp"
+	"context"
 	"net/http"
 	"strings"
 
@@ -19,21 +20,10 @@ func (s *Server) ImportCommand(w http.ResponseWriter, r *http.Request) {
 		if err := readJSON(w, r, &in); err != nil {
 			return api.ImportedCommand{}, err
 		}
-		if len(in.Command) > 64<<10 {
-			return api.ImportedCommand{}, invalid("命令太长，最多 64 KB")
-		}
 		ctx := r.Context()
-		all, err := store.Many[engineVersion](ctx, s.db, `SELECT * FROM engine_versions ORDER BY engine, created_at DESC, name DESC`)
+		m, err := s.parseCommand(ctx, in.Command)
 		if err != nil {
 			return api.ImportedCommand{}, err
-		}
-		evs := make([]*api.EngineVersionSpec, len(all))
-		for i := range all {
-			evs[i] = &all[i].Spec
-		}
-		m, err := catalog.ImportCommand(in.Command, evs)
-		if err != nil {
-			return api.ImportedCommand{}, invalid("%v", err)
 		}
 		project, err := resolveProject(ctx, s.db, in.Project, "")
 		if err != nil {
@@ -57,4 +47,64 @@ func (s *Server) ImportCommand(w http.ResponseWriter, r *http.Request) {
 		}, nil
 	}()
 	reply(w, r, http.StatusOK, out, err)
+}
+
+func (s *Server) parseCommand(ctx context.Context, text string) (*catalog.Imported, error) {
+	if len(text) > 64<<10 {
+		return nil, invalid("命令太长，最多 64 KB")
+	}
+	evs, err := s.engineSpecs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m, err := catalog.ImportCommand(text, evs)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	return m, nil
+}
+
+// engineSpecs 是登记的全部引擎版本，同一个引擎新的在前。
+func (s *Server) engineSpecs(ctx context.Context) ([]*api.EngineVersionSpec, error) {
+	all, err := store.Many[engineVersion](ctx, s.db, `SELECT * FROM engine_versions ORDER BY engine, created_at DESC, name DESC`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*api.EngineVersionSpec, len(all))
+	for i := range all {
+		out[i] = &all[i].Spec
+	}
+	return out, nil
+}
+
+func remoteSource(s api.ModelSource) bool {
+	return s == api.SourceHuggingFace || s == api.SourceModelScope
+}
+
+// readCommand 读推荐时粘贴的内容。是官方配方的网页地址时，只取里面的模型名；是命令时，引擎和模型都按命令来。
+func (s *Server) readCommand(ctx context.Context, in *api.RecommendInput) (*catalog.Imported, error) {
+	if strings.TrimSpace(in.Command) == "" {
+		return nil, nil
+	}
+	if repo := s.recipeLink(in.Command); repo != "" {
+		in.Model.Id, in.Model.Source = repo, cmp.Or(in.Model.Source, api.SourceHuggingFace)
+		return nil, nil
+	}
+	m, err := s.parseCommand(ctx, in.Command)
+	if err != nil {
+		return nil, err
+	}
+	secret := in.Model.TokenSecret
+	if from := in.Model.Source; remoteSource(from) && remoteSource(m.Model.Source) {
+		m.Model.Source = from // 用户选了从哪里下载，就不按命令里的
+	}
+	in.Model, in.Engine = m.Model, m.Engine.Engine
+	in.Model.TokenSecret = secret
+	if in.Name == "" && objectRe.MatchString(m.Served) { // 原来的模型名调用方正在用，部署和服务都沿用
+		in.Name = m.Served
+	}
+	if m.Imaged {
+		in.EngineVersion = m.Engine.Name // 命令里写了用哪个镜像
+	}
+	return m, nil
 }

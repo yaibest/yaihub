@@ -1062,6 +1062,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/recipes/upstream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 引擎官方配方的更新情况 */
+        get: operations["getUpstreamRecipes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recipes/upstream/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即更新官方配方；在后台进行，进度用 GET 查 */
+        post: operations["refreshUpstreamRecipes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/services": {
         parameters: {
             query?: never;
@@ -1883,10 +1917,19 @@ export interface components {
             /** Format: int64 */
             version?: number;
         };
+        /** @description 只按数据并行拆到多台机器时，成员的参数 */
+        EngineMembers: {
+            all?: string[];
+            non_leader?: string[];
+            /** @enum {string} */
+            serve_from?: "leader" | "all";
+        };
         EngineVersionSpec: {
             kind?: string;
             engine: string;
             name: string;
+            /** @description 引擎的版本号，例如 0.35.0；只用来判断够不够新 */
+            version?: string;
             title?: string;
             description?: string;
             image: string;
@@ -1904,6 +1947,7 @@ export interface components {
                 non_leader?: string[];
                 /** @enum {string} */
                 serve_from?: "leader" | "all";
+                dp?: components["schemas"]["EngineMembers"];
             };
             aliases?: {
                 [key: string]: string[];
@@ -1972,6 +2016,14 @@ export interface components {
                 revision?: string[];
                 /** @description 设为 true 时从 ModelScope 下载的环境变量 */
                 modelscope_env?: string[];
+                /** @description 会加载别的代码的参数，从命令或官方配方带来时要用户勾选信任 */
+                code_args?: string[];
+                /** @description 命令和官方配方里要去掉的参数 */
+                ignore_args?: string[];
+                /** @description 命令和官方配方里要去掉的环境变量 */
+                ignore_env?: string[];
+                /** @description 取值是另一个模型仓库的参数；取值是 JSON 时写成 参数名.字段名 */
+                other_models?: string[];
             };
         };
         EngineParam: {
@@ -1992,6 +2044,8 @@ export interface components {
             inverted?: boolean;
             /** @description 换引擎时带不带过去，默认带 */
             portable?: boolean | null;
+            /** @description 取值由卡决定；用官方命令部署时由平台重新算 */
+            sized?: boolean;
         };
         EngineParamOption: {
             /** @description 各引擎通用的名字 */
@@ -2093,8 +2147,11 @@ export interface components {
             total: number;
             more?: boolean;
         };
+        /** @description model 和 command 写一个 */
         RecommendInput: {
-            model: components["schemas"]["ModelRef"];
+            model?: components["schemas"]["ModelRef"];
+            /** @description 引擎的启动命令，或官方配方的网页地址；平台不会去访问这个地址 */
+            command?: string;
             /** @description 不填按模型类型选 */
             engine?: string;
             engineVersion?: string;
@@ -2102,10 +2159,22 @@ export interface components {
             preset?: string;
             project?: string;
             name?: string;
+            /** @description 官方配方里和默认不同的功能，名字见 Recommendation.features */
+            features?: {
+                [key: string]: boolean;
+            };
+            /** @description 几个副本，不填是 1 */
+            replicas?: number;
+            /** @description 每个副本几张卡；不填由平台按放不放得下决定 */
+            devices?: number;
+            /** @description 每个副本分到几台机器；不填时一台放不下才分 */
+            nodes?: number;
+            /** @description 用不用官方（或命令里）写的镜像；不填按 Recommendation.image 里的默认 */
+            useImage?: boolean | null;
         };
         RecommendOption: {
             /** @enum {string} */
-            tier: "lean" | "balanced" | "performance";
+            tier: "official" | "lean" | "balanced" | "performance";
             title: string;
             input: components["schemas"]["DeploymentInput"];
             placement: components["schemas"]["PlacementPreview"];
@@ -2121,9 +2190,12 @@ export interface components {
              */
             concurrency?: number;
             reasons: string[];
+            /** @description 和官方命令（或粘贴的命令）逐项对照 */
+            changes?: components["schemas"]["LaunchChange"][];
         };
         Recommendation: {
             model: components["schemas"]["ModelHints"];
+            ref: components["schemas"]["ModelRef"];
             engine: string;
             engineVersion: string;
             preset: string;
@@ -2133,6 +2205,118 @@ export interface components {
             notes: string[];
             /** @description 放不下时，同系列里放得下的 */
             alternatives: components["schemas"]["HubModel"][];
+            launch?: components["schemas"]["LaunchSource"];
+            /** @description 官方配方里可以开关的功能 */
+            features?: components["schemas"]["LaunchFeature"][];
+            /** @description 部署前要用户勾选信任的原因；空表示不用 */
+            trust?: string[];
+            /** @description 命令里写的对外模型名，可以用作服务名 */
+            service?: string;
+            /** @description 要执行仓库自带的代码；用户勾选信任后，把 trustRemoteCode 设为真 */
+            remoteCode?: boolean;
+            /** @description 部署前要用户勾选确认的其他事；空表示没有 */
+            confirm?: string[];
+            /** @description 模型说明里的启动命令，由用户选一条再推荐一次；有官方配方或内置配方时没有 */
+            commands?: components["schemas"]["LaunchCandidate"][];
+            image?: components["schemas"]["LaunchImage"];
+            /** @description 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个 */
+            siblings?: components["schemas"]["LaunchSibling"][];
+        };
+        LaunchCandidate: {
+            command: string;
+            engine: string;
+        };
+        /** @description 官方要求的镜像和版本，对照已登记的引擎版本 */
+        LaunchImage: {
+            /**
+             * @description ok 登记的版本够新；special 单独发布的镜像；nightly 每天都在变；old 登记的版本太旧；unknown 引擎版本没有写版本号；foreign 不是引擎官方的镜像仓库
+             * @enum {string}
+             */
+            state: "ok" | "special" | "nightly" | "old" | "unknown" | "foreign";
+            /** @description 官方或命令里写的镜像 */
+            image?: string;
+            /** @description 现在用的是它，不是引擎版本里的镜像 */
+            used: boolean;
+            /** @description 官方要求的最低版本 */
+            need?: string;
+            /** @description 引擎版本写明的版本号 */
+            have?: string;
+            text?: string;
+        };
+        LaunchSibling: {
+            /** @description 仓库名 */
+            id: string;
+            title?: string;
+            precision?: string;
+            /**
+             * Format: int64
+             * @description 官方写的最少显存，全部卡加起来
+             */
+            memoryBytes?: number;
+            fit: components["schemas"]["HubFit"];
+            /** @description 官方推荐的是这一个 */
+            recommended?: boolean;
+        };
+        /** @description 启动方式从哪里来 */
+        LaunchSource: {
+            /** @enum {string} */
+            kind: "command" | "official" | "builtin" | "none";
+            title: string;
+            /** @description 官方配方的网页 */
+            url?: string;
+            /** @description 官方最后改这份配方的日期 */
+            updated?: string;
+            /** @description 平台拼出来的和官方那条命令对不上时的原因；这时只当参考 */
+            problem?: string;
+            /** @description 官方那条命令，或粘贴的命令 */
+            command?: string;
+        };
+        LaunchFeature: {
+            name: string;
+            title: string;
+            description?: string;
+            on: boolean;
+            /** @description 官方默认开不开 */
+            default: boolean;
+            /** @description 不能打开的原因 */
+            problem?: string;
+        };
+        LaunchChange: {
+            /** @description 参数或环境变量的名字 */
+            name: string;
+            /** @description 是环境变量 */
+            env?: boolean;
+            /** @description 原来的取值 */
+            from?: string;
+            /** @description 现在的取值 */
+            to?: string;
+            /** @enum {string} */
+            kind: "kept" | "recomputed" | "removed" | "added";
+            reason: string;
+        };
+        UpstreamRecipes: {
+            /** @description 每天从 source 更新 */
+            enabled: boolean;
+            source: string;
+            /** @description 现在有几份 */
+            count: number;
+            /** @description 还没有联网更新过，用的是安装包里的快照 */
+            snapshot?: boolean;
+            /**
+             * Format: date-time
+             * @description 最近一次成功更新的时间
+             */
+            updatedAt?: string;
+            /**
+             * Format: date-time
+             * @description 最近一次尝试的时间
+             */
+            checkedAt?: string;
+            /** @description 最近一次更新里新的或改过的 */
+            changed?: number;
+            /** @description 最近一次为什么没有更新成，或哪些没更新成；这时继续用上一次的 */
+            problem?: string;
+            refreshing: boolean;
         };
         CommandInput: {
             command: string;
@@ -2159,6 +2343,8 @@ export interface components {
             pp?: number;
             dp?: number;
             ep?: boolean;
+            /** @description 固定拆到几台机器；不填时一台放不下才拆 */
+            nodes?: number;
         };
         Resources: {
             deviceModel?: string;
@@ -2713,6 +2899,10 @@ export interface components {
             catalogUrl?: string;
             /** @description Ed25519 公钥，base64 */
             catalogPublicKey?: string;
+            /** @description 不联网更新引擎官方配方，只用现有的 */
+            recipesOff?: boolean;
+            /** @description 引擎官方配方的镜像地址；空表示官网 */
+            recipesUrl?: string;
         };
         /** @enum {string} */
         ChannelType: "webhook" | "wecom" | "dingtalk" | "feishu" | "email";
@@ -3300,6 +3490,8 @@ export interface components {
             engines: components["schemas"]["RecipeArgs"][];
             /** @description 依据 */
             source?: string;
+            /** @description 排在引擎官方配方前面；只用于实测发现官方写错的 */
+            override?: boolean;
         };
         ApplyInput: {
             yaml: string;
@@ -5399,6 +5591,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Recipe"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getUpstreamRecipes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamRecipes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshUpstreamRecipes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已经开始 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamRecipes"];
                 };
             };
             default: components["responses"]["Error"];

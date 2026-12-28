@@ -17,4 +17,11 @@ export function saveDraft(draft: Draft): string {
   last = { id: String(++count), draft }
   return last.id
 }
+/** 粘贴的命令。可能带着密钥，所以同样只放在内存里，不写进地址。 */
+let pasted: { id: string; command: string } | undefined
+export function saveCommand(command: string): string {
+  pasted = { id: String(++count), command }
+  return pasted.id
+}
+export const readCommand = (id: string | null): string | undefined => (id && pasted?.id === id ? pasted.command : undefined)
 export const readDraft = (id: string | null): Draft | undefined => (id && last?.id === id ? last.draft : undefined)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 模型广场的地址：把粘贴的内容认成模型，拼出推荐部署的链接。
 import type { ModelRef } from '../api/types.ts'
+import { saveCommand } from './draft.ts'
 import { href } from './router.ts'
 
 type Ref = Pick<ModelRef, 'source' | 'id' | 'revision'>
@@ -23,6 +24,10 @@ export function parseModel(text: string, fallback: 'modelscope' | 'huggingface')
   return /^[\w.-]+\/[\w.-]+$/.test(value) ? { source: fallback, id: value } : undefined
 }
 
+/** 像一条启动命令，或不认识的网页（可能是官方配方的地址）。认不认得出由服务端说了算。 */
+export const isCommand = (text: string): boolean =>
+  /\s--?[A-Za-z]/.test(text) || (/^https?:\/\/\S+\/\S+\/\S+$/.test(text.trim()) && !parseModel(text, 'modelscope'))
+
 const withModel = (page: string, ref: Ref, more: Record<string, string | undefined> = {}) => {
   const q = new URLSearchParams({ source: ref.source, model: ref.id })
   for (const [k, v] of Object.entries({ revision: ref.revision, ...more })) if (v) q.set(k, v)
@@ -30,6 +35,9 @@ const withModel = (page: string, ref: Ref, more: Record<string, string | undefin
 }
 /** 推荐部署。 */
 export const deployHref = (ref: Ref): string => withModel('deploy', ref)
+/** 按粘贴的命令推荐。 */
+export const commandHref = (command: string, source?: string): string =>
+  `${href('deploy')}?${new URLSearchParams({ command: saveCommand(command), ...(source ? { source } : {}) })}`
 /** 自定义部署，带着模型进去。 */
 export const customHref = (ref: Ref, more?: Record<string, string | undefined>): string => withModel('deploy-new', ref, more)
 export const copyHref = (name: string, revision?: number): string =>

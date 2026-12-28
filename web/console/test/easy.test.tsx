@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PARAMS, PRESETS } from '../mock/deploy.ts'
-import type { DeploymentInput, EngineParam, EngineVersion } from '../src/api/types.ts'
+import type { DeploymentInput, EngineParam, EngineVersion, RecommendInput } from '../src/api/types.ts'
 import { freeName } from '../src/lib/deploymentForm.ts'
 import { parseModel } from '../src/lib/hub.ts'
 import { applyPreset, changedFrom, fromBudget, presetsFor, rangeHint, readParam, switchEngine, toPreset, writeParam } from '../src/lib/params.ts'
@@ -172,19 +172,40 @@ describe('模型广场', () => {
 })
 
 describe('从命令导入', () => {
-  it('认不出时留在弹窗里说明；认出后表单填好，要确认的事列在最上面', async () => {
+  const COMMAND = 'HF_TOKEN=x vllm serve Qwen/Qwen3-8B -tp 2 --mine'
+  const openDialog = async () => {
     const user = userEvent.setup()
     openApp('zhang', '#/hub')
     await user.click(await screen.findByRole('button', { name: '从命令导入' }))
     const dialog = within(await screen.findByRole('dialog', { name: '从命令导入' }))
-    const box = dialog.getByLabelText(/^启动命令/)
-    await user.click(box)
-    await user.paste('ollama run x')
-    await user.click(dialog.getByRole('button', { name: '解析并填表' }))
+    const paste = async (text: string) => {
+      await user.clear(dialog.getByLabelText(/^启动命令/))
+      await user.click(dialog.getByLabelText(/^启动命令/))
+      await user.paste(text)
+    }
+    return { user, dialog, paste }
+  }
+  it('认不出时留在弹窗里说明；认出后进推荐页，命令不写进地址', async () => {
+    const { user, dialog, paste } = await openDialog()
+    await paste('ollama run x')
+    await user.click(dialog.getByRole('button', { name: '看推荐配置' }))
     expect(await dialog.findByText(/没有认出引擎/)).toBeTruthy()
-    await user.clear(box)
-    await user.paste('HF_TOKEN=x vllm serve Qwen/Qwen3-8B -tp 2 --mine')
-    await user.click(dialog.getByRole('button', { name: '解析并填表' }))
+    await paste(COMMAND)
+    await user.click(dialog.getByRole('button', { name: '看推荐配置' }))
+    expect(await screen.findByRole('heading', { level: 1, name: '部署 Qwen/Qwen3-8B' })).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(location.hash).toMatch(/^#\/deploy\?command=\d+&source=modelscope$/)
+    expect(screen.getByText('启动方式来自粘贴的命令')).toBeTruthy()
+    expect(screen.getByText(/HF_TOKEN 是密钥，没有带过来/)).toBeTruthy()
+    expect(server.calls.findLast((c) => c.path === '/deployments/recommend')?.body).toMatchObject({ command: COMMAND, model: { source: 'modelscope' } }) // 模型广场里选的是它
+    // 换成从 Hugging Face 下载，命令还在
+    await user.click(screen.getByRole('button', { name: 'Hugging Face' }))
+    await waitFor(() => expect(server.calls.findLast((c) => c.path === '/deployments/recommend')?.body).toMatchObject({ command: COMMAND, model: { source: 'huggingface' } }))
+  })
+  it('也能原样填进表单，要确认的事列在最上面', async () => {
+    const { user, dialog, paste } = await openDialog()
+    await paste(COMMAND)
+    await user.click(dialog.getByRole('button', { name: '原样填进表单' }))
     expect(await screen.findByRole('heading', { level: 1, name: '自定义部署' })).toBeTruthy()
     expect(screen.getByText(/HF_TOKEN 是密钥，没有带过来/)).toBeTruthy()
     expect(screen.getByLabelText<HTMLInputElement>('仓库名').value).toBe('Qwen/Qwen3-8B')
@@ -192,6 +213,79 @@ describe('从命令导入', () => {
     expect(screen.getByLabelText<HTMLInputElement>(/^服务名/).value).toBe('chat')
     expect(args()).toBe('--max-model-len=8192\n--mine')
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('粘贴到搜索框直接进推荐页；会加载文件的参数和有风险的参数，勾选后才能部署', async () => {
+    const user = userEvent.setup()
+    openApp('zhang', '#/hub')
+    await user.click(await screen.findByLabelText('搜索或粘贴模型'))
+    await user.paste('vllm serve org/new-model \\\n  --served-model-name chat \\\n  --chat-template ./x.jinja \\\n  --disable-log-stats')
+    expect(await screen.findByRole('heading', { level: 1, name: '部署 org/new-model' })).toBeTruthy()
+    expect(server.calls.some((c) => c.path.includes('served-model-name'))).toBe(false) // 没拿去搜索
+    expect(screen.getByLabelText<HTMLInputElement>(/^服务名/).value).toBe('chat')
+    const deploy = () => button('部署') as HTMLButtonElement
+    expect(deploy().disabled).toBe(true)
+    await user.click(screen.getByRole('checkbox', { name: /我信任这个仓库.*--chat-template/ }))
+    expect(deploy().disabled).toBe(true)
+    await user.click(screen.getByRole('checkbox', { name: /^我知道：命令关掉了日志/ }))
+    await waitFor(() => expect(deploy().disabled).toBe(false))
+    await user.click(deploy())
+    await waitFor(() => expect(location.hash).toBe('#/deployments/new-model'))
+    // 仓库里没有自带的代码，就不打开远程代码
+    expect((writes()[0]?.body as DeploymentInput).spec.trustRemoteCode).toBeUndefined()
+    expect(writes()[1]?.body).toMatchObject({ name: 'chat' })
+  })
+  it('刷新后命令没有了，说明原因', async () => {
+    openApp('zhang', '#/deploy?command=nope')
+    expect(await screen.findByRole('heading', { level: 1, name: '命令没有了' })).toBeTruthy()
+  })
+})
+
+describe('官方的启动方式', () => {
+  const asked = () => server.calls.findLast((c) => c.path === '/deployments/recommend')?.body as RecommendInput
+  const open = async (id: string) => {
+    openApp('zhang', `#/deploy?source=modelscope&model=${encodeURIComponent(id)}`)
+    return { user: userEvent.setup(), from: await panel('启动方式') }
+  }
+  it('标明来源，默认选官方那一档；对照表列出每一处不同；功能和镜像能换', async () => {
+    const { user, from } = await open('Qwen/Qwen3-32B')
+    expect(from.getByText(/启动方式来自 vLLM 官方配方，12-23 更新/)).toBeTruthy()
+    const group = within(await screen.findByRole('group', { name: '推荐配置' }))
+    expect(group.getByRole('button', { name: /^官方 · 推荐/ }).getAttribute('aria-pressed')).toBe('true')
+    await user.click(from.getByText('和官方命令对照：保留 2 项，加上 1 项，重新算 1 项'))
+    expect(from.getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^--tensor-parallel-size\s*21重新算/), expect.stringMatching(/^--max-model-len\s*—40960加上/),
+      expect.stringMatching(/^--reasoning-parser\s*qwen3qwen3保留/), expect.stringMatching(/^--tool-call-parser\s*hermeshermes保留/),
+    ])
+    expect(from.getByRole('checkbox', { name: /投机解码/ }).getAttribute('aria-disabled')).toBe('true')
+    expect(asked()).not.toHaveProperty('devices') // 没填就让平台定
+    await user.click(from.getByRole('checkbox', { name: /^工具调用/ }))
+    await waitFor(() => expect(asked().features).toEqual({ tool_calling: false }))
+    expect(await from.findByText(/官方默认开/)).toBeTruthy()
+    expect(from.getByText(/可能起不来/)).toBeTruthy()
+    await user.click(from.getByRole('button', { name: '用官方的镜像' }))
+    await waitFor(() => expect(asked()).toMatchObject({ useImage: true, features: { tool_calling: false } }))
+    await user.click(await from.findByRole('button', { name: '改用引擎版本 v0.35.0' }))
+    await waitFor(() => expect(asked().useImage).toBe(false))
+  })
+  it('副本数、卡数、机器数改了就重新算，清空恢复自动', async () => {
+    const { user } = await open('Qwen/Qwen3-32B')
+    await user.type(screen.getByLabelText('副本数'), '2')
+    await user.type(screen.getByLabelText('每个副本几张卡'), '4')
+    await user.type(screen.getByLabelText('分到几台机器'), '2')
+    await waitFor(() => expect(asked()).toMatchObject({ replicas: 2, devices: 4, nodes: 2 }))
+    const group = within(await screen.findByRole('group', { name: '推荐配置' }))
+    await waitFor(() => expect(group.getAllByText('gpu-03、gpu-04，各 2 张').length).toBeGreaterThan(0))
+    const sent = () => server.calls.findLast((c) => c.path === '/deployments/preview')?.body as DeploymentInput | undefined
+    await waitFor(() => expect(sent()).toMatchObject({ replicas: 2, spec: { resources: { layout: { tp: 4, nodes: 2 } } } }))
+    await user.clear(screen.getByLabelText('分到几台机器'))
+    await waitFor(() => expect(asked().nodes).toBeUndefined())
+  })
+  it('官方没有时，列出模型说明里的命令，点一下用它', async () => {
+    const { user, from } = await open('Qwen/Qwen3-Next-80B')
+    expect(from.getByText('没有找到官方的启动方式，用引擎的默认参数')).toBeTruthy()
+    await user.click(from.getByRole('link', { name: '用这条' }))
+    expect(await screen.findByText('启动方式来自粘贴的命令')).toBeTruthy()
+    expect(asked()).toMatchObject({ command: expect.stringContaining('--max-model-len 262144'), model: { source: 'modelscope' } })
   })
 })
 
@@ -229,7 +323,9 @@ describe('推荐配置', () => {
   it('放不下时说明差多少，给出同系列放得下的，也能照样自定义', async () => {
     openApp('zhang', '#/deploy?source=modelscope&model=Qwen%2FQwen3-235B-A22B')
     expect(await screen.findByText(/放不下：约需/)).toBeTruthy()
-    expect(screen.getAllByRole('link', { name: '换成这个' })[0]?.getAttribute('href')).toBe('#/deploy?source=modelscope&model=Qwen%2FQwen3-8B')
+    expect(screen.getAllByRole('link', { name: '换成这个' }).map((a) => a.getAttribute('href'))).toContain('#/deploy?source=modelscope&model=Qwen%2FQwen3-235B-A22B-AWQ')
+    expect(screen.getByText(/官方推荐$/)).toBeTruthy()
+    expect(screen.getAllByRole('link', { name: '换成这个' })[1]?.getAttribute('href')).toBe('#/deploy?source=modelscope&model=Qwen%2FQwen3-8B')
     expect(screen.queryByRole('button', { name: '部署' })).toBeNull()
     await userEvent.setup().click(button('仍然自定义部署'))
     expect(await screen.findByLabelText<HTMLInputElement>('仓库名').then((x) => x.value)).toBe('Qwen/Qwen3-235B-A22B')

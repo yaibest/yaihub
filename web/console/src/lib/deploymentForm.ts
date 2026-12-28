@@ -19,6 +19,8 @@ export interface DeploymentForm {
   pp: string
   dp: string
   ep: boolean
+  /** 固定拆到几台机器；空着时一台放不下才拆。 */
+  nodes: string
   /** 和其他副本共享一张卡；这时没有并行布局，要填显存预算。 */
   shared: boolean
   memoryBudget: string
@@ -51,7 +53,7 @@ export interface DeploymentForm {
 
 export const EMPTY_FORM: DeploymentForm = {
   project: '', name: '', source: 'huggingface', modelId: '', revision: '', tokenSecret: '', include: '', exclude: '',
-  engine: '', engineVersion: '', image: '', tp: '1', pp: '1', dp: '1', ep: false, shared: false, memoryBudget: '', memoryOverhead: '',
+  engine: '', engineVersion: '', image: '', tp: '1', pp: '1', dp: '1', ep: false, nodes: '', shared: false, memoryBudget: '', memoryOverhead: '',
   replicas: '1', warmStandby: '0', priority: '0', deviceModel: '', selector: '', spreadLabel: '', groupLabel: '', maxSessions: '', adapters: [],
   args: '', env: '', envSecrets: '', pip: '', apt: '', pipIndex: '', cpus: '', memory: '', shmSize: '',
   startupTimeout: '', drainTimeout: '', stallTimeout: '', standbyCaches: '', trustRemoteCode: false, offline: false,
@@ -80,6 +82,7 @@ export function fromDeployment(d: FormSource): DeploymentForm {
     pp: text(resources?.layout?.pp ?? 1),
     dp: text(resources?.layout?.dp ?? 1),
     ep: resources?.layout?.ep ?? false,
+    nodes: text(resources?.layout?.nodes),
     shared: Boolean(resources?.memoryBudget),
     memoryBudget: text(resources?.memoryBudget),
     memoryOverhead: text(resources?.memoryOverhead),
@@ -121,6 +124,7 @@ export const formLayout = (f: DeploymentForm) =>
         ...(count(f.pp) > 1 ? { pp: count(f.pp) } : {}),
         ...(count(f.dp) > 1 ? { dp: count(f.dp) } : {}),
         ...(f.ep ? { ep: true } : {}),
+        ...(f.nodes.trim() ? { nodes: count(f.nodes) } : {}),
       }
 
 /** base 是编辑或复制的原配置：表单没有的字段（如部署级环境配置）原样保留。复制时没有 version。 */

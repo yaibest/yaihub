@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION
 TEST_DB_PORT ?= 25439
 export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres
 
-.PHONY: all build tools generate check-generate console lint license test unit test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha soak-images soak
+.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha soak-images soak
 
 all: build
 
@@ -25,6 +25,10 @@ generate:
 	.bin/buf lint
 	.bin/buf generate
 	cd web/console && pnpm generate
+
+## 更新安装包里的官方配方快照，发版前运行
+recipes-snapshot:
+	go run ./internal/recipes/snapshot
 
 ## 生成的代码必须与规范一致
 check-generate: generate

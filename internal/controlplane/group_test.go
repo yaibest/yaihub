@@ -4,6 +4,7 @@ package controlplane
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -17,6 +18,12 @@ import (
 
 func groupReq(tp, pp int) Request {
 	return Request{Deployment: "big", ModelID: "m", Devices: tp * pp, Vendors: []string{"nvidia"}, TP: tp, Groups: pp, MultiNode: true}
+}
+
+func fixed(tp, pp, nodes int) Request {
+	r := groupReq(tp, pp)
+	r.Nodes = nodes
+	return r
 }
 
 func TestPlaceGroup(t *testing.T) {
@@ -48,6 +55,17 @@ func TestPlaceGroup(t *testing.T) {
 				s.w.Nodes[n].Labels["switch"] = v
 			}
 		}, []string{"n2", "n4"}, "全部成员在同一个 switch（b）里"},
+		{"指定两台：一台放得下也拆", []int{16, 8, 8}, fixed(8, 2, 2), nil, []string{"n2", "n3"}, "按你指定的，拆到 2 台节点，每台 8 张"},
+		{"指定两台：张量并行跨节点", []int{8, 8}, fixed(16, 1, 2), nil, []string{"n1", "n2"}, "每台 8 张"},
+		{"指定两台：只有一台", []int{16}, fixed(8, 2, 2), nil, nil, "需要 2 台节点，每台 8 张同型号的加速卡，符合条件的节点不够"},
+		{"指定两台：有一台不空", []int{8, 8}, fixed(8, 2, 2), func(s *sim, _ *Request) { s.occupy("n2", 0) }, nil, "当前只有 1 台有这么多空闲"},
+		{"指定两台：型号不同", []int{8, 8}, fixed(8, 2, 2), func(s *sim, _ *Request) {
+			for _, d := range s.w.Nodes["n1"].Devices {
+				d.Info.Model = "NVIDIA A100"
+			}
+		}, nil, "各节点的卡型号不同"},
+		{"指定两台：引擎不支持", []int{8, 8}, fixed(8, 2, 2), func(_ *sim, r *Request) { r.MultiNode = false }, nil, "没有声明 multi_node"},
+		{"指定一台：不拆", []int{8, 8}, fixed(8, 2, 1), nil, nil, "单台节点最多只有 8 张"},
 		{"没有同域的也能放", []int{8, 8}, groupReq(8, 2), func(s *sim, r *Request) { r.GroupLabel = "switch"; s.w.Nodes["n1"].Labels["switch"] = "a" }, []string{"n1", "n2"}, "通信会慢一些"},
 	}
 	for _, c := range cases {
@@ -407,6 +425,63 @@ func TestWarmStandby(t *testing.T) { // 2-G2
 	if len(s.w.Replicas) != 0 {
 		t.Fatal("停掉的部署不应该留温备")
 	}
+}
+
+// 数据并行分到两台机器：每台各自对外服务，参数各写各的，发到哪一台都不返回 401。
+func TestGroupDataParallel(t *testing.T) { // 2-J5
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.startGateway()
+	for _, name := range []string{"gpu-01", "gpu-02"} {
+		c.node(simnode.Config{Name: name, Devices: 2, Engines: true})
+	}
+	b, err := os.ReadFile("../../test/fake-engine/engine.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.admin.ok("POST", "/engines/fake/versions", api.EngineVersionInput{Yaml: strings.Replace(string(b), "ghcr.io/yaibest/yaihub-fake-engine:dev", "127.0.0.1:1/fake-engine:v1", 1)}, nil)
+	spec := localSpec()
+	spec.Resources.Layout = api.Layout{Dp: 2, Ep: true, Nodes: 2} // 一台就放得下，仍然按指定的分到两台
+	c.admin.ok("POST", "/deployments", api.DeploymentInput{Name: "moe", Replicas: ptr(1), Spec: spec}, nil)
+	c.waitState("moe", api.DepRunning)
+	r := c.replicas("moe")[0]
+	if len(r.Members) != 2 || r.Members[0].Node == r.Members[1].Node {
+		t.Fatalf("没有分到两台：%+v", r.Members)
+	}
+	w, err := c.s.loadWorld(t.Context(), c.s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := c.s.buildSnapshot(t.Context(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range snap.Deployments {
+		if x := d.Replicas; d.Name == "moe" && (len(x) != 1 || len(x[0].Endpoints) != 2 || x[0].EngineKeys[0] == x[0].EngineKeys[1]) {
+			t.Fatalf("网关应看到两个地址，各用各的密钥：%v", x)
+		}
+	}
+	c.admin.ok("POST", "/services", api.ServiceInput{Name: "moe", Spec: api.ServiceSpec{Targets: []api.ServiceTarget{{Deployment: "moe", Weight: 100}}}}, nil)
+	key := c.key(api.ApiKeyInput{Name: "app"})
+	eventually(t, 10*time.Second, "网关可以调用", func() bool { code, _ := c.chat(key, "moe"); return code == 200 })
+	for i := range 6 {
+		if code, body := c.chat(key, "moe"); code != 200 {
+			t.Fatalf("第 %d 个请求：%d %s", i+1, code, body)
+		}
+	}
+	// 张量并行跨机器时提醒没有 RDMA 会慢。
+	spec.Resources.Layout = api.Layout{Tp: 2, Nodes: 2}
+	c.node(simnode.Config{Name: "gpu-03", Devices: 1, Engines: true})
+	c.node(simnode.Config{Name: "gpu-04", Devices: 1, Engines: true})
+	eventually(t, 20*time.Second, "提醒 RDMA", func() bool {
+		var p api.DeploymentPreview
+		c.admin.ok("POST", "/deployments/preview", api.DeploymentInput{Name: "tp", Replicas: ptr(1), Spec: spec}, &p)
+		return slices.ContainsFunc(p.Hints, func(h api.Hint) bool {
+			return h.Level == api.LevelWarn && strings.Contains(h.Message, "没有 RDMA 网卡，会很慢")
+		})
+	})
+	spec.Resources.Layout = api.Layout{Tp: 3, Nodes: 2}
+	c.admin.fails(http.StatusBadRequest, "POST", "/deployments", api.DeploymentInput{Name: "odd", Replicas: ptr(1), Spec: spec})
 }
 
 // 每个成员都对外服务时，请求轮流发给各个成员，每个成员只认自己的引擎密钥。

@@ -18,6 +18,7 @@ import (
 type Imported struct {
 	Engine   *api.EngineVersionSpec
 	Image    string // 和引擎版本不同时才有
+	Imaged   bool   // 命令里写明了镜像，引擎版本是按它找的
 	Model    api.ModelRef
 	Served   string // 对外的模型名，用作服务名
 	Layout   api.Layout
@@ -25,6 +26,9 @@ type Imported struct {
 	Env      map[string]string
 	Remote   bool
 	Notes    []string
+	General  []string          // Notes 里和某一个参数、环境变量无关的
+	Raw      []Arg             // 原来的全部参数
+	RawEnv   map[string]string // 原来的全部环境变量
 	launched launched
 }
 
@@ -56,8 +60,9 @@ func ImportCommand(text string, evs []*api.EngineVersionSpec) (*Imported, error)
 		}
 		return nil, fmt.Errorf("没有认出引擎。支持 %s，以及用它们官方镜像的 docker run", strings.Join(known, "、"))
 	}
-	out := &Imported{Engine: ev, Env: map[string]string{}, Notes: l.notes, launched: *l}
+	out := &Imported{Engine: ev, Env: map[string]string{}, Notes: l.notes, General: slices.Clone(l.notes), RawEnv: l.env, launched: *l}
 	if l.image != "" {
+		out.Imaged = true
 		if tag := imageTag(l.image); tag != imageTag(ev.Image) || !sameRepo(l.image, ev.Image) {
 			i := slices.IndexFunc(evs, func(e *api.EngineVersionSpec) bool {
 				return e.Engine == ev.Engine && sameRepo(l.image, e.Image) && imageTag(e.Image) == tag
@@ -82,6 +87,12 @@ func ImportCommand(text string, evs []*api.EngineVersionSpec) (*Imported, error)
 
 func (m *Imported) note(format string, a ...any) {
 	m.Notes = append(m.Notes, fmt.Sprintf(format, a...))
+}
+
+// general 记下和某一个参数无关的提示。
+func (m *Imported) general(format string, a ...any) {
+	m.note(format, a...)
+	m.General = append(m.General, m.Notes[len(m.Notes)-1])
 }
 
 // ---------- 外壳：脚本、环境变量、docker run ----------
@@ -262,7 +273,7 @@ func matchEngine(l *launched, evs []*api.EngineVersionSpec) (*api.EngineVersionS
 			k[0] = 2
 		}
 		for _, a := range ev.Args {
-			if strings.Contains(a, "{{") || flagName(a) == "" {
+			if strings.Contains(a, "{{") || FlagName(a) == "" {
 				continue
 			}
 			if slices.Contains(words, a) {
@@ -308,6 +319,22 @@ func splitImage(s string) (repo, tag string) {
 
 func imageTag(s string) string { _, t := splitImage(s); return t }
 
+// ImageRepo 是镜像仓库的完整地址，省略的部分补齐；tag 没写是 latest，写的是摘要时为空。
+func ImageRepo(s string) (repo, tag string) {
+	repo, tag = splitImage(s)
+	if strings.Contains(s, "@") {
+		tag = ""
+	}
+	p := strings.Split(repo, "/")
+	if len(p) == 1 {
+		p = []string{"library", p[0]}
+	}
+	if len(p) == 1 || !strings.ContainsAny(p[0], ".:") && p[0] != "localhost" {
+		p = append([]string{"docker.io"}, p...)
+	}
+	return strings.ToLower(strings.Join(p, "/")), tag
+}
+
 // sameRepo 比较镜像仓库，不管前面有没有镜像站的地址。
 func sameRepo(a, b string) bool {
 	short := func(s string) string {
@@ -320,25 +347,27 @@ func sameRepo(a, b string) bool {
 
 // ---------- 参数 ----------
 
-type argGroup struct {
-	flag string
-	vals []string
+// Arg 是一个参数和它的取值。
+type Arg struct {
+	Flag string
+	Vals []string
 }
 
-func groupArgs(words []string) (pos []string, gs []argGroup) {
+// SplitArgs 把一串参数按参数名分组；pos 是最前面不带参数名的部分。
+func SplitArgs(words []string) (pos []string, gs []Arg) {
 	for _, s := range words {
-		n := flagName(s)
+		n := FlagName(s)
 		switch {
 		case n != "":
-			g := argGroup{flag: n}
+			g := Arg{Flag: n}
 			if len(s) > len(n) {
-				g.vals = []string{s[len(n)+1:]}
+				g.Vals = []string{s[len(n)+1:]}
 			}
 			gs = append(gs, g)
 		case len(gs) == 0:
 			pos = append(pos, s)
 		default:
-			gs[len(gs)-1].vals = append(gs[len(gs)-1].vals, s)
+			gs[len(gs)-1].Vals = append(gs[len(gs)-1].Vals, s)
 		}
 	}
 	return pos, gs
@@ -350,11 +379,11 @@ func looksLikeModel(s string) bool { return repoRe.MatchString(s) || strings.Has
 
 func (m *Imported) readArgs(words []string) error {
 	ev := m.Engine
-	c := canon(ev.Aliases)
+	c := Canon(ev.Aliases)
 	flags := func(args []string, key string) map[string]bool { // 用到某个占位符的参数；key 为空时是全部
 		out := map[string]bool{}
 		for _, a := range args {
-			if n := flagName(a); n != "" && (key == "" || strings.Contains(a, "{{"+key+"}}")) {
+			if n := FlagName(a); n != "" && (key == "" || strings.Contains(a, "{{"+key+"}}")) {
 				out[c(n)] = true
 			}
 		}
@@ -370,40 +399,41 @@ func (m *Imported) readArgs(words []string) error {
 		revision = set(ev.Import.Revision)
 	}
 	if ev.MultiNode != nil {
-		nodes = set(slices.Concat(ev.MultiNode.All, ev.MultiNode.NonLeader))
+		nodes = set(nodeArgs(ev.MultiNode))
 	}
 	layout := map[string]string{}
 	for k, a := range ev.LayoutArgs {
-		layout[c(flagName(a))] = k
+		layout[c(FlagName(a))] = k
 	}
 
-	pos, gs := groupArgs(words)
+	pos, gs := SplitArgs(words)
+	defer func() { m.Raw = gs }() // 模型可能写在后面，下面会从里面拿掉
 	id := ""
 	if len(pos) > 0 {
 		id = pos[0]
 	}
 	// 模型写在后面时，会被当成前一个参数的第二个值。
-	if id == "" && !slices.ContainsFunc(gs, func(g argGroup) bool { return model[c(g.flag)] }) {
+	if id == "" && !slices.ContainsFunc(gs, func(g Arg) bool { return model[c(g.Flag)] }) {
 		for i := range gs {
-			if v := gs[i].vals; len(v) > 1 && looksLikeModel(v[len(v)-1]) {
-				id, gs[i].vals = v[len(v)-1], v[:len(v)-1]
+			if v := gs[i].Vals; len(v) > 1 && looksLikeModel(v[len(v)-1]) {
+				id, gs[i].Vals = v[len(v)-1], v[:len(v)-1]
 				break
 			}
 		}
 	}
 	var dropped []string
 	for _, g := range gs {
-		f, v := c(g.flag), strings.Join(g.vals, " ")
+		f, v := c(g.Flag), strings.Join(g.Vals, " ")
 		n, numErr := strconv.Atoi(v)
 		switch {
 		case model[f] && v != "":
-			id = g.vals[0]
+			id = g.Vals[0]
 		case served[f]:
-			if len(g.vals) > 0 {
-				m.Served = g.vals[0]
+			if len(g.Vals) > 0 {
+				m.Served = g.Vals[0]
 			}
-			if len(g.vals) > 1 {
-				m.note("只保留了第一个对外的模型名 %s；其余的可以再建几个服务", m.Served)
+			if len(g.Vals) > 1 {
+				m.general("只保留了第一个对外的模型名 %s；其余的可以再建几个服务", m.Served)
 			}
 		case revision[f] && v != "":
 			m.Model.Revision = v
@@ -421,14 +451,14 @@ func (m *Imported) readArgs(words []string) error {
 				m.Layout.Dp = n
 			}
 		case nodes[f]:
-			dropped = append(dropped, g.flag)
+			dropped = append(dropped, g.Flag)
 		case key[f]:
-			m.note("调用密钥由平台管理，原来的 %s 没有带过来。部署后到“API 密钥”里新建", g.flag)
+			m.note("调用密钥由平台管理，原来的 %s 没有带过来。部署后到“API 密钥”里新建", g.Flag)
 		case managed[f]: // 监听地址、端口等，平台自己生成
-		case len(g.vals) == 1:
-			m.Args = append(m.Args, g.flag+"="+v)
+		case len(g.Vals) == 1:
+			m.Args = append(m.Args, g.Flag+"="+v)
 		default:
-			m.Args = append(append(m.Args, g.flag), g.vals...)
+			m.Args = append(append(m.Args, g.Flag), g.Vals...)
 		}
 	}
 	if len(dropped) > 0 {
@@ -456,7 +486,7 @@ func (m *Imported) readModel(id string) {
 			}
 		}
 		if best < 0 {
-			m.note("模型目录 %s 在容器里，命令没有把它挂载进来。请改成节点上的目录", id)
+			m.general("模型目录 %s 在容器里，命令没有把它挂载进来。请改成节点上的目录", id)
 			return
 		}
 		x := l.mounts[best]
@@ -467,11 +497,14 @@ func (m *Imported) readModel(id string) {
 		l.mounts = slices.Delete(slices.Clone(l.mounts), best, best+1)
 	}
 	if !strings.HasPrefix(m.Model.Id, "/") {
-		m.note("模型目录 %s 不是绝对路径，请改成节点上的绝对路径", m.Model.Id)
+		m.general("模型目录 %s 不是绝对路径，请改成节点上的绝对路径", m.Model.Id)
 	}
 }
 
 var secretEnvRe = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSWORD|PASSWD|_KEY)$`)
+
+// SecretEnv 按名字判断一个环境变量是不是密钥。
+func SecretEnv(name string) bool { return secretEnvRe.MatchString(name) }
 
 // readEnv 处理环境变量和挂载。密钥不放进明文的环境变量里。
 func (m *Imported) readEnv() {
@@ -500,11 +533,11 @@ func (m *Imported) readEnv() {
 		if strings.Contains(x[0]+x[1], ".cache") {
 			continue // 下载缓存由平台管理
 		}
-		m.note("挂载 %s → %s 没有带过来", x[0], x[1])
+		m.general("挂载 %s → %s 没有带过来", x[0], x[1])
 	}
 	for _, a := range m.Args {
 		if strings.Contains(a, "$") {
-			m.note("启动参数 %s 里引用了变量，请改成实际的值", a)
+			m.general("启动参数 %s 里引用了变量，请改成实际的值", a)
 		}
 	}
 }

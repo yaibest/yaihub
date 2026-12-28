@@ -376,7 +376,7 @@ func TestClientSecrets(t *testing.T) {
 	// 连不上副本是最容易把地址写进日志的情况。
 	g.snap.Keys = []*pb.GwKey{{Id: "k1", Hash: wire.HashKey(userKey)}}
 	g.snap.Deployments = nil
-	g.replica("dep", dead(t))
+	g.replica("dep", dead)
 	if _, s := try("?token=" + tok); s != 502 {
 		t.Error(s)
 	}
@@ -861,7 +861,7 @@ func TestServerFailover(t *testing.T) {
 	addrA, stopA := a.start(t, ca, "127.0.0.1:0")
 	addrB, stopB := b.start(t, ca, "127.0.0.1:0")
 	defer stopB()
-	down := dead(t)
+	down := dead
 	// 启动参数里第一个地址不通；B 的地址只出现在快照里。
 	cfg.Server = "https://" + down + ",https://" + addrA
 	snap := func(name string) *pb.GatewaySnapshot {

@@ -100,6 +100,12 @@ func estimate(t *testing.T, w *World, h api.ModelHints, preset string, engine st
 			e.preset = p
 		}
 	}
+	e.launch = newLaunchPlan(e.ev, e.in.Model.Id)
+	for _, r := range h.Recipe.Engines {
+		if r.Engine == engine {
+			e.launch.useBuiltin(&h.Recipe, r.Args)
+		}
+	}
 	var out api.Recommendation
 	if err := e.run(&out); err != nil {
 		t.Fatal(err)
@@ -305,6 +311,8 @@ func newFakeSearch(t *testing.T) *fakeSearch {
 			_, _ = fmt.Fprintf(w, `{"Data":{"Files":[{"Path":"model.safetensors","Size":%d},{"Path":"original/consolidated.00.pth","Size":%d}]}}`, 8*gb, 392*gb)
 		case r.URL.Path == "/api/v1/models/org/quants/repo/files":
 			_, _ = fmt.Fprintf(w, `{"Data":{"Files":[{"Path":"m-Q4_K_M.gguf","Size":%d},{"Path":"m-Q8_0.gguf","Size":%d}]}}`, 100*gb, 300*gb)
+		case strings.HasPrefix(r.URL.Path, "/org/demo-4B/") && strings.HasSuffix(r.URL.Path, "/README.md"):
+			_, _ = fmt.Fprint(w, "# demo\n```bash\nvllm serve org/demo-4B --reasoning-parser demo\n```\n")
 		case strings.HasSuffix(r.URL.Path, "/config.json"):
 			_, _ = fmt.Fprint(w, `{"architectures":["LlamaForCausalLM"],"num_hidden_layers":36,"num_attention_heads":32,"num_key_value_heads":8,"head_dim":128,"max_position_embeddings":40960}`)
 		default:
@@ -533,6 +541,63 @@ func TestWeightSize(t *testing.T) {
 }
 
 // 图片模型：FLUX.2-klein-4B，真机上峰值 19.5 GiB；生成部分逐层放到内存后 13.6 GiB。
+// 几种卡混用：推荐的放置和写出来的部署，都不能落到放不下的卡上。
+func TestRecommendMixedCards(t *testing.T) { // 2-H6
+	t.Parallel()
+	mixed := []int64{24, 48, 80, 141}
+	check := func(name string, cards []int64, h api.ModelHints, engine string, floor func(devices int) int64) (pinned, free int) {
+		t.Helper()
+		s := newSim(t, 2, 4, 2, 2)
+		for i, m := range cards {
+			setMemory(s.w.Nodes[fmt.Sprintf("n%d", i+1)], m*gb)
+		}
+		r := estimate(t, s.w, h, defaultPreset, engine)
+		if len(r.Options) == 0 {
+			t.Errorf("%s：没有推荐：%s", name, r.Problem)
+		}
+		for _, o := range r.Options {
+			res := o.Input.Spec.Resources
+			if res.MemoryBudget != "" {
+				continue // 共享一张卡时，调度按预算找卡
+			}
+			need := floor(max(res.Layout.Tp, 1) * max(res.Layout.Pp, 1))
+			if o.Placement.Node == "n1" && cards[0]*gb*9/10 < need {
+				t.Errorf("%s：%s 每张卡至少要 %s，放到了 %d GiB 的卡上", name, o.Tier, gib(need), cards[0])
+			}
+			switch {
+			case res.DeviceModel != "":
+				pinned++
+				if !strings.Contains(strings.Join(o.Reasons, " "), "只用 "+res.DeviceModel) {
+					t.Errorf("%s：%s 限定了型号，没有说明", name, o.Tier)
+				}
+			case cards[0]*gb*9/10 < need:
+				t.Errorf("%s：%s 没有限定型号，以后可能放到 %d GiB 的卡上", name, o.Tier, cards[0])
+			default:
+				free++
+			}
+		}
+		return pinned, free
+	}
+	pinned, free := 0, 0
+	for size := int64(4); size <= 200; size += 7 {
+		h := qwen8
+		h.SizeBytes = size * gb
+		p, _ := check(fmt.Sprintf("对话 %d GiB", size), mixed, h, "vllm", func(n int) int64 { return h.SizeBytes / int64(n) })
+		pinned += p
+		// 卡都一样大时不限定，坏了一张还能换到别的卡。
+		same, f := check(fmt.Sprintf("一种卡，%d GiB", size), []int64{80, 80, 80, 80}, h, "vllm", func(n int) int64 { return h.SizeBytes / int64(n) })
+		if same > 0 {
+			t.Errorf("只有一种卡，不该限定型号：%d GiB", size)
+		}
+		free += f
+	}
+	h := api.ModelHints{Type: "image", SizeBytes: 40 * gb}
+	p, _ := check("图片", mixed, h, "vllm-omni-image", func(int) int64 { return h.SizeBytes })
+	if pinned == 0 || free == 0 || p != 1 {
+		t.Errorf("限定型号的 %d 个，不限定的 %d 个，图片 %d 个", pinned, free, p)
+	}
+}
+
 func TestRecommendImage(t *testing.T) { // 2-I4
 	t.Parallel()
 	klein := api.ModelHints{Type: "image", SizeBytes: 15_964_000_000, DenoiserBytes: 7_751_000_000}
@@ -671,5 +736,68 @@ func TestRemoteCodeHint(t *testing.T) {
 		if readConfig([]byte(config), &h); h.RemoteCode != want || (len(h.Warnings) > 0) != want {
 			t.Errorf("%s：%v %v", config, h.RemoteCode, h.Warnings)
 		}
+	}
+}
+
+// 用户可以改每个副本几张卡、几个副本；一台机器放不下时自动分到几台。
+func TestRecommendCounts(t *testing.T) { // 2-J4
+	h := qwen8
+	run := func(size int64, in api.RecommendInput, engine string, nodes ...int) api.Recommendation {
+		t.Helper()
+		s := newSim(t, nodes...)
+		for _, n := range s.w.Nodes {
+			setMemory(n, 24*gb)
+		}
+		h := h
+		h.SizeBytes = size
+		in.Model = api.ModelRef{Source: api.SourceHuggingFace, Id: "o/m"}
+		e := &estimator{world: s.w, ev: builtinEngine(t, engine), hints: &h, in: in, preset: api.Preset{Title: "通用", Values: map[string]string{"context_length": "32768"}, Concurrency: 4}}
+		e.launch = newLaunchPlan(e.ev, "o/m")
+		var out api.Recommendation
+		if err := e.run(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	layouts := func(r api.Recommendation) string {
+		var out []string
+		for _, o := range r.Options {
+			l := o.Input.Spec.Resources.Layout
+			out = append(out, fmt.Sprintf("%s tp%d pp%d 台%d", o.Tier, l.Tp, max(l.Pp, 1), max(len(o.Placement.Members), 1)))
+		}
+		return strings.Join(out, "，")
+	}
+	for name, c := range map[string]struct {
+		got  api.Recommendation
+		want string
+		text string
+	}{
+		"一台放得下就不拆":   {run(60*gb, api.RecommendInput{}, "vllm", 4, 4), "balanced tp4 pp1 台1", ""},
+		"一台放不下，分到两台": {run(60*gb, api.RecommendInput{}, "vllm", 2, 2), "balanced tp2 pp2 台2", "分到 2 台，每台 2 张"},
+		"分到三台":       {run(50*gb, api.RecommendInput{}, "vllm", 1, 1, 1), "balanced tp1 pp3 台3", "分到 3 台"},
+		"几台加起来也放不下":  {run(400*gb, api.RecommendInput{}, "vllm", 2, 2), "", "放不下"},
+		"指定四张":       {run(16*gb, api.RecommendInput{Devices: 4}, "vllm", 4), "balanced tp4 pp1 台1", "按你选的，用 4 张"},
+		"指定的张数一台不够":  {run(16*gb, api.RecommendInput{Devices: 4}, "vllm", 2, 2), "balanced tp2 pp2 台2", ""},
+		"张数除不尽注意力头":  {run(16*gb, api.RecommendInput{Devices: 3}, "vllm", 4), "", "32 个注意力头"},
+		"卡不够":        {run(16*gb, api.RecommendInput{Devices: 8}, "vllm", 4), "", "要 8 张空闲的同型号卡"},
+		"指定一张":       {run(60*gb, api.RecommendInput{Devices: 1}, "vllm", 4), "", "放不下"},
+	} {
+		if got := layouts(c.got); !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
+			t.Errorf("%s：得到 %s，应为 %s", name, got, c.want)
+		}
+		text := c.got.Problem
+		for _, o := range c.got.Options {
+			text += strings.Join(o.Reasons, " ")
+		}
+		if !strings.Contains(text, c.text) {
+			t.Errorf("%s：没有说明“%s”：%s", name, c.text, text)
+		}
+	}
+	r := run(16*gb, api.RecommendInput{Replicas: 3, Devices: 2}, "vllm", 4)
+	if len(r.Options) == 0 || *r.Options[0].Input.Replicas != 3 || !strings.Contains(strings.Join(r.Options[0].Reasons, " "), "只放得下 2 个副本，其余 1 个会等") {
+		t.Errorf("副本数：%+v", r.Options)
+	}
+	if r = run(16*gb, api.RecommendInput{Replicas: 2, Devices: 2}, "vllm", 4); strings.Contains(strings.Join(r.Options[0].Reasons, " "), "只放得下") {
+		t.Errorf("放得下时不该提醒：%v", r.Options[0].Reasons)
 	}
 }

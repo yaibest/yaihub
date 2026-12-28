@@ -20,11 +20,12 @@ import (
 	"github.com/yaibest/yaihub/test/simnode"
 )
 
-// TestEveryCommand 把其余命令各执行一遍，并检查没有漏掉任何命令。
-func TestEveryCommand(t *testing.T) {
+// testCluster 启动控制面和两台模拟节点，登录好。
+func testCluster(t *testing.T) {
+	t.Helper()
 	db, dir, addr := testdb.URL(t), t.TempDir(), freePort(t)
 	t.Setenv("YAIHUB_CONFIG", filepath.Join(t.TempDir(), "config.json"))
-	defer start(t, addr, db, dir)()
+	t.Cleanup(start(t, addr, db, dir))
 	pass := regexp.MustCompile(`临时密码：(\S+)`).FindStringSubmatch(must(t, "", "reset-password", "--database", db))[1]
 	eventually(t, func() bool {
 		_, err := cli(t, "y\n"+pass+"\nnew-password-1\nnew-password-1\n", "login", "https://"+addr)
@@ -37,19 +38,27 @@ func TestEveryCommand(t *testing.T) {
 		if name == "gpu-02" {
 			tok = regexp.MustCompile(`--token (\S+)`).FindStringSubmatch(must(t, "", "node", "add"))[1]
 		}
-		n, err := simnode.Join(context.Background(), simnode.Config{Server: addr, Fingerprint: fp, Token: tok, Name: name, Devices: 2})
+		n, err := simnode.Join(context.Background(), simnode.Config{Server: addr, Fingerprint: fp, Token: tok, Name: name, Devices: 2, Card: &api.Device{Vendor: "nvidia", Model: "NVIDIA A100-SXM4-80GB", MemoryBytes: 80 << 30, ComputeCapability: "8.0"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		n.Start()
-		defer n.Kill()
+		t.Cleanup(n.Kill)
 	}
-	wait := func(want string, args ...string) string {
-		t.Helper()
-		var out string
-		eventually(t, func() bool { out = must(t, "", args...); return strings.Contains(out, want) }, "yaihub "+strings.Join(args, " ")+" 里出现 "+want)
-		return out
-	}
+}
+
+// waitFor 反复执行一条命令，直到输出里出现 want。
+func waitFor(t *testing.T, want string, args ...string) string {
+	t.Helper()
+	var out string
+	eventually(t, func() bool { out = must(t, "", args...); return strings.Contains(out, want) }, "yaihub "+strings.Join(args, " ")+" 里出现 "+want)
+	return out
+}
+
+// TestEveryCommand 把其余命令各执行一遍，并检查没有漏掉任何命令。
+func TestEveryCommand(t *testing.T) {
+	testCluster(t)
+	wait := func(want string, args ...string) string { t.Helper(); return waitFor(t, want, args...) }
 	// line 返回含有 key 的那一行的第一列。
 	line := func(out, key string) string {
 		t.Helper()
@@ -153,6 +162,27 @@ targets: [{ deployment: demo, weight: 100 }]
 	if out := must(t, "", args...); !strings.Contains(out, "balanced") || !strings.Contains(out, "省资源") {
 		t.Fatalf("推荐不对：\n%s", out)
 	}
+	// 整条命令直接部署：“--”后面的参数不当成 yaihub 的；会加载别的代码的参数，要另外加 --trust。
+	run := []string{"deploy", "run", "--yes", "--source", "huggingface", "--replicas", "2", "--", "vllm", "serve", "org/small", "--served-model-name", "chat", "-tp", "8", "--tool-parser-plugin", "my parser.py"}
+	if _, err := cli(t, "", run...); err == nil || !strings.Contains(err.Error(), "--trust") {
+		t.Fatalf("没有信任就部署了：%v", err)
+	}
+	must(t, "", slices.Insert(slices.Clone(run), 2, "--trust")...)
+	if out := must(t, "", "deploy", "ls"); line(out, "org/small") != "chat" && line(out, "chat") != "chat" {
+		t.Fatalf("部署名应沿用命令里的对外模型名：\n%s", out)
+	}
+	if out := must(t, "", "service", "ls"); !strings.Contains(out, "chat") {
+		t.Fatalf("没有创建服务：\n%s", out)
+	}
+	var made api.Deployment
+	if err := c.call(context.Background(), "GET", "/deployments/chat", nil, &made); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(made.Spec.Args, "--tool-parser-plugin=my parser.py") || made.Replicas != 2 || made.Spec.Resources.Layout.Tp > 2 || made.Spec.TrustRemoteCode {
+		t.Fatalf("部署不对：%+v", made)
+	}
+	must(t, "", "service", "rm", "chat")
+	must(t, "", "deploy", "rm", "chat")
 	// 从命令导入，输出的 YAML 能直接 apply。
 	if err := os.WriteFile(f, []byte("docker run --gpus all -v /data:/data vllm/vllm-openai:v0.35.0 --model /data/m --max-model-len 8192"), 0o600); err != nil {
 		t.Fatal(err)
@@ -199,6 +229,24 @@ targets: [{ deployment: demo, weight: 100 }]
 	if _, err := cli(t, "", "node", "comm-test", "gpu-01", "gpu-02"); err == nil || !strings.Contains(err.Error(), "地址") {
 		t.Fatalf("两台模拟节点地址相同，应说明：%v", err)
 	}
+	must(t, "", "project", "create", "tmp")
+	must(t, "", "project", "rm", "tmp")
+	must(t, "", "pool", "create", "tmp")
+	must(t, "", "pool", "rm", "tmp")
+	must(t, "", "node", "rm", "gpu-02")
+	eventually(t, func() bool { return !strings.Contains(must(t, "", "node", "ls"), "gpu-02") }, "节点移除")
+
+	must(t, "new-password-1\nnew-password-2\nnew-password-2\n", "passwd")
+	must(t, "", "logout")
+	if _, err := cli(t, "", "node", "ls"); err == nil {
+		t.Fatal("退出后还能访问")
+	}
+}
+
+// TestNodeUpgradeCommands 单独一个测试：每一步要等节点重新连上，共约 45 秒，分开后能和别的同时跑。
+func TestNodeUpgradeCommands(t *testing.T) {
+	testCluster(t)
+	waitFor(t, "gpu-02", "node", "ls")
 	must(t, "", "node", "upgrade", "gpu-01", "--image", "x:v2")
 	must(t, "", "node", "upgrade-all", "x:v3", "--canary", "gpu-01")
 	upgrade := func(st api.NodeUpgradeState) (id string) {
@@ -219,22 +267,9 @@ targets: [{ deployment: demo, weight: 100 }]
 	}
 	must(t, "", "node", "upgrade-continue", upgrade(api.UpgradeWaiting))
 	upgrade(api.UpgradeAllDone)
-	wait("已升级", "node", "upgrades")
+	waitFor(t, "已升级", "node", "upgrades")
 	must(t, "", "node", "upgrade-all", "x:v4", "--canary", "gpu-02")
 	must(t, "", "node", "upgrade-cancel", upgrade(api.UpgradeWaiting))
-
-	must(t, "", "project", "create", "tmp")
-	must(t, "", "project", "rm", "tmp")
-	must(t, "", "pool", "create", "tmp")
-	must(t, "", "pool", "rm", "tmp")
-	must(t, "", "node", "rm", "gpu-02")
-	eventually(t, func() bool { return !strings.Contains(must(t, "", "node", "ls"), "gpu-02") }, "节点移除")
-
-	must(t, "new-password-1\nnew-password-2\nnew-password-2\n", "passwd")
-	must(t, "", "logout")
-	if _, err := cli(t, "", "node", "ls"); err == nil {
-		t.Fatal("退出后还能访问")
-	}
 }
 
 // fakeHub 是假的模型仓库：一个 2 GiB 的模型。

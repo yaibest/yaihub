@@ -266,6 +266,7 @@ function Editor({ engines, current, seed: initial, onReload }: { engines: readon
             </div>
             <div className="row">
               <Check checked={form.ep} onChange={(ep) => set({ ep })}>专家并行（MoE 模型）</Check>
+              <label className="row tight mt"><span className="small muted">分到几台机器</span><Input className="w-28" type="number" min={1} placeholder="自动" aria-label="分到几台机器" {...bind('nodes')} /></label>
               <span className="space" />
               <span className="mt">每副本 <b data-testid="devices">{perReplica}</b> 张卡</span>
             </div>
