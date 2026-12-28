@@ -67,11 +67,12 @@ func (w *World) cards(req Request) []card {
 
 // wholeGroup 找一组同一节点、同一型号、现在就空着的卡，perCard 是 n 张卡时每张卡要用的显存。
 func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memory int64) {
-	return groupOf(cards, heads, 0, perCard)
+	g := groupOf(cards, heads, 0, perCard)
+	return g.devices, g.memory
 }
 
 // groupOf 同 wholeGroup；only 不为 0 时只考虑正好这么多张。
-func groupOf(cards []card, heads, only int, perCard func(n int) int64) (n int, memory int64) {
+func groupOf(cards []card, heads, only int, perCard func(n int) int64) (best group) {
 	type key struct {
 		node, model string
 		memory      int64
@@ -85,27 +86,30 @@ func groupOf(cards []card, heads, only int, perCard func(n int) int64) (n int, m
 			most = max(most, free[k])
 		}
 	}
-	for n = max(only, 1); n <= most && (only == 0 || n == only); n *= 2 {
+	for n := max(only, 1); n <= most && (only == 0 || n == only); n *= 2 {
 		if heads > 0 && heads%n != 0 {
 			continue
 		}
+		need := perCard(n)
 		for k, count := range free {
-			// 几种卡都放得下时用显存小的，把大卡留给大模型。
-			if count >= n && float64(perCard(n)) <= float64(k.memory)*wholeUse && (memory == 0 || k.memory < memory) {
-				memory = k.memory
+			// 几种卡都放得下时用显存小的，把大卡留给大模型；一样大时按型号的名字，每次结果相同。
+			if count >= n && float64(need) <= float64(k.memory)*wholeUse && (best.devices == 0 || cmp.Or(cmp.Compare(k.memory, best.memory), cmp.Compare(k.model, best.model)) < 0) {
+				best = group{n, 1, k.memory, k.model, need}
 			}
 		}
-		if memory > 0 {
-			return n, memory
+		if best.devices > 0 {
+			return best
 		}
 	}
-	return 0, 0
+	return group{}
 }
 
-// group 是一个副本用的一组整卡。devices 是总数，平均分在 nodes 台机器上；memory 是每张卡的显存。
+// group 是一个副本用的一组整卡。devices 是总数，平均分在 nodes 台机器上；memory、model 是每张卡的显存和型号，need 是每张卡至少要用多少。
 type group struct {
 	devices, nodes int
 	memory         int64
+	model          string
+	need           int64
 }
 
 // across 找分在几台机器上的一组卡：每台张数相同、型号相同，总数最少；一台放不下时才用。
@@ -137,8 +141,8 @@ func across(cards []card, heads, only, count int, perCard func(n int) int64) (be
 				if only > 0 && n != only || only == 0 && per&(per-1) != 0 || heads > 0 && heads%per != 0 {
 					continue
 				}
-				if float64(perCard(n)) <= float64(k.memory)*wholeUse && (best.devices == 0 || n < best.devices || n == best.devices && (m < best.nodes || m == best.nodes && k.memory < best.memory)) {
-					best = group{n, m, k.memory}
+				if float64(perCard(n)) <= float64(k.memory)*wholeUse && (best.devices == 0 || n < best.devices || n == best.devices && cmp.Or(cmp.Compare(m, best.nodes), cmp.Compare(k.memory, best.memory), cmp.Compare(k.model, best.model)) < 0) {
+					best = group{n, m, k.memory, k.model, perCard(n)}
 				}
 			}
 		}
@@ -149,8 +153,8 @@ func across(cards []card, heads, only, count int, perCard func(n int) int64) (be
 // group 找放得下的一组整卡：先在一台机器里找，放不下再分到几台机器上。
 func (e *estimator) group(perCard func(n int) int64) group {
 	if e.in.Nodes <= 1 {
-		if n, m := groupOf(e.cards, e.hints.AttentionHeads, e.in.Devices, perCard); n > 0 {
-			return group{n, 1, m}
+		if g := groupOf(e.cards, e.hints.AttentionHeads, e.in.Devices, perCard); g.devices > 0 {
+			return g
 		}
 	}
 	if e.ev.MultiNode == nil || !e.chat || e.in.Nodes == 1 {
@@ -215,9 +219,9 @@ func imageFit(size int64, cards []card) api.HubFit {
 		return api.HubFit{State: api.FitUnknown, Text: "现在没有可用的加速卡"}
 	case !slices.ContainsFunc(cards, func(c card) bool { return c.whole }):
 		return api.HubFit{State: api.FitNone, Text: "要一张空闲的整卡，现在没有"}
-	case wholeCard(cards, size+imageOverhead) > 0:
+	case wholeCard(cards, size+imageOverhead).devices > 0:
 		return api.HubFit{State: api.FitCard, Text: "一张卡放得下"}
-	case wholeCard(cards, size/3+offloadOverhead) > 0: // 生成部分通常占一半以上，仓库里还可能有重复的权重
+	case wholeCard(cards, size/3+offloadOverhead).devices > 0: // 生成部分通常占一半以上，仓库里还可能有重复的权重
 		return api.HubFit{State: api.FitUnknown, Text: "可能要把部分权重放到内存"}
 	}
 	return api.HubFit{State: api.FitNone, Text: fmt.Sprintf("放不下：约需 %s", gibUp(size+imageOverhead))}
@@ -412,6 +416,8 @@ type plan struct {
 	concurrency float64
 	offload     bool            // 把生成部分逐层放到内存
 	model       string          // 只用这种型号的卡
+	card        string          // 整卡时，按哪种卡算的
+	need        int64           // 整卡时，每张卡至少要用多少显存
 	layout      *catalog.Layout // 不为空时照它，否则用 devices 张卡做张量并行
 	reasons     []string
 }
@@ -667,15 +673,9 @@ func (e *estimator) plans(limit int) []plan {
 	return out
 }
 
-// wholeCard 找一张空闲的整卡，返回它的显存；没有放得下的返回 0。
-func wholeCard(cards []card, need int64) int64 {
-	_, m := wholeGroup(cards, 0, func(n int) int64 {
-		if n > 1 {
-			return math.MaxInt64
-		}
-		return need
-	})
-	return m
+// wholeCard 找一张空闲的整卡；没有放得下的返回空的 group。
+func wholeCard(cards []card, need int64) group {
+	return groupOf(cards, 0, 1, func(int) int64 { return need })
 }
 
 // offloaded 是把生成部分逐层放到内存后要的显存；分不出生成部分，或引擎没有这个参数时返回 0。
@@ -689,11 +689,13 @@ func (e *estimator) offloaded() int64 {
 
 // imagePlans 是图片模型的配置。没有 KV 缓存；引擎不能限制显存，所以只用一张整卡，放不下时把生成部分放到内存。
 func (e *estimator) imagePlans() []plan {
-	if need := e.size + imageOverhead; wholeCard(e.cards, need) > 0 {
-		return []plan{{tier: api.TierBalanced, title: "均衡", devices: 1, memory: need, reasons: []string{"独占一张空闲的卡，不受别的副本影响"}}}
+	need := e.size + imageOverhead
+	if g := wholeCard(e.cards, need); g.devices > 0 {
+		return []plan{{tier: api.TierBalanced, title: "均衡", devices: 1, card: g.model, need: need, memory: need, reasons: []string{"独占一张空闲的卡，不受别的副本影响"}}}
 	}
-	if need := e.offloaded(); need > 0 && wholeCard(e.cards, need) > 0 {
-		return []plan{{tier: api.TierLean, title: "省显存", devices: 1, memory: need, offload: true, reasons: []string{
+	need = e.offloaded()
+	if g := wholeCard(e.cards, need); need > 0 && g.devices > 0 {
+		return []plan{{tier: api.TierLean, title: "省显存", devices: 1, card: g.model, need: need, memory: need, offload: true, reasons: []string{
 			fmt.Sprintf("一张卡放不下全部权重，生成部分（%s）逐层放到内存，生成会慢一些", gib(e.hints.DenoiserBytes)),
 			"独占一张空闲的卡，不受别的副本影响",
 		}}}
@@ -720,7 +722,7 @@ func (e *estimator) imageShortage() string {
 
 func (e *estimator) whole(tier api.RecommendOptionTier, title string, g group, context int) plan {
 	use := int64(float64(g.memory) * wholeUse)
-	p := plan{tier: tier, title: title, devices: g.devices, memory: use, context: context, concurrency: e.holds(g.devices, context, use)}
+	p := plan{tier: tier, title: title, devices: g.devices, card: g.model, need: g.need, memory: use, context: context, concurrency: e.holds(g.devices, context, use)}
 	switch {
 	case g.nodes > 1:
 		p.layout = &catalog.Layout{TP: g.devices / g.nodes, PP: g.nodes, DP: 1, Nodes: e.in.Nodes}
@@ -779,7 +781,7 @@ func (e *estimator) official() (plan, bool) {
 	if free(same, n/nodes) < nodes {
 		return plan{}, false
 	}
-	p := e.whole(api.TierOfficial, "官方", group{n, nodes, same[0].Info.MemoryBytes}, 0)
+	p := e.whole(api.TierOfficial, "官方", group{devices: n, nodes: nodes, memory: same[0].Info.MemoryBytes}, 0)
 	p.model, p.layout = same[0].Info.Model, &x
 	p.context = e.hints.ContextLength
 	if args, _ := catalog.ParamArgs(e.ev, map[string]string{catalog.ParamContext: "1"}); len(args) > 0 {
@@ -854,7 +856,7 @@ func (e *estimator) pasted(limit int) (plan, bool) {
 		for context > leanContext && float64(e.need(n, context, 1)) > float64(same[0].Info.MemoryBytes)*wholeUse {
 			context = max(context/2, leanContext)
 		}
-		p := e.whole(api.TierBalanced, "均衡", group{n, nodes, same[0].Info.MemoryBytes}, context)
+		p := e.whole(api.TierBalanced, "均衡", group{devices: n, nodes: nodes, memory: same[0].Info.MemoryBytes}, context)
 		p.layout, p.model = &x, m
 		p.reasons = []string{fmt.Sprintf("按命令写的，用 %d 台机器，每台 %d 张", nodes, n/nodes), split(x, nodes)}
 		return p, true
@@ -874,6 +876,11 @@ func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 		spec.Resources.Layout.Tp = p.devices
 	}
 	spec.Resources.DeviceModel = p.model
+	// 是按这种卡算的。有的卡放不下时写明型号，否则现在或以后可能被放到那种卡上。
+	if p.card != "" && p.model == "" && slices.ContainsFunc(e.cards, func(c card) bool { return float64(c.Info.MemoryBytes)*wholeUse < float64(p.need) }) {
+		spec.Resources.DeviceModel = p.card
+		p.reasons = append(slices.Clone(p.reasons), "只用 "+p.card+"，因为有的卡放不下它")
+	}
 	values := map[string]string{}
 	exact := p.tier == api.TierOfficial
 	for k, v := range e.values {

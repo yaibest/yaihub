@@ -541,6 +541,63 @@ func TestWeightSize(t *testing.T) {
 }
 
 // 图片模型：FLUX.2-klein-4B，真机上峰值 19.5 GiB；生成部分逐层放到内存后 13.6 GiB。
+// 几种卡混用：推荐的放置和写出来的部署，都不能落到放不下的卡上。
+func TestRecommendMixedCards(t *testing.T) { // 2-H6
+	t.Parallel()
+	mixed := []int64{24, 48, 80, 141}
+	check := func(name string, cards []int64, h api.ModelHints, engine string, floor func(devices int) int64) (pinned, free int) {
+		t.Helper()
+		s := newSim(t, 2, 4, 2, 2)
+		for i, m := range cards {
+			setMemory(s.w.Nodes[fmt.Sprintf("n%d", i+1)], m*gb)
+		}
+		r := estimate(t, s.w, h, defaultPreset, engine)
+		if len(r.Options) == 0 {
+			t.Errorf("%s：没有推荐：%s", name, r.Problem)
+		}
+		for _, o := range r.Options {
+			res := o.Input.Spec.Resources
+			if res.MemoryBudget != "" {
+				continue // 共享一张卡时，调度按预算找卡
+			}
+			need := floor(max(res.Layout.Tp, 1) * max(res.Layout.Pp, 1))
+			if o.Placement.Node == "n1" && cards[0]*gb*9/10 < need {
+				t.Errorf("%s：%s 每张卡至少要 %s，放到了 %d GiB 的卡上", name, o.Tier, gib(need), cards[0])
+			}
+			switch {
+			case res.DeviceModel != "":
+				pinned++
+				if !strings.Contains(strings.Join(o.Reasons, " "), "只用 "+res.DeviceModel) {
+					t.Errorf("%s：%s 限定了型号，没有说明", name, o.Tier)
+				}
+			case cards[0]*gb*9/10 < need:
+				t.Errorf("%s：%s 没有限定型号，以后可能放到 %d GiB 的卡上", name, o.Tier, cards[0])
+			default:
+				free++
+			}
+		}
+		return pinned, free
+	}
+	pinned, free := 0, 0
+	for size := int64(4); size <= 200; size += 7 {
+		h := qwen8
+		h.SizeBytes = size * gb
+		p, _ := check(fmt.Sprintf("对话 %d GiB", size), mixed, h, "vllm", func(n int) int64 { return h.SizeBytes / int64(n) })
+		pinned += p
+		// 卡都一样大时不限定，坏了一张还能换到别的卡。
+		same, f := check(fmt.Sprintf("一种卡，%d GiB", size), []int64{80, 80, 80, 80}, h, "vllm", func(n int) int64 { return h.SizeBytes / int64(n) })
+		if same > 0 {
+			t.Errorf("只有一种卡，不该限定型号：%d GiB", size)
+		}
+		free += f
+	}
+	h := api.ModelHints{Type: "image", SizeBytes: 40 * gb}
+	p, _ := check("图片", mixed, h, "vllm-omni-image", func(int) int64 { return h.SizeBytes })
+	if pinned == 0 || free == 0 || p != 1 {
+		t.Errorf("限定型号的 %d 个，不限定的 %d 个，图片 %d 个", pinned, free, p)
+	}
+}
+
 func TestRecommendImage(t *testing.T) { // 2-I4
 	t.Parallel()
 	klein := api.ModelHints{Type: "image", SizeBytes: 15_964_000_000, DenoiserBytes: 7_751_000_000}

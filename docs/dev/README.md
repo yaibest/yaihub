@@ -41,7 +41,7 @@ make images && make dev
 | `test/perf/gateway` | 网关延迟，方法见 [S-05](../spikes/s05-gateway-baseline.md) |
 | `tools/scan.sh` | 物料清单和漏洞扫描 |
 
-没有 Docker 也想模拟很多节点时，用 `test/simnode/cmd`。
+没有 Docker 也想模拟很多节点时，用 `test/simnode/cmd`。加上 `--card "NVIDIA H200" --card-memory 141` 就当作这种卡，用来看推荐配置。
 
 ## 其他
 

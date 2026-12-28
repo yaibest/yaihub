@@ -13,6 +13,18 @@
 
 `--preset` 选用途：`general`（默认）、`low-latency`、`throughput`、`long-context`、`small-memory`。推荐是估算，没有压测过。
 
+模型说明或 [vLLM 官方配方](https://recipes.vllm.ai) 里有启动命令时，直接拿来用：
+
+```bash
+./yaihub deploy run -- vllm serve Qwen/Qwen3-8B --reasoning-parser qwen3
+```
+
+- 命令里的卡数、上下文长度多半是给别的卡写的，平台按现有的卡重新算，并列出每一处不同，确认后才部署。
+- 要指定卡数、机器数、副本数，写在 `--` 前面：`--devices 4 --nodes 2 --replicas 2`。
+- `--source modelscope` 改为从 ModelScope 下载。
+- 要运行模型仓库里的代码时会问一次；脚本里用 `--trust --yes`。
+- 控制台里把命令粘贴到“模型广场”的搜索框，效果一样。
+
 照着已有的部署再建一个：
 
 ```bash

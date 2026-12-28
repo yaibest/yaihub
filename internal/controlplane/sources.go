@@ -310,6 +310,9 @@ func explainSource(ref api.ModelRef, src source, err error) error {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return invalid("没有权限访问模型 %s，或模型不存在。请检查名字；需要授权的模型请把访问令牌存为凭据，并在 model.tokenSecret 里引用", ref.Id)
 		case http.StatusNotFound:
+			if ref.Revision == "" {
+				return invalid("在 %s 上找不到模型 %s。同一个模型在 Hugging Face 和 ModelScope 上的组织名有时不同，也可以换一个来源", src.endpoint, ref.Id)
+			}
 			return invalid("在 %s 上找不到模型 %s 的版本 %q", src.endpoint, ref.Id, ref.Revision)
 		}
 	}

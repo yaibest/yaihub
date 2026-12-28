@@ -41,7 +41,7 @@ multi_node:                        # 跨节点成员的额外参数（第 2 阶�
   non_leader: [--headless]         # 非 0 号成员追加
   serve_from: leader               # 哪些成员对外提供推理接口：leader（0 号）或 all
   dp:                              # 只按数据并行拆到多台时，改用这一组（可选）
-    all: ["--data-parallel-size-local={{local_dp}}", "--data-parallel-address={{master_addr}}", "--data-parallel-start-rank={{start_rank}}", --data-parallel-hybrid-lb]
+    all: ["--data-parallel-size-local={{local_dp}}", "--data-parallel-address={{master_addr}}", "--data-parallel-start-rank={{start_rank}}", "--data-parallel-rpc-port={{dist_port}}", --data-parallel-hybrid-lb]
     serve_from: all                # 每台机器各自对外服务
 
 aliases:                           # 合并参数时视为同一个参数

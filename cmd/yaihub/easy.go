@@ -90,7 +90,11 @@ func printLaunch(r *api.Recommendation) {
 	case api.LaunchNone:
 		fmt.Fprintln(os.Stderr, l.Title)
 	default:
-		line := "启动方式来自 " + l.Title
+		line := "启动方式来自"
+		if l.Kind == api.LaunchOfficial {
+			line += " " // 后面是英文
+		}
+		line += l.Title
 		if l.Updated != "" {
 			line += "，" + l.Updated + " 更新"
 		}
