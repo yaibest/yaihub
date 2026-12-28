@@ -30,6 +30,9 @@ import (
 // headerReplica 是回给体验页的响应头，写着是哪个副本回答的。
 const headerReplica = "X-Yaihub-Replica"
 
+// headerEndUser 写着请求是替哪个最终用户发的，只用来统计，不转给引擎。
+const headerEndUser = "X-Yaihub-End-User"
+
 const (
 	defaultStreamIdle     = 5 * time.Minute
 	defaultRequestTimeout = 30 * time.Minute
@@ -143,15 +146,17 @@ type config struct {
 	voices   map[string]*pb.GwVoice // 按小写的名字
 	keysByID map[string]*pb.GwKey
 	tokenKey []byte
-	byLoad   map[string]bool // 要读引擎指标的部署
-	media    []string        // 允许下载图片、视频、音频的域名
+	// endUserKey 用来算最终用户的哈希。
+	endUserKey []byte
+	byLoad     map[string]bool // 要读引擎指标的部署
+	media      []string        // 允许下载图片、视频、音频的域名
 
 	slowFirstToken, slowRequest time.Duration
 }
 
 func newConfig(s *pb.GatewaySnapshot) *config {
 	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, fleet: fleet{all: int64(max(1, s.GatewayCount))},
-		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, byLoad: map[string]bool{}, media: s.MediaDomains,
+		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, endUserKey: s.EndUserKey, byLoad: map[string]bool{}, media: s.MediaDomains,
 		slowFirstToken: defaultSlowFirstToken, slowRequest: defaultSlowRequest}
 	c.fleet.away = max(0, min(int64(s.GatewaysAway), c.fleet.all-1))
 	if s.SlowFirstTokenMs > 0 {
@@ -497,6 +502,7 @@ type exchange struct {
 	lease     *lease
 	used      tokens
 	images    int64
+	endUsers  endUsers
 	sent      bool  // 请求到过副本
 	returned  int64 // 已经返回给调用方的，估算成多少 token
 
@@ -524,6 +530,7 @@ func (x *exchange) serve() {
 		return
 	}
 	defer pl.close()
+	x.endUsers = pl.endUsers
 	x.enter(stageRoute)
 	x.stream = pl.stream
 	if e := x.open(pl.model); e != nil {
@@ -744,7 +751,7 @@ func outHeader(in http.Header, l *lease) http.Header {
 	for _, n := range hopHeaders {
 		h.Del(n)
 	}
-	for _, n := range []string{"Authorization", "Cookie", "X-Api-Key", "Accept-Encoding", "Content-Length", "Expect"} {
+	for _, n := range []string{"Authorization", "Cookie", "X-Api-Key", headerEndUser, "Accept-Encoding", "Content-Length", "Expect"} {
 		h.Del(n)
 	}
 	if h.Get("User-Agent") == "" {
@@ -1104,9 +1111,10 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 	}
 	rec := &pb.RequestRecord{
 		Project: project, Person: person,
-		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out, Images: x.images,
+		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out, CachedTokens: tk.cached, ReasoningTokens: tk.reasoning, Images: x.images,
 		Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码
 	}
+	rec.EndUser, rec.ByEndUser = x.endUser()
 	if stream && !x.firstByte.IsZero() { // 非流式请求生成完才有第一个字节，那是总时间，不是首 token
 		rec.TtftMs = ms(x.firstByte.Sub(x.start))
 	}

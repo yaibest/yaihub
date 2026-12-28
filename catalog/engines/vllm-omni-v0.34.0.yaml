@@ -20,6 +20,7 @@ args:
 remote_code_args: [--trust-remote-code]
 import:                 # 从命令导入时怎样认出它；和 vLLM 的区别是多了 --omni
   commands: [vllm serve, vllm-omni serve]
+  needs: [--omni]
   model: [--model]
   revision: [--revision]
   modelscope_env: [VLLM_USE_MODELSCOPE]

@@ -136,7 +136,7 @@ targets: [{ deployment: demo, weight: 100 }]
 		t.Errorf("续期后有效期是 %q，应到 %s", got, want)
 	}
 	must(t, "", "key", "revoke", laptop, "--mine")
-	for _, args := range [][]string{{"--mine", "--owner", "bo"}, {"--days", "3"}} {
+	for _, args := range [][]string{{"--mine", "--owner", "bo"}, {"--days", "3"}, {"--mine", "--end-users", "hash"}, {"--end-users", "md5"}} {
 		if _, err := cli(t, "", append([]string{"key", "create", "x"}, args...)...); err == nil {
 			t.Errorf("key create x %v 应该报错", args)
 		}

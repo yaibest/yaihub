@@ -13,7 +13,7 @@ import { crossNodeHint, devicesPerReplica, layoutText, memberCount } from '../sr
 import { can, needText, type Permission } from '../src/lib/permissions.ts'
 import { href, objectHref, parseHash } from '../src/lib/router.ts'
 import { compact, toPairs } from '../src/lib/text.ts'
-import { totalsBy } from '../src/lib/usage.ts'
+import { byService, sumUsage, usageName } from '../src/lib/usage.ts'
 import { niceMax } from '../src/ui/chart.tsx'
 import { shares } from '../src/pages/Services.tsx'
 import { headline } from '../src/pages/Overview.tsx'
@@ -158,9 +158,16 @@ describe('其他', () => {
     for (const v of [0.3, 1, 7, 93, 1234]) expect(niceMax(v).max).toBeGreaterThanOrEqual(v)
     expect(niceMax(0).max).toBe(1)
   })
-  it('用量按密钥汇总', () => {
-    const row = { time: '2026-01-01T00:00:00Z', key: 'k', keyName: 'K', service: 's', requests: 2, inputTokens: 3, outputTokens: 4, images: 5, errors: 1 }
-    expect(totalsBy([row, row], 'key')).toEqual([{ id: 'k', name: 'K', requests: 4, inputTokens: 6, outputTokens: 8, images: 10, errors: 2 }])
+  it('用量相加，没有的列算 0；请求多的服务排前面', () => {
+    const row = { time: '2026-01-01T00:00:00Z', service: 's', requests: 2, inputTokens: 3, outputTokens: 4, images: 5, errors: 1 }
+    expect(sumUsage([row, { ...row, cachedTokens: 2 }])).toEqual({ requests: 4, inputTokens: 6, cachedTokens: 2, outputTokens: 8, reasoningTokens: 0, images: 10, errors: 2 })
+    expect(byService([row, { ...row, service: 'busy', requests: 9 }, row]).map((s) => [s.name, s.rows.length])).toEqual([['busy', 1], ['s', 2]])
+  })
+  it('汇总表里空的那一行写明是什么', () => {
+    const row = { time: '2026-01-01T00:00:00Z', requests: 1, inputTokens: 1, outputTokens: 1, errors: 0 }
+    expect((['key', 'service', 'project', 'user', 'target', 'endUser'] as const).map((by) => usageName(row, by))).toEqual(['未知', '未知', '未知', '应用密钥，不算在个人头上', '没有转给部署', '请求里没有写'])
+    expect(usageName({ ...row, others: true }, 'endUser')).toContain('1 万个')
+    expect(usageName({ ...row, keyName: '控制台体验', user: 'lin' }, 'key')).toBe('控制台体验 · lin')
   })
   it('环境配置读入再提交不变', () => {
     const { env } = createState().settings

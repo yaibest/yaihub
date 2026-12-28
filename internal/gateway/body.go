@@ -35,6 +35,7 @@ type payload struct {
 	background bool   // Responses 接口的 background，平台不支持
 	estimate   int64  // 大致的输入 token 数，用于按负载选副本
 	images     int64  // 要生成几张图片，只对图片接口有意义
+	endUsers   endUsers
 	// open 按 names 改写后生成请求体。
 	open  func(names) (body io.Reader, size int64)
 	close func()
@@ -159,6 +160,16 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 			if p.stream && string(v) != "true" {
 				edits = append(edits, edit{at: m.value, text: "true"})
 			}
+		case "safety_identifier":
+			_ = json.Unmarshal(v, &p.endUsers.safety) // 写错了由引擎报错
+		case "user":
+			_ = json.Unmarshal(v, &p.endUsers.user)
+		case "metadata":
+			var o struct {
+				User string `json:"user_id"`
+			}
+			_ = json.Unmarshal(v, &o)
+			p.endUsers.metadata = o.User
 		case "background":
 			p.background, _ = looseBool(string(v)) // 写错了由引擎报错
 		case "n":
@@ -371,7 +382,7 @@ func parseForm(r io.Reader, boundary, dir string, check func(name string, v []by
 			return nil, err
 		}
 		name := part.FormName()
-		if part.FileName() != "" || !slices.Contains([]string{"model", "stream", "n"}, name) {
+		if part.FileName() != "" || !slices.Contains([]string{"model", "stream", "n", "user"}, name) {
 			// 引擎会不会把一个部分当成文件，网关说不准，所以文件的开头也检查。
 			head, err := io.ReadAll(io.LimitReader(part, maxFormText+1))
 			if err != nil {
@@ -402,7 +413,9 @@ func parseForm(r io.Reader, boundary, dir string, check func(name string, v []by
 			p.model, at = string(v), s.n
 			continue
 		}
-		if name == "n" {
+		if name == "user" {
+			p.endUsers.user = string(v)
+		} else if name == "n" {
 			p.images = count(string(v))
 		} else if len(v) > 0 { // 空的等于没填
 			if p.stream, err = looseBool(string(v)); err != nil {

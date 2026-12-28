@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,6 +40,8 @@ type Config struct {
 	PrefillPerToken time.Duration
 	Adapters        []string // 已加载的 LoRA 适配器名
 	ResponseStore   bool     // 保存 Responses 的历史，供 previous_response_id 使用；vLLM 默认关闭
+	CacheReport     bool     // 在用量里写上命中前缀缓存的 token 数，和 vLLM 的 --enable-prompt-tokens-details 相同
+	Reasoning       bool     // 用量里写上推理用掉的 token 数，当作输出的一半；vLLM 设了 --reasoning-parser 就有
 	Stamp           bool     // 流式的每个 token 写成发出时刻的 Unix 纳秒，用于测量转发延迟
 
 	// OnRequest 供测试检查引擎实际收到的内容。
@@ -62,6 +66,7 @@ type Engine struct {
 	prefill     chan struct{}
 	voices      map[string]voice
 	history     map[string][]json.RawMessage
+	seen        map[uint64]bool // 算过的提示词前缀
 }
 
 var bounds = []float64{0.001, 0.005, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 20, 40, 80, 160, 640, 2560}
@@ -71,7 +76,7 @@ func New(c Config) *Engine {
 	if c.Tokens <= 0 {
 		c.Tokens = 16
 	}
-	e := &Engine{cfg: c, ttftBuckets: make([]int64, len(bounds)), prefill: make(chan struct{}, 1), voices: map[string]voice{}, history: map[string][]json.RawMessage{}}
+	e := &Engine{cfg: c, ttftBuckets: make([]int64, len(bounds)), prefill: make(chan struct{}, 1), voices: map[string]voice{}, history: map[string][]json.RawMessage{}, seen: map[uint64]bool{}}
 	if c.MaxRunning > 0 {
 		e.slots = make(chan struct{}, c.MaxRunning)
 	}
@@ -303,6 +308,34 @@ func (e *Engine) count(q *request) int {
 	return n
 }
 
+// prefixBlock 是前缀缓存的一块有多少字节，前面全部相同才算命中，和引擎一样。
+const prefixBlock = 64
+
+// details 是用量里的明细，没有打开时为空。
+func (e *Engine) details(q *request, in, out int) string {
+	var s string
+	if text := slices.Concat(q.Messages, q.Prompt); e.cfg.CacheReport && len(text) > 0 {
+		h, hit, all := fnv.New64a(), 0, true
+		e.mu.Lock()
+		if len(e.seen) > 1<<20 { // 缓存满了
+			clear(e.seen)
+		}
+		for b := range slices.Chunk(text, prefixBlock) {
+			_, _ = h.Write(b)
+			if all = all && len(b) == prefixBlock && e.seen[h.Sum64()]; all {
+				hit += len(b)
+			}
+			e.seen[h.Sum64()] = true
+		}
+		e.mu.Unlock()
+		s = fmt.Sprintf(`,"prompt_tokens_details":{"cached_tokens":%d}`, in*hit/len(text))
+	}
+	if e.cfg.Reasoning {
+		s += fmt.Sprintf(`,"completion_tokens_details":{"reasoning_tokens":%d}`, out/2)
+	}
+	return s
+}
+
 func (e *Engine) token(i int) string {
 	if e.cfg.Stamp {
 		return fmt.Sprintf(" @%d", time.Now().UnixNano())
@@ -401,7 +434,7 @@ func (e *Engine) generate(ctx context.Context, n int, emit func(i int) bool) boo
 
 func (e *Engine) complete(w http.ResponseWriter, ctx context.Context, q *request, id string, now int64, in int, chat bool) { //nolint:revive // 与其他处理函数一致，w 在前
 	n := e.count(q)
-	usage := fmt.Sprintf(`{"prompt_tokens":%d,"total_tokens":%d,"completion_tokens":%d}`, in, in+n, n)
+	usage := fmt.Sprintf(`{"prompt_tokens":%d,"total_tokens":%d,"completion_tokens":%d%s}`, in, in+n, n, e.details(q, in, n))
 	model, _ := json.Marshal(q.Model)
 	prefix, kind := "chatcmpl-", "chat.completion"
 	if !chat {

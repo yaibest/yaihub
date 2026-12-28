@@ -64,7 +64,7 @@ describe('使用者', () => {
   })
   it('用量和请求记录只有自己的，不能按密钥和别人筛选', async () => {
     const { unmount } = openApp('lin', '#/usage')
-    expect(await (await panel('按 API 密钥')).findByText('控制台体验 · lin')).toBeTruthy()
+    expect(await (await panel('谁用得多')).findByText('控制台体验 · lin')).toBeTruthy()
     expect(screen.queryByText('客服系统')).toBeNull()
     expect(screen.queryByLabelText('密钥')).toBeNull()
     expect(screen.queryByLabelText('使用人')).toBeNull()
@@ -146,12 +146,12 @@ describe('管理员', () => {
   it('用量和请求记录写明是谁在体验页里用的，可以按人筛选', async () => {
     const user = userEvent.setup()
     const { unmount } = openApp('admin', '#/usage')
-    const keys = await panel('按 API 密钥')
+    const keys = await panel('谁用得多')
     expect(await keys.findByText('控制台体验 · zhang')).toBeTruthy()
     expect(row(keys, '客服系统')).toBeTruthy()
     await choose(user, screen.getByLabelText('使用人'), 'lin')
     await waitFor(() => expect(calls.at(-1)?.path).toContain('user=lin'))
-    await waitFor(async () => expect((await panel('按 API 密钥')).queryByText('客服系统')).toBeNull())
+    await waitFor(async () => expect((await panel('谁用得多')).queryByText('客服系统')).toBeNull())
     unmount()
     openApp('admin', '#/requests?user=lin')
     await screen.findAllByText('控制台体验 · lin')

@@ -1,34 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { UsageRow } from '../api/types.ts'
+import type { UsageGroup, UsageRow } from '../api/types.ts'
 
-export interface UsageTotal {
-  id: string
-  name: string
-  requests: number
-  inputTokens: number
-  outputTokens: number
-  images: number
-  errors: number
-}
+const COLUMNS = ['requests', 'inputTokens', 'cachedTokens', 'outputTokens', 'reasoningTokens', 'images', 'errors'] as const
+export type UsageSum = Record<(typeof COLUMNS)[number], number>
 
 /** 用的是哪个密钥；体验页的请求没有密钥，写上是谁。 */
 export const callerName = (row: { keyName?: string; user?: string }): string => [row.keyName, row.user].filter(Boolean).join(' · ')
 
-/** 把按时间分的行汇总到密钥或服务，请求多的排前面。延迟分位数不能相加，所以不汇总。 */
-export function totalsBy(rows: readonly UsageRow[], by: 'key' | 'service' | 'project'): UsageTotal[] {
-  const out = new Map<string, UsageTotal>()
-  for (const row of rows) {
-    const id = (by === 'key' ? (row.key ?? row.keyName) : row[by]) ?? ''
-    const name = (by === 'key' ? (callerName(row) || row.key) : row[by]) || '未知'
-    const total = out.get(id) ?? { id, name, requests: 0, inputTokens: 0, outputTokens: 0, images: 0, errors: 0 }
-    total.requests += row.requests
-    total.inputTokens += row.inputTokens
-    total.outputTokens += row.outputTokens
-    total.images += row.images ?? 0
-    total.errors += row.errors
-    out.set(id, total)
+/** 各行相加。延迟分位数不能相加，所以没有。 */
+export const sumUsage = (rows: readonly UsageRow[]): UsageSum =>
+  Object.fromEntries(COLUMNS.map((c) => [c, rows.reduce((n, row) => n + (row[c] ?? 0), 0)])) as UsageSum
+
+/** 按服务分开，请求多的排前面。 */
+export const byService = (rows: readonly UsageRow[]): { name: string; rows: UsageRow[] }[] =>
+  [...Map.groupBy(rows, (row) => row.service || '未知')].map(([name, own]) => ({ name, rows: own })).sort((a, b) => sumUsage(b.rows).requests - sumUsage(a.rows).requests)
+
+/** 汇总表里一行的名称。空的也是一行，写明是什么。 */
+export function usageName(row: UsageRow, by: UsageGroup): string {
+  switch (by) {
+    case 'key': return callerName(row) || row.key || '未知'
+    case 'user': return row.user || '应用密钥，不算在个人头上'
+    case 'target': return row.target || '没有转给部署'
+    case 'endUser': return row.others ? '其他（一天里超过 1 万个以后的）' : row.endUser || '请求里没有写'
+    default: return row[by] || '未知'
   }
-  return [...out.values()].sort((a, b) => b.requests - a.requests)
 }
 
 export function byTime(rows: readonly UsageRow[], pick: (row: UsageRow) => number): [number, number][] {

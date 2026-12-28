@@ -4,13 +4,13 @@ import { useState } from 'react'
 import { api } from '../api/client.ts'
 import { useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
-import type { ApiKey } from '../api/types.ts'
+import type { ApiKey, EndUsers } from '../api/types.ts'
 import { useNow } from '../lib/clock.ts'
 import { dateTime, num } from '../lib/format.ts'
 import { useUser } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
 import { Ago, Btn, Code, Load, MenuItem, Note, PageHead, RowMenu } from '../ui/basic.tsx'
-import { Check, Field, Input, Search, Toolbar, useSearch } from '../ui/form.tsx'
+import { Check, Field, Input, Search, Select, Toolbar, useSearch } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
 import { fromQuotaForm, QuotaFields, QuotaUse, toQuotaForm } from '../ui/quota.tsx'
@@ -36,6 +36,8 @@ export function KeyStatus({ of: k, now }: { of: ApiKey; now: number }) {
 
 /** many 为真时要写明只限本项目。 */
 export const servicesText = (k: ApiKey, many: boolean): string => (k.services?.length ? k.services.join('、') : many ? '本项目的全部服务' : '全部服务')
+
+const END_USERS: Record<EndUsers, string> = { off: '不统计', plain: '统计，原样记下', hash: '统计，只记哈希' }
 
 export function KeysPage() {
   const query = useQuery('api-keys', () => api('get', '/api-keys'))
@@ -101,6 +103,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
   const [day, setDay] = useState(toDay(current?.expiresAt))
   const [limits, setLimits] = useState({ rpm: String(current?.rpm ?? 0), tpm: String(current?.tpm ?? 0), ipm: String(current?.ipm ?? 0), maxInflight: String(current?.maxInflight ?? 0), maxSessions: String(current?.maxSessions ?? 0) })
   const [quota, setQuota] = useState(() => toQuotaForm(current?.quota))
+  const [endUsers, setEndUsers] = useState<EndUsers>(current?.endUsers ?? 'off')
   const fallback = useDefaultProject('key.write')
   const [picked, setProject] = useState(current?.project)
   const project = picked ?? fallback
@@ -127,6 +130,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       maxInflight: count(limits.maxInflight),
       maxSessions: count(limits.maxSessions),
       quota: fromQuotaForm(quota),
+      endUsers,
     }
     if (current) {
       await api('put', '/api-keys/{id}', { path: { id: current.id }, body })
@@ -163,7 +167,22 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       <QuotaFields form={quota} onChange={setQuota} />
       <Check checked={some} onChange={setSome}>只允许访问指定的服务</Check>
       {some && <div className="inset">{names.map((n) => <Check key={n} checked={chosen.includes(n)} onChange={(on) => setChosen(on ? [...chosen, n] : chosen.filter((x) => x !== n))}>{n}</Check>)}{names.length === 0 && '还没有服务'}</div>}
+      <Field label="统计最终用户" className="mt" hint={<EndUserHint of={endUsers} was={current?.endUsers} />}>
+        <Select value={endUsers} onChange={(e) => setEndUsers(e.target.value as EndUsers)}>{(Object.keys(END_USERS) as EndUsers[]).map((v) => <option key={v} value={v}>{END_USERS[v]}</option>)}</Select>
+      </Field>
       <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="key.write" project={project} disabled={!name.trim() || (personal && !day) || (some && chosen.length === 0)} onClick={save}>{current ? '保存' : '创建'}</Btn></ModalFoot>
     </Modal>
+  )
+}
+
+/** 最终用户从哪里取、怎么存。换了设置，以前记下的不变。 */
+function EndUserHint({ of, was = 'off' }: { of: EndUsers; was?: EndUsers }) {
+  if (of === 'off') return <>应用后面有很多人在用时，可以按人看用量。{was === 'plain' && '以前记下的还在，满 90 天才删。'}</>
+  return (
+    <>
+      按请求头 <code>X-Yaihub-End-User</code>，或请求体的 <code>safety_identifier</code>、<code>user</code> 分开统计，每天最多 1 万个。
+      {of === 'plain' ? '标识是手机号、邮箱时，请选“只记哈希”。' : '查的时候填原来的标识就行。'}
+      {of === 'hash' && was === 'plain' && '以前原样记下的还在，满 90 天才删。'}
+    </>
   )
 }

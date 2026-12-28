@@ -564,16 +564,22 @@ func TestLoRA(t *testing.T) {
 }
 
 // 流量形状按天分区，默认留 7 天，更早的整天删掉；后面几天的分区提前建好。
-func TestPartitionRetention(t *testing.T) { // 流量形状和请求记录都只留 7 天
+func TestPartitionRetention(t *testing.T) { // 流量形状和请求记录只留 7 天，最终用户的用量留 90 天
 	t.Parallel()
 	c := newCluster(t, nil)
-	for _, d := range []int{-20, -9, -6} {
+	keeps := map[string]int{"traffic_shapes": 7, "request_logs": 7, "end_user_days": 90}
+	inserts := map[string]string{
+		"traffic_shapes": `INSERT INTO traffic_shapes (time, service, deployment, input_tokens, output_tokens, stream) VALUES (now()+make_interval(days => $1), 's', 'd', 1, 1, true)`,
+		"request_logs": `INSERT INTO request_logs (time, id, key_id, service, model, endpoint, gateway, deployment, replica_id, replica_index, attempts, status, code, stage, stages, ttft_ms, latency_ms, input_tokens, output_tokens, stream)
+			VALUES (now()+make_interval(days => $1), 'r', '', '', '', '', '', '', '', 0, 0, 500, 'x', 'wait', '{}', 0, 0, 0, 0, false)`,
+		"end_user_days": `INSERT INTO end_user_days (day, key_id, end_user, service, project) VALUES ((now() AT TIME ZONE 'UTC')::date+$1::int, 'k', 'u', 's', 'p')`,
+	}
+	days := []int{-100, -92, -89, -20, -9, -6}
+	for _, d := range days {
 		if err := c.s.ensurePartition(t.Context(), time.Now().AddDate(0, 0, d)); err != nil {
 			t.Fatal(err)
 		}
-		for _, q := range []string{`INSERT INTO traffic_shapes (time, service, deployment, input_tokens, output_tokens, stream) VALUES (now()+make_interval(days => $1), 's', 'd', 1, 1, true)`,
-			`INSERT INTO request_logs (time, id, key_id, service, model, endpoint, gateway, deployment, replica_id, replica_index, attempts, status, code, stage, stages, ttft_ms, latency_ms, input_tokens, output_tokens, stream)
-				VALUES (now()+make_interval(days => $1), 'r', '', '', '', '', '', '', '', 0, 0, 500, 'x', 'wait', '{}', 0, 0, 0, 0, false)`} {
+		for _, q := range inserts {
 			if _, err := c.s.db.Exec(t.Context(), q, d); err != nil {
 				t.Fatal(err)
 			}
@@ -583,15 +589,20 @@ func TestPartitionRetention(t *testing.T) { // 流量形状和请求记录都只
 		t.Fatal(err)
 	}
 	for _, table := range partitioned {
-		for d, want := range map[int]bool{-20: false, -9: false, -6: true, 0: true, 1: true} {
+		left := 0
+		for _, d := range append(days, 0, 1) {
+			want := -d <= keeps[table]
+			if want && d < 0 {
+				left++
+			}
 			var ok bool
 			if err := c.s.db.QueryRow(t.Context(), `SELECT to_regclass($1) IS NOT NULL`, table+"_"+time.Now().UTC().AddDate(0, 0, d).Format("20060102")).Scan(&ok); err != nil || ok != want {
 				t.Errorf("%s %d 天的分区：存在=%v，应为 %v，%v", table, d, ok, want, err)
 			}
 		}
 		var n int
-		if err := c.s.db.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 1 {
-			t.Errorf("%s 应只剩 1 行，得到 %d，%v", table, n, err)
+		if err := c.s.db.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != left || left == 0 {
+			t.Errorf("%s 应只剩 %d 行，得到 %d，%v", table, left, n, err)
 		}
 	}
 }

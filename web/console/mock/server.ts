@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 假控制面：按 OpenAPI 的形状回答，开发服务器和测试共用。只用于开发，不进产物。
 import { parse } from 'yaml'
-import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, Service, UsageRow, Voice } from './types.ts'
+import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, Service, UsageGroup, UsageRow, Voice } from './types.ts'
 import type { MyQuota, Preset, Quota, QuotaUsed, RecommendInput, Tuning, TuningInput } from '../src/api/types.ts'
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
@@ -176,22 +176,50 @@ export function createMock(options: { delay?: number } = {}): Mock {
     ]
   }
 
-  function usage(query: URLSearchParams, mine: (row: { key?: string; project?: string }) => boolean): UsageRow[] {
-    const size = query.get('step') === 'day' ? 86400_000 : 3600_000
+  /** 一个小时或一天里，每把密钥、每个服务一行；最终用户只有打开了统计的密钥才有。 */
+  function usageOf(query: URLSearchParams, mine: (row: { key?: string; project?: string }) => boolean, size: number, people: boolean): UsageRow[] {
     const since = Date.parse(query.get('since') ?? '') || Date.now() - 86400_000
     const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k5', '林的笔记本', 'qwen4', 31], ['k1', '客服系统', 'image', 12], ['playground/lin', '控制台体验', 'qwen4', 9], ['playground/zhang', '控制台体验', 'asr', 4]] as const
+    const is = (name: string, value: string | undefined) => (query.get(name) || value) === value
     const rows: UsageRow[] = []
-    for (let t = Math.ceil(since / size) * size; t < Date.now(); t += size) {
+    for (let t = (people ? Math.floor : Math.ceil)(since / size) * size; t < Date.now(); t += size) {
       for (const [key, keyName, service, base] of pairs) {
         const project = service === 'asr' ? 'speech' : 'default'
-        if ((query.get('key') ?? key) !== key || (query.get('service') ?? service) !== service || (query.get('project') ?? project) !== project) continue
-        const user = key.startsWith('playground/') ? key.slice('playground/'.length) : state.keys.find((k) => k.id === key)?.person
-        if (!mine({ key, project }) || (query.get('user') ?? user) !== user) continue
-        const requests = Math.round((base * (size / 3600_000)) * (0.6 + 0.4 * Math.sin((t / 86400_000) * 2 * Math.PI - 1)))
-        rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, requests, ...(service === 'image' ? { inputTokens: 0, outputTokens: 0, images: requests * 2 } : { inputTokens: requests * 1840, outputTokens: service === 'embed' ? 0 : requests * 310 }), errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400 })
+        const own = state.keys.find((k) => k.id === key)
+        const user = key.startsWith('playground/') ? key.slice('playground/'.length) : own?.person
+        if (!is('key', key) || !is('service', service) || !is('project', project) || !is('user', user) || !mine({ key, project })) continue
+        const target = state.services.find((s) => s.name === service)?.spec.targets[0]?.deployment
+        const all = Math.round((base * (size / 3600_000)) * (0.6 + 0.4 * Math.sin((t / 86400_000) * 2 * Math.PI - 1)))
+        const add = (requests: number, more: Partial<UsageRow> = {}) => {
+          const [inputTokens, outputTokens] = service === 'image' ? [0, 0] : [requests * 1840, service === 'embed' ? 0 : requests * 310]
+          rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, target, requests, inputTokens, outputTokens, cachedTokens: outputTokens && Math.round(inputTokens * 0.62), reasoningTokens: service === 'qwen4' ? Math.round(outputTokens * 0.4) : 0, images: service === 'image' ? requests * 2 : 0, errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400, ...more })
+        }
+        if (!people) add(all)
+        else if (own?.endUsers && own.endUsers !== 'off') {
+          for (let i = 0; i < 130; i++) if (is('endUser', `工号 ${10231 + i}`)) add(Math.ceil((all * 0.02) / (1 + i / 12)), { endUser: `工号 ${10231 + i}` })
+          if (!query.get('endUser')) add(Math.ceil(all * 0.05))
+        }
       }
     }
     return rows
+  }
+  /** 按 groupBy 和 step 合并。 */
+  function usage(query: URLSearchParams, mine: (row: { key?: string; project?: string }) => boolean): UsageRow[] {
+    const by = (query.get('groupBy') || 'key,service,project').split(',') as UsageGroup[]
+    const people = by.includes('endUser') || Boolean(query.get('endUser'))
+    const total = query.get('step') === 'total'
+    const raw = usageOf(query, mine, people || query.get('step') === 'day' ? 86400_000 : 3600_000, people)
+    const out = new Map<string, UsageRow>()
+    for (const row of raw) {
+      const { time, key, keyName, user, service, project, target, endUser, ...numbers } = row
+      const names = Object.fromEntries(by.map((g) => [g, { key, user, service, project, target, endUser }[g]]))
+      const id = JSON.stringify([total || time, names])
+      const old = out.get(id)
+      if (!old) out.set(id, { time: total ? (raw[0]?.time ?? time) : time, ...names, ...(by.includes('key') && { keyName, user }), ...numbers })
+      else for (const c of ['requests', 'inputTokens', 'outputTokens', 'cachedTokens', 'reasoningTokens', 'images', 'errors'] as const) old[c] = (old[c] ?? 0) + (row[c] ?? 0)
+    }
+    const rows = [...out.values()]
+    return total ? rows.sort((a, b) => b.inputTokens + b.outputTokens - a.inputTokens - a.outputTokens || b.requests - a.requests) : rows
   }
 
   const capacity = (d: Deployment, target?: number): DeploymentCapacity => {
@@ -861,7 +889,8 @@ export function createMock(options: { delay?: number } = {}): Mock {
         return json({ items: rows.slice(Number(q.get('offset')) || 0).slice(0, Number(q.get('limit')) || 100), total: rows.length, ...(q.get('id') ? {} : { omittedFailed: 4120, omittedSlow: 0 }) })
       }
       case 'usage':
-        return q.get('format') === 'csv' ? csv(usage(q, mine)) : json(usage(q, mine))
+        if (plain && q.get('groupBy')?.includes('target')) throw new Fail(403, 'forbidden', '使用者看不到部署，不能按部署汇总')
+        return q.get('format') === 'csv' ? csv(usage(q, mine)) : json(usage(q, mine).slice(0, Number(q.get('limit')) || undefined), 200, { 'X-Total-Count': String(usage(q, mine).length) })
       default:
         throw new Fail(404, 'not_found', '没有这个接口。')
     }

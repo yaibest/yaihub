@@ -258,7 +258,7 @@ func first(xs ...string) string {
 func matchEngine(l *launched, evs []*api.EngineVersionSpec) (*api.EngineVersionSpec, []string) {
 	var best *api.EngineVersionSpec
 	var rest []string
-	var score [3]int
+	var score [2]int
 	for _, ev := range evs {
 		byImage := l.image != "" && sameRepo(l.image, ev.Image)
 		words, ok := afterCommand(l.words, ev)
@@ -268,18 +268,19 @@ func matchEngine(l *launched, evs []*api.EngineVersionSpec) (*api.EngineVersionS
 			}
 			words = l.words // 官方镜像的入口就是引擎，后面直接是参数
 		}
-		k := [3]int{1, 0, 0} // 镜像对得上 → 带着这个引擎固定要写的参数 → 少了几个固定参数
+		k := [2]int{1, 0} // 镜像对得上 → 该有的参数都有，越多越像；少了几个就减几
 		if byImage {
 			k[0] = 2
 		}
-		for _, a := range ev.Args {
-			if strings.Contains(a, "{{") || FlagName(a) == "" {
-				continue
+		if ev.Import != nil {
+			missing := 0
+			for _, a := range ev.Import.Needs {
+				if !slices.Contains(words, a) {
+					missing++
+				}
 			}
-			if slices.Contains(words, a) {
-				k[1]++
-			} else {
-				k[2]--
+			if k[1] = len(ev.Import.Needs); missing > 0 {
+				k[1] = -missing
 			}
 		}
 		if best == nil || slices.Compare(k[:], score[:]) > 0 {

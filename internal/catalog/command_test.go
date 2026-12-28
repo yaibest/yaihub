@@ -71,6 +71,14 @@ echo ok`,
 			cmd:    `docker run lmsysorg/sglang:v1.0.1 python3 -m sglang.launch_server --model-path /m --tensor-parallel-size 4 --context-length 8192`,
 			engine: "sglang", model: "local:/m@", layout: api.Layout{Tp: 4}, args: []string{"--context-length=8192"}, notes: []string{"没有把它挂载进来"},
 		},
+		"vllm-omni serve 不写 --omni 也是它": {
+			cmd:    `vllm-omni serve Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`,
+			engine: "vllm-omni", model: "huggingface:Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice@",
+		},
+		"带着平台固定要写的参数": {
+			cmd:    `vllm serve Qwen/Qwen3-8B --enable-prompt-tokens-details`,
+			engine: "vllm", model: "huggingface:Qwen/Qwen3-8B@",
+		},
 		"多了 --omni 就是 vLLM-Omni": {
 			cmd:    `vllm serve Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice --omni --port 8091`,
 			engine: "vllm-omni", model: "huggingface:Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice@",

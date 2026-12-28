@@ -367,7 +367,7 @@ func init() {
 		return s.call(ctx, "DELETE", "/services/"+esc(p[0]), nil, nil)
 	})})
 
-	var svcs, owner, project string
+	var svcs, owner, project, endUsers string
 	var mine bool
 	var days int
 	var usage quotaFlag
@@ -378,22 +378,25 @@ func init() {
 		}
 		return "/api-keys"
 	}
-	register(command{"key create", "名称 [--mine [--days 90]] [--project 项目] [--services 服务,服务] [--usage-quota 额度]", "创建 API 密钥，明文只显示一次", remote(1, 1, func(f *flag.FlagSet) {
+	register(command{"key create", "名称 [--mine [--days 90]] [--project 项目] [--services 服务,服务] [--usage-quota 额度] [--end-users plain|hash]", "创建 API 密钥，明文只显示一次", remote(1, 1, func(f *flag.FlagSet) {
 		own(f)
 		f.IntVar(&days, "days", 0, "个人密钥多少天有效，最多 365，默认 90")
 		f.StringVar(&svcs, "services", "", "能访问哪些服务，默认是项目里的全部服务")
 		f.StringVar(&project, "project", "", "所属项目")
 		f.StringVar(&owner, "owner", "", "归属人；个人密钥就是自己，不用写")
 		f.Var(&usage, "usage-quota", "这把密钥的"+quotaUsage)
+		f.StringVar(&endUsers, "end-users", "", "按最终用户统计用量：plain 原样记下标识，hash 只记哈希；默认不统计")
 	}, func(ctx context.Context, s *session, p []string) error {
 		var services []string
 		if svcs != "" {
 			services = strings.Split(svcs, ",")
 		}
-		var in any = api.ApiKeyInput{Name: p[0], Project: project, Owner: owner, Services: services, Quota: usage.Quota}
+		var in any = api.ApiKeyInput{Name: p[0], Project: project, Owner: owner, Services: services, Quota: usage.Quota, EndUsers: api.EndUsers(endUsers)}
 		switch {
 		case mine && owner != "":
 			return errors.New("个人密钥归你自己，不能写 --owner")
+		case mine && endUsers != "":
+			return errors.New("--end-users 只用在应用密钥上，不能和 --mine 一起写")
 		case mine:
 			in = api.MyApiKeyInput{Name: p[0], Project: project, Services: services, Days: days, Quota: usage.Quota}
 		case days != 0:

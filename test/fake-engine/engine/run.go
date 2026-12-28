@@ -28,7 +28,7 @@ var flags = map[string]bool{
 	"--gpu-memory-utilization": true, "--max-model-len": true, "--max-num-seqs": true, "--max-num-batched-tokens": true, "--dtype": true, "--quantization": true,
 	"--seed": true, "--tool-call-parser": true, "--reasoning-parser": true, "--chat-template": true, "--limit-mm-per-prompt": true, "--revision": true,
 	"--max-loras": true, "--max-lora-rank": true, "--enable-lora": false,
-	"--enable-expert-parallel": false, "--headless": false, "--trust-remote-code": false, "--enforce-eager": false, "--enable-auto-tool-choice": false, "--enable-prefix-caching": false, "--no-enable-prefix-caching": false, "--omni": false, "--enable-log-requests": false,
+	"--enable-expert-parallel": false, "--headless": false, "--trust-remote-code": false, "--enforce-eager": false, "--enable-auto-tool-choice": false, "--enable-prefix-caching": false, "--no-enable-prefix-caching": false, "--omni": false, "--enable-log-requests": false, "--enable-prompt-tokens-details": false,
 }
 
 // parseArgs 解析 vLLM 风格的参数，返回按标准写法归类的值。
@@ -219,6 +219,8 @@ func Run(ctx context.Context, args []string, getenv func(string) string, out io.
 	}
 	c.Served, c.APIKey, c.Tokens, c.MaxRunning, c.HangAfter = served, got["--api-key"], int(tokens), int(maxRunning), int(hangAfter)
 	c.Stamp = g("FAKE_STAMP") == "1"
+	_, c.CacheReport = got["--enable-prompt-tokens-details"]
+	_, c.Reasoning = got["--reasoning-parser"]
 	if _, on := got["--enable-log-requests"]; on { // 与 vLLM 相同：请求头里的编号就是引擎的编号，有采样参数，没有提示词
 		c.OnRequest = func(r *http.Request, _ []byte) {
 			l.info("Received request chatcmpl-%s: params: SamplingParams(n=1, temperature=1.0), lora_request: None.", r.Header.Get("X-Request-Id"))
