@@ -19,6 +19,7 @@ export function devicesPerReplica(resources: Resources | undefined): number {
  * 一个张量并行组必须在同一台节点上，每个成员分到的组数相同。实际放置以预览为准。
  */
 export function memberCount(resources: Resources | undefined, largestNode: number): number {
+  if (resources?.layout?.nodes) return resources.layout.nodes
   if (largestNode === 0 || devicesPerReplica(resources) <= largestNode) return 1
   const layout = resources?.layout
   const perGroup = atLeastOne(layout?.tp ?? resources?.devices)
@@ -32,6 +33,10 @@ export function memberCount(resources: Resources | undefined, largestNode: numbe
 export function crossNodeHint(resources: Resources | undefined, largestNode: number): string | null {
   const members = memberCount(resources, largestNode)
   if (members === 1) return null
+  if (resources?.layout?.nodes) {
+    const each = devicesPerReplica(resources) / members
+    return Number.isInteger(each) ? `每个副本固定分到 ${members} 台节点，每台 ${each} 张卡，一起启动、一起停止。` : `每副本 ${devicesPerReplica(resources)} 张卡，不能平均分到 ${members} 台机器。`
+  }
   const need = `每副本需要 ${devicesPerReplica(resources)} 张卡，超过单台节点最多的 ${largestNode} 张。`
   return members
     ? `${need}每个副本预计由 ${members} 个成员组成，分布在 ${members} 台节点上，一起启动、一起停止。`

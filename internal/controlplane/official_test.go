@@ -395,11 +395,14 @@ func TestRecommendFromOfficial(t *testing.T) { // 2-J3、2-J6
 	}
 
 	// 粘贴命令：参数以命令为准，和卡有关的重新算，来历是命令。
-	cmd := "docker run --gpus all vllm/vllm-openai:nightly --model org/demo-4B --max-model-len 200000 --kv-cache-dtype fp8 --my-flag 1 --port 9000"
+	cmd := "docker run --gpus all vllm/vllm-openai:nightly --model org/demo-4B --max-model-len 200000 --kv-cache-dtype fp8 --my-flag 1 --port 9000 --served-model-name chat"
 	r = ask(api.RecommendInput{Command: cmd})
 	spec = r.Options[0].Input.Spec
 	if r.Launch.Kind != api.LaunchCommand || r.Launch.Command != cmd || spec.Model.Id != "org/demo-4B" || !slices.Contains(spec.Args, "--my-flag=1") || slices.Contains(spec.Args, "--tokenizer-mode=special") || slices.Contains(spec.Args, "--kv-cache-dtype=fp8") || !slices.Contains(spec.Args, "--max-model-len=8192") {
 		t.Errorf("粘贴的命令：%+v %+v", r.Launch, spec)
+	}
+	if r.Service != "chat" || r.Options[0].Input.Name != "chat" {
+		t.Errorf("命令里的模型名要沿用：%s %s", r.Service, r.Options[0].Input.Name)
 	}
 	if r.Image.State != api.ImageNightly || spec.Image != "vllm/vllm-openai:nightly" || len(r.Confirm) != 1 {
 		t.Errorf("每天都在变的镜像要勾选确认：%+v %v", r.Image, r.Confirm)

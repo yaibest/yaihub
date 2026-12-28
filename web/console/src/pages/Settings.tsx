@@ -3,12 +3,13 @@ import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api/client.ts'
 import { useSecrets } from '../api/hooks.ts'
+import { useQuery } from '../api/query.ts'
 import type { Secret, SecretType } from '../api/types.ts'
 import { fromLines, toLines, badPair } from '../lib/text.ts'
 import { useCan } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
 import { Ago, Btn, Load, MenuItem, Note, PageHead, RowMenu, Tabs } from '../ui/basic.tsx'
-import { Field, Input, Select, Textarea, Toolbar } from '../ui/form.tsx'
+import { Check, Field, Input, Select, Textarea, Toolbar } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { EnvSettingsForm, fromEnvForm, toEnvForm } from '../ui/EnvSettingsForm.tsx'
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
@@ -55,9 +56,11 @@ function Platform({ current, reload }: TabProps) {
     capacitySafetyPercent: String(base.capacitySafetyPercent ?? ''),
     catalogUrl: base.catalogUrl ?? '',
     catalogPublicKey: base.catalogPublicKey ?? '',
+    recipes: !base.recipesOff,
+    recipesUrl: base.recipesUrl ?? '',
   })
   const [opened] = useState(() => JSON.stringify(f))
-  const input = (label: string, key: keyof typeof f, placeholder: string, type = 'text', hint?: string) => (
+  const input = (label: string, key: Exclude<keyof typeof f, 'recipes'>, placeholder: string, type = 'text', hint?: string) => (
     <Field label={label} hint={hint}><Input type={type} min={type === 'number' ? 0 : undefined} disabled={!allowed} placeholder={placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
   )
   const int = (value: string) => (value.trim() === '' ? undefined : Math.max(0, Math.floor(Number(value))))
@@ -75,6 +78,8 @@ function Platform({ current, reload }: TabProps) {
     capacitySafetyPercent: int(f.capacitySafetyPercent),
     catalogUrl: f.catalogUrl.trim() || undefined,
     catalogPublicKey: f.catalogPublicKey.trim() || undefined,
+    recipesOff: !f.recipes || undefined,
+    recipesUrl: f.recipesUrl.trim() || undefined,
   }, reload)
   return (
     <FormPage dirty={JSON.stringify(f) !== opened} problem={halfCatalog ? '远程引擎目录的地址和公钥要一起填。' : undefined} need="settings.write" onSave={submit} onReset={reload}>
@@ -106,7 +111,30 @@ function Platform({ current, reload }: TabProps) {
         {input('地址（留空为关闭）', 'catalogUrl', 'https://…')}
         {input('签名公钥（Ed25519，base64）', 'catalogPublicKey', '', 'text', '没有公钥无法核对签名，所以要和地址一起填。')}
       </FormSection>
+      <FormSection title="引擎官方配方" note="引擎官方为每个模型写的启动命令。推荐配置优先用它，不用在这里逐个填。">
+        <Check checked={f.recipes} disabled={!allowed} onChange={(recipes) => setF({ ...f, recipes })}>每天自动更新</Check>
+        {input('从哪里更新', 'recipesUrl', 'https://recipes.vllm.ai', 'text', '控制面不能访问外网时，填内网镜像的地址，或关掉自动更新；关掉后用现有的。')}
+        <RecipeStatus />
+      </FormSection>
     </FormPage>
+  )
+}
+
+/** 官方配方现在是哪天的、有没有更新成。按已保存的设置更新，和上面没保存的修改无关。 */
+function RecipeStatus() {
+  const { data: r } = useQuery('recipes/upstream', () => api('get', '/recipes/upstream'))
+  if (!r) return null
+  return (
+    <>
+      <div className="row mt">
+        <span>
+          现有 {r.count} 份，{r.snapshot || !r.updatedAt ? '是安装包自带的，还没有联网更新过' : <><Ago at={r.updatedAt} />更新{r.changed ? `，那次有 ${r.changed} 份新的或改过的` : ''}</>}
+        </span>
+        <span className="space" />
+        <Btn small need="engine.write" disabled={!r.enabled || r.refreshing} onClick={() => act(() => api('post', '/recipes/upstream/refresh'), '已开始更新')}>{r.refreshing ? '正在更新…' : '立即更新'}</Btn>
+      </div>
+      {r.problem && <Note status={WARN}>最近一次更新：{r.problem}</Note>}
+    </>
   )
 }
 

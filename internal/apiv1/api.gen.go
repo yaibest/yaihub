@@ -3288,6 +3288,9 @@ type Recommendation struct {
 	// RemoteCode 要执行仓库自带的代码；用户勾选信任后，把 trustRemoteCode 设为真
 	RemoteCode bool `json:"remoteCode,omitempty,omitzero"`
 
+	// Service 命令里写的对外模型名，可以用作服务名
+	Service string `json:"service,omitempty,omitzero"`
+
 	// Siblings 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个
 	Siblings []LaunchSibling `json:"siblings,omitempty,omitzero"`
 

@@ -7,7 +7,7 @@ import { useModels } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { HubFit, HubModel } from '../api/types.ts'
 import { bytes, kindLabel, num, sourceLabel } from '../lib/format.ts'
-import { deployHref, parseModel } from '../lib/hub.ts'
+import { commandHref, deployHref, isCommand, parseModel } from '../lib/hub.ts'
 import { go, href, setQuery, useRoute } from '../lib/router.ts'
 import { useStarred } from '../lib/starred.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
@@ -42,7 +42,7 @@ export function HubPage() {
   const [importing, setImporting] = useState(false)
   const direct = parseModel(query.get('q') ?? '', source)
   // 粘贴的网页地址和绝对路径不用拿去搜索
-  const searching = !(direct && (direct.source === 'local' || /:\/\/|\.\w+\/.+\//.test(q)))
+  const searching = !isCommand(q) && !(direct && (direct.source === 'local' || /:\/\/|\.\w+\/.+\//.test(q)))
   const results = useQuery(
     searching ? `hub/${JSON.stringify([source, q, type, owner, sort, page])}` : null,
     () => api('get', '/hub/models', { query: { source, q: q || undefined, type, owner: owner || undefined, sort, page } }),
@@ -52,15 +52,22 @@ export function HubPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (direct) go(deployHref(direct))
+    else if (isCommand(q)) go(commandHref(q, source))
   }
   return (
     <>
-      <PageHead title="选一个模型来部署" sub="搜索模型仓库，按现有机器剩余的显存标明放不放得下。也可以粘贴模型网页的地址、仓库名，或节点上的绝对路径。" tabs={<ModelTabs current="hub" />}>
+      <PageHead title="选一个模型来部署" sub="搜索模型仓库，按现有机器剩余的显存标明放不放得下。也可以粘贴启动命令、模型网页的地址、仓库名，或节点上的绝对路径。" tabs={<ModelTabs current="hub" />}>
         <Btn icon={SquareTerminal} need="deployment.write" onClick={() => setImporting(true)}>从命令导入</Btn>
         <LinkBtn icon={Settings2} to={href('deploy-new')} need="deployment.write">自定义部署</LinkBtn>
       </PageHead>
       <form onSubmit={submit} className="flex shrink-0 gap-3">
-        <Input aria-label="搜索或粘贴模型" placeholder="例如 Qwen3 8B，或 https://modelscope.cn/models/Qwen/Qwen3-8B" value={query.get('q') ?? ''} onChange={(e) => filter({ q: e.target.value })} />
+        <Input aria-label="搜索或粘贴模型" placeholder="例如 Qwen3 8B，或 https://modelscope.cn/models/Qwen/Qwen3-8B" value={query.get('q') ?? ''} onChange={(e) => filter({ q: e.target.value })} onPaste={(e) => {
+          // 命令通常有好几行，放进单行的输入框会粘在一起，而且可能带着密钥，不能写进地址
+          const text = e.clipboardData.getData('text')
+          if (!isCommand(text)) return
+          e.preventDefault()
+          go(commandHref(text, source))
+        }} />
         {direct ? <Btn kind="primary" type="submit" icon={Rocket} need="deployment.write" onClick={() => go(deployHref(direct))}>部署这个模型</Btn> : <Btn type="submit" icon={SearchIcon}>搜索</Btn>}
       </form>
       <Toolbar>
@@ -101,7 +108,7 @@ export function HubPage() {
           }}
         </Load>
       )}
-      {importing && <ImportCommand onClose={() => setImporting(false)} />}
+      {importing && <ImportCommand source={source} onClose={() => setImporting(false)} />}
     </>
   )
 }

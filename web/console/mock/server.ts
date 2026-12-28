@@ -2,7 +2,7 @@
 // 假控制面：按 OpenAPI 的形状回答，开发服务器和测试共用。只用于开发，不进产物。
 import { parse } from 'yaml'
 import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, UsageRow, Voice } from './types.ts'
-import type { Preset, Tuning, TuningInput } from '../src/api/types.ts'
+import type { Preset, RecommendInput, Tuning, TuningInput } from '../src/api/types.ts'
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
 import { createState, type MockState } from './data.ts'
@@ -449,7 +449,9 @@ export function createMock(options: { delay?: number } = {}): Mock {
         if (name === 'recommend') {
           need('operator')
           await sleep(options.delay ?? 0)
-          return json(recommend(await body(), state.deployments.map((d) => d.name), [...PRESETS, ...state.presets]))
+          const input = await body<RecommendInput>()
+          if (input.command && !/vllm serve [\w.-]+\/[\w.-]+/.test(input.command)) throw new Fail(400, 'invalid', '没有认出引擎。支持 vllm serve')
+          return json(recommend(input, state.deployments.map((d) => d.name), [...PRESETS, ...state.presets]))
         }
         if (name === 'import-command') {
           need('operator')
@@ -685,6 +687,13 @@ export function createMock(options: { delay?: number } = {}): Mock {
         const u: MockState['upgrades'][number] = { id: `u${++nextId}`, image: input.image, state: 'canary', createdAt: at, updatedAt: at, nodes: (input.nodes ?? []).map((n) => ({ node: n, canary: input.canary?.includes(n) ?? false, state: 'pending' })) }
         state.upgrades.unshift(u)
         return json(u, 201)
+      }
+      case 'recipes': {
+        if (method === 'POST') {
+          need('operator')
+          state.recipes = { ...state.recipes, snapshot: undefined, updatedAt: new Date().toISOString(), checkedAt: new Date().toISOString(), changed: 3, problem: undefined }
+        }
+        return json({ ...state.recipes, enabled: !state.settings.recipesOff, source: state.settings.recipesUrl ?? state.recipes.source })
       }
       case 'settings': {
         if (name === 'deliveries') return json([{ target: 'channel', name: '值班群', pending: 0 }, { target: 'channel', name: '工单', pending: 3, failed: 1, lastError: '对方返回 HTTP 500' }, { target: 'logSink', name: '公司日志', pending: 12 }])

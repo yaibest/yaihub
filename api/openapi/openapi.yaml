@@ -729,6 +729,7 @@ components:
         launch: { $ref: '#/components/schemas/LaunchSource' }
         features: { type: array, items: { $ref: '#/components/schemas/LaunchFeature' }, description: 官方配方里可以开关的功能 }
         trust: { type: array, items: { type: string }, description: 部署前要用户勾选信任的原因；空表示不用 }
+        service: { type: string, description: 命令里写的对外模型名，可以用作服务名 }
         remoteCode: { type: boolean, description: 要执行仓库自带的代码；用户勾选信任后，把 trustRemoteCode 设为真 }
         confirm: { type: array, items: { type: string }, description: 部署前要用户勾选确认的其他事；空表示没有 }
         commands: { type: array, items: { $ref: '#/components/schemas/LaunchCandidate' }, description: 模型说明里的启动命令，由用户选一条再推荐一次；有官方配方或内置配方时没有 }

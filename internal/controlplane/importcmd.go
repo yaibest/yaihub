@@ -77,6 +77,10 @@ func (s *Server) engineSpecs(ctx context.Context) ([]*api.EngineVersionSpec, err
 	return out, nil
 }
 
+func remoteSource(s api.ModelSource) bool {
+	return s == api.SourceHuggingFace || s == api.SourceModelScope
+}
+
 // readCommand 读推荐时粘贴的内容。是官方配方的网页地址时，只取里面的模型名；是命令时，引擎和模型都按命令来。
 func (s *Server) readCommand(ctx context.Context, in *api.RecommendInput) (*catalog.Imported, error) {
 	if strings.TrimSpace(in.Command) == "" {
@@ -91,11 +95,14 @@ func (s *Server) readCommand(ctx context.Context, in *api.RecommendInput) (*cata
 		return nil, err
 	}
 	secret := in.Model.TokenSecret
-	if in.Model.Source == api.SourceModelScope && m.Model.Source == api.SourceHuggingFace {
-		m.Model.Source = api.SourceModelScope // 用户选了从魔搭下载
+	if from := in.Model.Source; remoteSource(from) && remoteSource(m.Model.Source) {
+		m.Model.Source = from // 用户选了从哪里下载，就不按命令里的
 	}
 	in.Model, in.Engine = m.Model, m.Engine.Engine
 	in.Model.TokenSecret = secret
+	if in.Name == "" && objectRe.MatchString(m.Served) { // 原来的模型名调用方正在用，部署和服务都沿用
+		in.Name = m.Served
+	}
 	if m.Imaged {
 		in.EngineVersion = m.Engine.Name // 命令里写了用哪个镜像
 	}

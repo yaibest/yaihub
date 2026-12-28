@@ -95,6 +95,10 @@ func parse(fs *flag.FlagSet, args []string, least, most int) ([]string, error) {
 		if fs.NArg() == 0 {
 			break
 		}
+		if n := len(args) - fs.NArg(); n > 0 && args[n-1] == "--" { // “--”后面的原样留着，例如整条启动命令
+			pos = append(pos, fs.Args()...)
+			break
+		}
 		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
 	}
 	if len(pos) < least || (most >= 0 && len(pos) > most) {

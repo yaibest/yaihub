@@ -6,12 +6,14 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"flag"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -200,4 +202,23 @@ targets: [{ deployment: demo, weight: 100 }]
 	must(t, "new-password-1\n", "login", "https://"+addr, "--ca-sha256", fp)
 	wait("2/2", "deploy", "ls")
 	wait("在线", "node", "ls")
+}
+
+func TestCommandLine(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"vllm serve a/b -tp 2"}, "vllm serve a/b -tp 2"},
+		{[]string{"vllm", "serve", "a/b", "--x={\"a\": 1}", "it's", ""}, `vllm serve a/b '--x={"a": 1}' 'it'\''s' ''`},
+	} {
+		if got := commandLine(c.in); got != c.want {
+			t.Errorf("得到 %s，应为 %s", got, c.want)
+		}
+	}
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "")
+	if pos, err := parse(fs, []string{"a", "--yes", "--", "vllm", "--yes=no", "--", "-x"}, 1, -1); err != nil || !*yes || !slices.Equal(pos, []string{"a", "vllm", "--yes=no", "--", "-x"}) {
+		t.Fatalf("“--”后面应原样留着：%q %v", pos, err)
+	}
 }

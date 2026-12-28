@@ -348,6 +348,7 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 			official = nil
 		}
 		plan.usePasted(pasted, in.Command, official, profiles)
+		out.Service = pasted.Served
 		out.Notes = append(out.Notes, pasted.General...)
 		if official == nil {
 			out.Notes = append(out.Notes, "官方配方里没有这个模型，分不清命令里哪些参数只适合某些卡。命令可能是给别的卡写的，起不来时先看这些参数")

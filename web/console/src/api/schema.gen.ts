@@ -2210,6 +2210,8 @@ export interface components {
             features?: components["schemas"]["LaunchFeature"][];
             /** @description 部署前要用户勾选信任的原因；空表示不用 */
             trust?: string[];
+            /** @description 命令里写的对外模型名，可以用作服务名 */
+            service?: string;
             /** @description 要执行仓库自带的代码；用户勾选信任后，把 trustRemoteCode 设为真 */
             remoteCode?: boolean;
             /** @description 部署前要用户勾选确认的其他事；空表示没有 */
