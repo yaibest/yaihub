@@ -131,6 +131,32 @@ targets: [{ deployment: demo, weight: 100 }]
 	if out := must(t, "", "deploy", "limit", "demo", "32"); !strings.Contains(out, "同时处理 32 个") {
 		t.Error(out)
 	}
+	if out := must(t, "", "deploy", "limit", "demo", "0"); !strings.Contains(out, "不限") {
+		t.Error(out)
+	}
+	// 自动扩缩：看、打开、改一项其他不变、关。
+	if out := must(t, "", "deploy", "autoscale", "demo"); !strings.Contains(out, "没有打开") {
+		t.Error(out)
+	}
+	for _, args := range [][]string{{"--min", "1"}, {"--max", "3", "--schedule", "8:00"}, {"--max", "3", "--schedule", "0 8 * *=2"}, {"--min", "4", "--max", "3"}} {
+		if out, err := cli(t, "", append([]string{"deploy", "autoscale", "demo"}, args...)...); err == nil {
+			t.Errorf("%v 应该报错：%s", args, out)
+		}
+	}
+	if out := must(t, "", "deploy", "autoscale", "demo", "--max", "3", "--per-replica", "16", "--schedule", "0 8 * * 1-5=1", "--schedule", "0 20 * * *=1"); !strings.Contains(out, "自动，1–3 个") || !strings.Contains(out, "0 8 * * 1-5 起最少 1 个") {
+		t.Error(out)
+	}
+	wait("（自动 1–3）", "deploy", "ls")
+	wait("每个副本处理 11.2 个，需要 1 个副本", "deploy", "autoscale", "demo")
+	if out := must(t, "", "deploy", "autoscale", "demo", "--max", "4", "--schedule", "none"); !strings.Contains(out, "自动，1–4 个") || strings.Contains(out, "起最少") {
+		t.Error(out)
+	}
+	if _, err := cli(t, "", "deploy", "scale", "demo", "2"); err == nil || !strings.Contains(err.Error(), "自动扩缩") {
+		t.Errorf("自动扩缩时不能手动改副本数：%v", err)
+	}
+	if out := must(t, "", "deploy", "autoscale", "demo", "--off"); !strings.Contains(out, "没有打开，固定 1 个副本") {
+		t.Error(out)
+	}
 	if out := must(t, "", "service", "routing", "qwen"); !strings.Contains(out, "最少在途请求") || !strings.Contains(out, "没有命中缓存") {
 		t.Error(out)
 	}

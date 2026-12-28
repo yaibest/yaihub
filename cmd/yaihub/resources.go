@@ -264,7 +264,11 @@ func init() {
 		}
 		table("名称\t项目\t状态\t就绪\t修订\t引擎\t模型\t说明", func(add func(...any)) {
 			for _, d := range ds {
-				add(d.Name, d.Project, d.State, fmt.Sprintf("%d/%d", d.Ready, d.Replicas), d.Revision, d.Spec.Engine+" "+d.Spec.EngineVersion, d.Spec.Model.Id, d.Message)
+				ready := fmt.Sprintf("%d/%d", d.Ready, d.Replicas)
+				if a := d.Autoscale; a != nil {
+					ready += fmt.Sprintf("（自动 %d–%d）", a.Min, a.Max)
+				}
+				add(d.Name, d.Project, d.State, ready, d.Revision, d.Spec.Engine+" "+d.Spec.EngineVersion, d.Spec.Model.Id, d.Message)
 			}
 		})
 		return nil
@@ -303,6 +307,8 @@ func init() {
 	var to int
 	var down bool
 	register(command{"deploy limit", "名称 [个数]", "看或改每个副本同时处理几个请求，超过的在网关排队；0 表示不限。不重启副本", remote(1, 2, nil, runLimit)})
+	var auto autoscaleFlags
+	register(command{"deploy autoscale", "名称 [--min 个数] [--max 个数] [--per-replica 个数] [--target 比例] [--schedule 时间=个数] [--off]", "看或改自动扩缩：按正在处理和排队的请求数，在上下限之间增减副本", remote(1, 1, auto.add, auto.run)})
 	register(command{"deploy rollback", "名称 --to 修订", "切回旧修订", remote(1, 1, func(f *flag.FlagSet) {
 		f.IntVar(&to, "to", 0, "修订号")
 		f.BoolVar(&down, "allow-downtime", false, "只有 1 个副本且资源不够时，允许先停后起")
@@ -860,6 +866,100 @@ func runLimit(ctx context.Context, s *session, p []string) error {
 	}
 	return nil
 }
+
+// autoscaleFlags 是 deploy autoscale 的参数。没有写的保持原样。
+type autoscaleFlags struct {
+	fs                   *flag.FlagSet
+	min, max, perReplica int
+	target               float64
+	schedules            []api.AutoscaleSchedule
+	off                  bool
+}
+
+func (x *autoscaleFlags) add(f *flag.FlagSet) {
+	x.fs, x.schedules = f, nil
+	f.IntVar(&x.min, "min", 1, "最少几个副本，1 以上")
+	f.IntVar(&x.max, "max", 0, "最多几个副本")
+	f.IntVar(&x.perReplica, "per-replica", 0, "每个副本适合同时处理几个请求；0 表示用 deploy limit 设的上限，再没有就用压测得出的安全并发")
+	f.Float64Var(&x.target, "target", 0.7, "希望平时用到几成，0 到 1")
+	f.Func("schedule", "到点调整最少几个，例如 \"0 8 * * 1-5=4\" 是工作日 8:00 起最少 4 个；可以写多次，会换掉原来的全部；none 表示清空", func(v string) error {
+		if v == "none" {
+			x.schedules = nil
+			return nil
+		}
+		when, n, ok := strings.Cut(v, "=")
+		least, err := strconv.Atoi(strings.TrimSpace(n))
+		if !ok || err != nil {
+			return errors.New("应写成 分 时 日 月 星期=个数")
+		}
+		x.schedules = append(x.schedules, api.AutoscaleSchedule{Cron: strings.TrimSpace(when), Min: least})
+		return nil
+	})
+	f.BoolVar(&x.off, "off", false, "关掉，副本数停在现在的个数")
+}
+
+func (x *autoscaleFlags) run(ctx context.Context, s *session, p []string) error {
+	var d api.Deployment
+	if err := s.call(ctx, "GET", "/deployments/"+esc(p[0]), nil, &d); err != nil {
+		return err
+	}
+	if x.fs.NFlag() > 0 {
+		a := api.Autoscale{Min: x.min}
+		if d.Autoscale != nil {
+			a = *d.Autoscale
+		}
+		x.fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "min":
+				a.Min = x.min
+			case "max":
+				a.Max = x.max
+			case "per-replica":
+				a.PerReplica = x.perReplica
+			case "target":
+				a.Target = x.target
+			case "schedule":
+				a.Schedules = x.schedules
+			}
+		})
+		if x.off {
+			a = api.Autoscale{} // 上限是 0 就是关掉
+		} else if a.Max == 0 {
+			return errors.New("要写 --max：最多几个副本")
+		}
+		if err := s.call(ctx, "PUT", "/deployments/"+esc(p[0]), api.DeploymentInput{Name: p[0], Version: d.Version, Spec: d.Spec, AllowDowntime: d.AllowDowntime, Autoscale: &a}, &d); err != nil {
+			return err
+		}
+	}
+	a := d.Autoscale
+	if a == nil {
+		fmt.Printf("没有打开，固定 %d 个副本\n", d.Replicas)
+		return nil
+	}
+	fmt.Printf("自动，%d–%d 个；现在 %d 个，就绪 %d 个\n", a.Min, a.Max, d.Replicas, d.Ready)
+	for _, c := range a.Schedules {
+		fmt.Printf("  %s 起最少 %d 个\n", c.Cron, c.Min)
+	}
+	now := d.Autoscaling
+	if now == nil {
+		fmt.Println("还没有负载数据，过半分钟再看")
+		return nil
+	}
+	if now.PerReplica > 0 {
+		fmt.Printf("最近 1 分钟平均：正在处理 %.1f 个，排队 %.1f 个。按%s，每个副本处理 %.1f 个，需要 %d 个副本\n", now.Inflight, now.Queued, autoscaleBasis[now.Basis], now.PerReplica, now.Needed)
+	}
+	if now.NextAt != nil {
+		fmt.Printf("下一次到点：%s，最少 %d 个\n", now.NextAt.Local().Format("2006-01-02 15:04"), now.NextMin)
+	}
+	for _, m := range []string{now.Paused, now.Short, now.Note} {
+		if m != "" {
+			fmt.Println(m)
+		}
+	}
+	return nil
+}
+
+var autoscaleBasis = map[string]string{"perReplica": "设定的值", "maxInflight": "同时处理的上限", "profile": "容量档案"}
 
 func queueText(sp *api.ServiceSpec) string {
 	n := "和部署能同时处理的总数一样多"
