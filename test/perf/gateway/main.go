@@ -173,7 +173,7 @@ func compare(o options) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	dep := &pb.GwDeployment{Name: "dep", MaxInflight: int32(o.inflight)} //nolint:gosec // 命令行参数
+	dep := &pb.GwDeployment{Name: "dep", MaxInflight: int32(o.inflight)}
 	for i, a := range addrs {
 		dep.Replicas = append(dep.Replicas, &pb.GwReplica{Id: strconv.Itoa(i), Index: int32(i + 1), Endpoints: []string{a}, EngineKey: engineKey, State: "ready", Paths: []string{"/v1/chat/completions", "/v1/realtime"}})
 	}
