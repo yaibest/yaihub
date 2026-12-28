@@ -115,7 +115,7 @@ func checkChannels(ctx context.Context, q store.Querier, cs []api.Channel) error
 
 // settingSecrets 列出全局设置引用的凭据。
 func settingSecrets(g *api.GlobalSettings) []string {
-	out := append(secretRefs(g.Env), g.Identity.Oidc.ClientSecret, g.Identity.Ldap.BindSecret)
+	out := append(secretRefs(g.Env), g.Identity.Oidc.ClientSecret, g.Identity.Ldap.BindSecret, g.Backup.AccessSecret)
 	for _, c := range g.Channels {
 		out = append(out, c.HeaderSecret, c.UrlSecret, c.SignSecret, c.Email.PasswordSecret)
 	}

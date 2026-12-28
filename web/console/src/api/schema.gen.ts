@@ -1651,6 +1651,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 定时备份上一次的结果和下一次的时间 */
+        get: operations["getBackup"];
+        put?: never;
+        /** 按已保存的设置马上备份一次。在后台做，结果用 GET 看 */
+        post: operations["runBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -3726,6 +3744,51 @@ export interface components {
             recipesOff?: boolean;
             /** @description 引擎官方配方的镜像地址；空表示官网 */
             recipesUrl?: string;
+            backup?: components["schemas"]["BackupSettings"];
+        };
+        /** @description 定时备份。备份里有主密钥和内部 CA，所以一定加密 */
+        BackupSettings: {
+            /** @description 每天几点，例如 03:00，按 timeZone；空表示不定时备份 */
+            at?: string;
+            /** @description 保留最近几份；0 表示不自动删除旧的 */
+            keep?: number;
+            /** @description 加密用的公钥，age1 开头。平台没有私钥，解不开自己做的备份 */
+            publicKey?: string;
+            /** @description 存到哪里：空表示控制面数据目录里的 backups；/ 开头的是控制节点上的目录；对象存储写成 s3://桶/前缀?endpoint=https://主机&region=区域 */
+            location?: string;
+            /** @description 对象存储的访问密钥；空表示用控制面的环境变量 YAIHUB_S3_ACCESS_KEY、YAIHUB_S3_SECRET_KEY */
+            accessKey?: string;
+            /** @description 对象存储的私有密钥，写凭据的名字 */
+            accessSecret?: string;
+        };
+        BackupStatus: {
+            /** @description 正在备份 */
+            running: boolean;
+            /**
+             * Format: date-time
+             * @description 上次成功的是什么时候开始做的
+             */
+            lastAt?: string | null;
+            /** @description 文件名 */
+            lastName?: string;
+            /** Format: int64 */
+            lastBytes?: number;
+            /**
+             * Format: double
+             * @description 用了多久
+             */
+            lastSeconds?: number;
+            /** @description 备份成功了，但有别的问题，例如旧的删不掉 */
+            note?: string;
+            /** @description 最近一次失败的原因；之后成功了就没有 */
+            error?: string;
+            /** Format: date-time */
+            errorAt?: string | null;
+            /**
+             * Format: date-time
+             * @description 下一次什么时候备份；没有打开时不返回
+             */
+            nextAt?: string | null;
         };
         /** @enum {string} */
         ChannelType: "webhook" | "wecom" | "dingtalk" | "feishu" | "email";
@@ -7697,6 +7760,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryStatus"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已开始 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupStatus"];
                 };
             };
             default: components["responses"]["Error"];

@@ -551,6 +551,11 @@ func (s *Server) overview(ctx context.Context) (api.Overview, error) {
 			add(api.LevelSerious, "directory", fmt.Sprintf("有 %d 个人的密钥要停掉，等你确认", len(d.Held)), "和 LDAP 核对出来的人太多，先没有动。多半是查找条件改错了", deref(d.CheckedAt))
 		}
 	}
+	if u := auditOf(ctx).user; u == nil || u.Role == api.RoleAdmin {
+		if b, err := s.backupStatus(ctx); err == nil && b.Error != "" {
+			add(api.LevelSerious, backupObj, "最近一次备份失败了", b.Error, *b.ErrorAt)
+		}
+	}
 	sortAttention(out.Attention)
 	es, err := store.Many[event](ctx, s.db, `SELECT * FROM events WHERE $1::text[] IS NULL OR project='' OR project=ANY($1) ORDER BY time DESC, id DESC LIMIT 20`, scopeOf(ctx))
 	for _, e := range es {

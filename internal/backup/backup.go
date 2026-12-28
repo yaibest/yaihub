@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package backup 备份和恢复控制面：数据库、CA、凭据主密钥和各种令牌。
-// 备份文件里有解开凭据所需的全部密钥，必须和密码一样保管。
+// 备份文件里有解开凭据所需的全部密钥。没有加密的，必须和密码一样保管。
 package backup
 
 import (
@@ -44,6 +44,9 @@ type Meta struct {
 	Schema  int64     `json:"schema"`
 	Time    time.Time `json:"time"`
 }
+
+// Dir 是数据目录里存放定时备份的子目录。它自己不进备份，恢复时也不清空。
+const Dir = "backups"
 
 // Create 把数据库和数据目录写成一个压缩包。数据库部分取自同一个快照，控制面可以照常运行。
 func Create(ctx context.Context, db *store.DB, dataDir string, out io.Writer) error {
@@ -101,6 +104,9 @@ func Create(ctx context.Context, db *store.DB, dataDir string, out io.Writer) er
 		}
 	}
 	err = filepath.WalkDir(dataDir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && p == filepath.Join(dataDir, Dir) {
+			return filepath.SkipDir
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
@@ -155,6 +161,7 @@ func Restore(ctx context.Context, db *store.DB, dataDir string, in io.Reader, fo
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return m, err
 	}
+	old = slices.DeleteFunc(old, func(e os.DirEntry) bool { return e.Name() == Dir })
 	if (used || len(old) > 0) && !force {
 		return m, fmt.Errorf("数据库或数据目录 %s 不是空的。确认要覆盖时加 --force，原有内容会被删除", dataDir)
 	}

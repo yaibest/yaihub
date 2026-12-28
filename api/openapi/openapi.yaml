@@ -317,6 +317,9 @@ paths:
     post: { operationId: testSetting, tags: [settings], summary: 用已保存的设置试一次登录配置、推送渠道或日志外送, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SettingTest' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CheckResult' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /settings/deliveries:
     get: { operationId: listDeliveries, tags: [settings], summary: 推送渠道和日志外送的状态, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DeliveryStatus' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /backup:
+    get: { operationId: getBackup, tags: [settings], summary: 定时备份上一次的结果和下一次的时间, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/BackupStatus' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: runBackup, tags: [settings], summary: 按已保存的设置马上备份一次。在后台做，结果用 GET 看, responses: { '202': { description: 已开始, content: { application/json: { schema: { $ref: '#/components/schemas/BackupStatus' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /events:
     get:
       operationId: listEvents
@@ -1224,6 +1227,31 @@ components:
         catalogPublicKey: { type: string, description: 核对目录签名的 Ed25519 公钥，base64；只离线导入时也要填 }
         recipesOff: { type: boolean, description: 不联网更新引擎官方配方，只用现有的 }
         recipesUrl: { type: string, description: 引擎官方配方的镜像地址；空表示官网 }
+        backup: { $ref: '#/components/schemas/BackupSettings' }
+    BackupSettings:
+      type: object
+      additionalProperties: false
+      description: 定时备份。备份里有主密钥和内部 CA，所以一定加密
+      properties:
+        at: { type: string, description: '每天几点，例如 03:00，按 timeZone；空表示不定时备份' }
+        keep: { type: integer, description: 保留最近几份；0 表示不自动删除旧的 }
+        publicKey: { type: string, description: 加密用的公钥，age1 开头。平台没有私钥，解不开自己做的备份 }
+        location: { type: string, description: '存到哪里：空表示控制面数据目录里的 backups；/ 开头的是控制节点上的目录；对象存储写成 s3://桶/前缀?endpoint=https://主机&region=区域' }
+        accessKey: { type: string, description: 对象存储的访问密钥；空表示用控制面的环境变量 YAIHUB_S3_ACCESS_KEY、YAIHUB_S3_SECRET_KEY }
+        accessSecret: { type: string, description: 对象存储的私有密钥，写凭据的名字 }
+    BackupStatus:
+      type: object
+      required: [running]
+      properties:
+        running: { type: boolean, description: 正在备份 }
+        lastAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time', description: 上次成功的是什么时候开始做的 }
+        lastName: { type: string, description: 文件名 }
+        lastBytes: { type: integer, format: int64 }
+        lastSeconds: { type: number, format: double, description: 用了多久 }
+        note: { type: string, description: 备份成功了，但有别的问题，例如旧的删不掉 }
+        error: { type: string, description: 最近一次失败的原因；之后成功了就没有 }
+        errorAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }
+        nextAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time', description: 下一次什么时候备份；没有打开时不返回 }
     ChannelType: { type: string, enum: [webhook, wecom, dingtalk, feishu, email], x-enum-varnames: [ChannelWebhook, ChannelWecom, ChannelDingtalk, ChannelFeishu, ChannelEmail] }
     Channel:
       type: object
