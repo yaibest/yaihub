@@ -17,9 +17,10 @@
 ## 每次发布
 
 1. 确认 `main` 上的 CI 全部通过。
-2. 有不兼容的改动时，先更新 [版本兼容](compatibility.md)。
-3. 把 `Makefile`、`deploy/compose/compose.yaml` 和 `docs/guide/quickstart.md` 里的版本号改成新版本；漏改时发布流程会报错。
-4. 打标签并推送：
+2. 运行 `make recipes-snapshot`，把官方配方的快照换成最新的；再运行 `make check-launch`，确认下载量前 20 的新模型至少 19 个有启动方式。没过先修再发。
+3. 有不兼容的改动时，先更新 [版本兼容](compatibility.md)。
+4. 把 `Makefile`、`deploy/compose/compose.yaml` 和 `docs/guide/quickstart.md` 里的版本号改成新版本；漏改时发布流程会报错。
+5. 打标签并推送：
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0
