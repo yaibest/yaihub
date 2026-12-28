@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -190,6 +191,7 @@ type choice struct {
 	// benchmark 表示压测请求：只能发给已摘出转发的副本，并且不看摘除状态。
 	benchmark bool
 	byLoad    bool
+	prefix    uint64 // 不为 0 时按前缀选，见 prefix.go
 	estimate  int64
 	voice     bool // 要能用上传的音色
 	// sessions 不为空时按会话数选副本，返回副本在全部网关上的会话数。
@@ -255,10 +257,13 @@ func (b *balancer) choose(c *choice) (*lease, error) {
 			able = append(able, r)
 		}
 		if len(able) > 0 {
-			w := max(1, t.weight)
-			t.weight = w
+			t.weight = max(1, t.weight)
+			total += t.weight
+			if c.prefix != 0 {
+				options = append(options, option{t, []*replica{near(c.prefix, able)}})
+				continue
+			}
 			options = append(options, option{t, lightest(able, b.measure(c, able, now))})
-			total += w
 		}
 	}
 	if busy { // 自己的部署只是忙不过来，等一等就有空位；这时去外部要花钱，写明了才去
@@ -281,16 +286,24 @@ func (b *balancer) choose(c *choice) (*lease, error) {
 		}
 		return nil, errNoReplica
 	}
-	x := rand.Int32N(total) //nolint:gosec // 分流不需要密码学随机数
 	var o option
-	for _, o = range options {
-		if x -= o.weight; x < 0 {
-			break
+	if c.prefix != 0 {
+		o = slices.MaxFunc(options, func(a, b option) int {
+			return cmp.Compare(affinity(c.prefix, a.deployment+":"+a.adapter, a.weight), affinity(c.prefix, b.deployment+":"+b.adapter, b.weight))
+		})
+	} else {
+		x := rand.Int32N(total) //nolint:gosec // 分流不需要密码学随机数
+		for _, o = range options {
+			if x -= o.weight; x < 0 {
+				break
+			}
 		}
 	}
 	r := o.best[rand.IntN(len(o.best))] //nolint:gosec // 同上
 	at := c.endpoint
-	if !c.sticky || at >= len(r.endpoints) {
+	if c.prefix != 0 {
+		at = facing(c.prefix, r)
+	} else if !c.sticky || at >= len(r.endpoints) {
 		r.next++
 		at = r.next % len(r.endpoints)
 	}
