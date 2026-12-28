@@ -508,6 +508,31 @@ func (c *cluster) noLeaks(secrets ...string) {
 var opRe = regexp.MustCompile(`(?m)^  (/\S*):$|^    (get|post|put|delete):`)
 
 // TestPermissions 逐个接口核对：都声明了权限；没登录 401；角色不够 403。
+// Prometheus 用抓取指标的令牌做服务发现，不用人的账号；这个令牌不能访问别的接口。
+func TestPrometheusDiscovery(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.node(simnode.Config{Name: "gpu-01", Devices: 1})
+	b, err := os.ReadFile(filepath.Join(c.dir, "metrics.token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := *c.admin
+	p.token = strings.TrimSpace(string(b))
+	eventually(t, 5*time.Second, "列出节点的指标地址", func() bool {
+		var ts []api.PrometheusTarget
+		p.ok("GET", "/prometheus/targets", nil, &ts)
+		return len(ts) == 1 && slices.Equal(ts[0].Targets, []string{"127.0.0.1:19091"}) && ts[0].Labels["node"] == "gpu-01"
+	})
+	if code, b := p.do("GET", "/nodes", nil); code != http.StatusUnauthorized {
+		t.Errorf("指标令牌不应当能访问别的接口：%d %s", code, b)
+	}
+	p.token = "ym-wrong"
+	if code, b := p.do("GET", "/prometheus/targets", nil); code != http.StatusUnauthorized {
+		t.Errorf("令牌不对应当拒绝：%d %s", code, b)
+	}
+}
+
 func TestPermissions(t *testing.T) {
 	t.Parallel()
 	spec, err := os.ReadFile("../../api/openapi/openapi.yaml")
