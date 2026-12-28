@@ -3,6 +3,7 @@
 package controlplane
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -84,6 +85,7 @@ func TestFallbackState(t *testing.T) { // 2-L6
 
 	key := c.key(api.ApiKeyInput{Name: "app"})
 	eventually(t, 5*time.Second, "可以调用", func() bool { code, _ := c.chat(key, "svc"); return code == http.StatusOK })
+	seen := map[string]int64{"main": 1}
 	by := func() string { // 由谁处理；失败时是空的
 		t.Helper()
 		req, _ := http.NewRequest("POST", c.gw+"/v1/chat/completions", strings.NewReader(`{"model":"svc","messages":[{"role":"user","content":"hi"}]}`))
@@ -96,7 +98,9 @@ func TestFallbackState(t *testing.T) { // 2-L6
 		if res.StatusCode != http.StatusOK {
 			return ""
 		}
-		return res.Header.Get("X-Yaihub-Target")
+		who := res.Header.Get("X-Yaihub-Target")
+		seen[who]++
+		return who
 	}
 	service := func() (s api.Service) {
 		t.Helper()
@@ -172,7 +176,7 @@ func TestFallbackState(t *testing.T) { // 2-L6
 		for _, r := range rows {
 			got[r.Target] = r.Requests
 		}
-		return got["spare"] == 5 && got["main"] >= 2
+		return maps.Equal(got, seen)
 	})
 
 	t.Run("去掉备用目标", func(t *testing.T) {
