@@ -70,7 +70,7 @@ func start(t *testing.T, addr, db, dir string) func() {
 	}()
 	// 端口打开后还要一小会儿才选出主控制面，在那之前管理接口返回 503。
 	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	for i := 0; ; i++ {
+	for begin := time.Now(); ; {
 		resp, err := hc.Get("https://" + addr + "/api/v1/nodes")
 		if err == nil {
 			_ = resp.Body.Close()
@@ -78,7 +78,7 @@ func start(t *testing.T, addr, db, dir string) func() {
 				break
 			}
 		}
-		if i > 100 {
+		if time.Since(begin) > time.Minute {
 			t.Fatal("控制面没有启动")
 		}
 		time.Sleep(100 * time.Millisecond)
