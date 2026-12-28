@@ -453,7 +453,7 @@ func TestTraceSessionsAndExternal(t *testing.T) { // 2-K7
 	g.engine("dep", engine.Config{Tokens: 1})
 	g.snap.Tracing = &pb.GwTracing{Url: "http://" + c.addr + "/v1/traces", Percent: 100}
 	g.p.Apply(g.snap)
-	conn, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(g.url, "http")+"/v1/realtime?model=svc", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + userKey}}}) //nolint:bodyclose // 握手成功后由连接接管
+	conn, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(g.url, "http")+"/v1/realtime?model=svc", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + userKey}}})
 	if err != nil {
 		t.Fatal(err)
 	}
