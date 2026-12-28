@@ -293,6 +293,11 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if min(in.AuditRetentionDays, in.ShapeRetentionDays, in.MaxParallelDownloads, in.MigrateAfterSeconds) < 0 {
 			return in, invalid("保留天数、并行下载数和等待时间不能是负数")
 		}
+		for _, v := range []float64{in.SlowFirstTokenSeconds, in.SlowRequestSeconds} {
+			if v != 0 && (v < 0.1 || v > 3600) {
+				return in, invalid("算慢的秒数要在 0.1 到 3600 之间；填 0 用默认值")
+			}
+		}
 		if in.CapacitySafetyPercent != 0 && (in.CapacitySafetyPercent < 10 || in.CapacitySafetyPercent > 100) {
 			return in, invalid("扩容的安全系数要在 10%% 到 100%% 之间")
 		}

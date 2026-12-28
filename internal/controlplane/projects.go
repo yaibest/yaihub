@@ -306,7 +306,10 @@ func (s *Server) scopeKeys(ctx context.Context, w *World, snap *pb.GatewaySnapsh
 }
 
 // playgroundID 是体验页请求在用量里的密钥编号，和网关里的内部密钥编号一致。
-const playgroundID = "internal"
+const (
+	playgroundID   = "internal"
+	playgroundName = "控制台体验"
+)
 
 // playgroundToken 是体验页访问网关用的密钥。管理员用全局的那把；其他人按能看到的项目各有一把，由网关限制能调用哪些服务。
 func (s *Server) playgroundToken(projects []string) string {

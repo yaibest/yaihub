@@ -547,32 +547,35 @@ func TestLoRA(t *testing.T) {
 }
 
 // 流量形状按天分区，默认留 7 天，更早的整天删掉；后面几天的分区提前建好。
-func TestTrafficShapeRetention(t *testing.T) {
+func TestPartitionRetention(t *testing.T) { // 流量形状和请求记录都只留 7 天
 	t.Parallel()
 	c := newCluster(t, nil)
-	name := func(days int) string {
-		return "traffic_shapes_" + time.Now().UTC().AddDate(0, 0, days).Format("20060102")
-	}
 	for _, d := range []int{-20, -9, -6} {
 		if err := c.s.ensurePartition(t.Context(), time.Now().AddDate(0, 0, d)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.s.db.Exec(t.Context(), `INSERT INTO traffic_shapes (time, service, deployment, input_tokens, output_tokens, stream) VALUES (now()+make_interval(days => $1), 's', 'd', 1, 1, true)`, d); err != nil {
-			t.Fatal(err)
+		for _, q := range []string{`INSERT INTO traffic_shapes (time, service, deployment, input_tokens, output_tokens, stream) VALUES (now()+make_interval(days => $1), 's', 'd', 1, 1, true)`,
+			`INSERT INTO request_logs (time, id, key_id, service, model, endpoint, gateway, deployment, replica_id, replica_index, attempts, status, code, stage, stages, ttft_ms, latency_ms, input_tokens, output_tokens, stream)
+				VALUES (now()+make_interval(days => $1), 'r', '', '', '', '', '', '', '', 0, 0, 500, 'x', 'wait', '{}', 0, 0, 0, 0, false)`} {
+			if _, err := c.s.db.Exec(t.Context(), q, d); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := c.s.cleanup(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for d, want := range map[int]bool{-20: false, -9: false, -6: true, 0: true, 1: true} {
-		var ok bool
-		if err := c.s.db.QueryRow(t.Context(), `SELECT to_regclass($1) IS NOT NULL`, name(d)).Scan(&ok); err != nil || ok != want {
-			t.Errorf("%d 天的分区：存在=%v，应为 %v，%v", d, ok, want, err)
+	for _, table := range partitioned {
+		for d, want := range map[int]bool{-20: false, -9: false, -6: true, 0: true, 1: true} {
+			var ok bool
+			if err := c.s.db.QueryRow(t.Context(), `SELECT to_regclass($1) IS NOT NULL`, table+"_"+time.Now().UTC().AddDate(0, 0, d).Format("20060102")).Scan(&ok); err != nil || ok != want {
+				t.Errorf("%s %d 天的分区：存在=%v，应为 %v，%v", table, d, ok, want, err)
+			}
 		}
-	}
-	var n int
-	if err := c.s.db.QueryRow(t.Context(), `SELECT count(*) FROM traffic_shapes`).Scan(&n); err != nil || n != 1 {
-		t.Errorf("应只剩 1 行，得到 %d，%v", n, err)
+		var n int
+		if err := c.s.db.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s 应只剩 1 行，得到 %d，%v", table, n, err)
+		}
 	}
 }
 

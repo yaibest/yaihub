@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// 第 2 阶段的页面：项目、资源池、企业账号登录、推送与外送、音色、压测、容量、分批升级、多机通信测试。
+// 第 2 阶段的页面：项目、资源池、企业账号登录、推送与外送、音色、压测、容量、分批升级、多机通信测试、请求记录。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { readdirSync, readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { App } from '../src/App.tsx'
 import { getToken } from '../src/api/session.ts'
+import type { RequestLog } from '../src/api/types.ts'
+import { reason } from '../src/lib/requests.ts'
 import { choose, confirmBox, openApp, rowAction, useMockServer } from './helpers.tsx'
 
 let server: ReturnType<typeof useMockServer>
@@ -135,6 +138,34 @@ it('密钥：限额可以改，不填就不限', async () => {
   await fill(/每分钟图片/, '30')
   await click('保存')
   await waitFor(() => expect(writes()[0]).toMatchObject({ method: 'PUT', body: { rpm: 100, tpm: 2_000_000, ipm: 30, maxSessions: 100 } }))
+})
+
+it('请求记录：按编号查得到由谁处理、卡在哪一步', async () => {
+  const user = userEvent.setup()
+  openApp('admin', '#/requests')
+  expect(await screen.findByText(/还有 4,120 个失败的、0 个慢的请求超过了每分钟的上限/)).toBeTruthy()
+  expect((await screen.findAllByText('慢在“等引擎返回”')).length).toBeGreaterThan(0)
+  await user.click(screen.getByRole('button', { name: '失败' }))
+  await waitFor(() => expect(screen.queryByText('慢在“等引擎返回”')).toBeNull())
+  expect(server.calls.at(-1)?.path).toMatch(/kind=failed/)
+  expect(screen.getAllByText('密钥不对').length).toBeGreaterThan(0)
+  await user.type(screen.getByRole('textbox', { name: '按请求编号查' }), 'order-7')
+  const waited = await screen.findByText('最慢的一步')
+  expect(waited.closest('tr')?.textContent).toMatch(/等引擎返回.*7.8 秒/)
+  expect(screen.getByRole('link', { name: 'qwen4-35b-a3b' }).parentElement?.textContent).toBe('qwen4-35b-a3b 副本 #2')
+  expect(screen.getByText(/引擎忙不过来/)).toBeTruthy()
+  expect(location.hash).toBe('#/requests?kind=failed&q=order-7')
+  await user.clear(screen.getByRole('textbox', { name: '按请求编号查' }))
+  await user.type(await screen.findByRole('textbox', { name: '按请求编号查' }), 'nope')
+  expect(await screen.findByText(/没有找到 nope/)).toBeTruthy()
+})
+
+it('请求记录：网关的每个错误代码都有说明', () => {
+  const dir = '../../internal/gateway'
+  const source = readdirSync(dir).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map((f) => readFileSync(`${dir}/${f}`, 'utf8')).join('\n')
+  const codes = new Set([...source.matchAll(/(?:code: |unavailable\(|unauthorized\(|code[A-Z]\w+ += |take\.\w+, )"([a-z_]+)"/g)].map((m) => m[1] ?? ''))
+  expect(codes.size).toBeGreaterThan(25)
+  expect([...codes].filter((code) => reason({ code } as RequestLog) === code)).toEqual([])
 })
 
 it('图片生成：用量里有张数，容量页说明不能压测，压测里选不到', async () => {

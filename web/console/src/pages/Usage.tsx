@@ -7,7 +7,7 @@ import { useQuery } from '../api/query.ts'
 import type { UsageRow } from '../api/types.ts'
 import { axis, num, percent } from '../lib/format.ts'
 import { byTime, totalsBy, type UsageTotal } from '../lib/usage.ts'
-import { Btn, Empty, Load, Meter, PageHead, Panel, Segmented } from '../ui/basic.tsx'
+import { Btn, Empty, LinkBtn, Load, Meter, PageHead, Panel, Segmented } from '../ui/basic.tsx'
 import { Select, Toolbar } from '../ui/form.tsx'
 import { LineChart } from '../ui/chart.tsx'
 import { act } from '../ui/dialog.tsx'
@@ -32,6 +32,7 @@ export function UsagePage() {
   return (
     <>
       <PageHead title="用量" sub="由网关按 API 密钥和服务统计。只记录次数、长度和时间，不保存请求内容。">
+        <LinkBtn to="#/requests">查失败和慢的请求</LinkBtn>
         <Btn icon={Download} onClick={() => act(() => download('/usage', { ...params(), format: 'csv' }, 'yaihub-usage.csv'))}>导出 CSV</Btn>
       </PageHead>
       <Toolbar>

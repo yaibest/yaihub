@@ -44,6 +44,7 @@ type rig struct {
 	snap    *pb.GatewaySnapshot
 	mu      sync.Mutex
 	records []*pb.RequestRecord
+	logged  []*pb.RequestLog
 	clock   atomic.Int64 // 相对真实时间的偏移
 	active  atomic.Int32
 }
@@ -55,6 +56,7 @@ func newRig(t *testing.T) *rig {
 		Keys:     []*pb.GwKey{{Id: "k1", Hash: wire.HashKey(userKey)}},
 	}}
 	g.p = NewProxy(t.TempDir(), func(r *pb.RequestRecord) { g.mu.Lock(); g.records = append(g.records, r); g.mu.Unlock() })
+	g.p.log = func(r *pb.RequestLog) { g.mu.Lock(); g.logged = append(g.logged, r); g.mu.Unlock() }
 	now := func() time.Time { return time.Now().Add(time.Duration(g.clock.Load())) }
 	g.p.now, g.p.bal.now = now, now
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -752,7 +754,7 @@ func TestPumpFrames(t *testing.T) {
 	add(0x81, `{"type":"session.update","model":"其他"}`, `{"type":"session.update","model":"其他"}`)
 	add(0x81, `{"type":"x","text":"session.update","model":"svc"}`, `{"type":"x","text":"session.update","model":"svc"}`)
 	var out bytes.Buffer
-	err := pumpFrames(&out, bufio.NewReader(&in), func(b []byte) ([]byte, error) { return rewriteSession(b, "svc", "deployment-long-name"), nil })
+	err := pumpFrames(&out, bufio.NewReader(&in), func(b []byte) ([]byte, error) { return rewriteSession(b, "svc", "deployment-long-name"), nil }, func() {})
 	if err != io.EOF || !bytes.Equal(out.Bytes(), want.Bytes()) {
 		t.Fatal(err, out.Len(), want.Len())
 	}
@@ -763,10 +765,10 @@ func TestPumpFramesRefuses(t *testing.T) {
 	same := func(b []byte) ([]byte, error) { return b, nil }
 	long := append([]byte{0x81, 0xff}, binary.BigEndian.AppendUint64(nil, wsMaxText+1)...)
 	var refused *wsRefused
-	if err := pumpFrames(io.Discard, bufio.NewReader(bytes.NewReader(append(long, 1, 2, 3, 4))), same); !errors.As(err, &refused) || refused.code != wsTooLarge {
+	if err := pumpFrames(io.Discard, bufio.NewReader(bytes.NewReader(append(long, 1, 2, 3, 4))), same, func() {}); !errors.As(err, &refused) || refused.code != wsTooLarge {
 		t.Error("过长的消息", err)
 	}
-	if err := pumpFrames(io.Discard, bufio.NewReader(strings.NewReader("\x81\x02hi")), same); err == nil || err == io.EOF {
+	if err := pumpFrames(io.Discard, bufio.NewReader(strings.NewReader("\x81\x02hi")), same, func() {}); err == nil || err == io.EOF {
 		t.Error("没有掩码", err)
 	}
 }

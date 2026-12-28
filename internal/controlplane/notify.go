@@ -580,7 +580,7 @@ func (s *Server) ListDeliveries(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		xs, err := store.Many[row](ctx, s.db, `SELECT sink AS name, sum(CASE stream WHEN 'events' THEN greatest((SELECT coalesce(max(id),0) FROM events)-last_id, 0) ELSE greatest((SELECT coalesce(max(id),0) FROM audit_logs)-last_id, 0) END)::bigint AS pending,
+		xs, err := store.Many[row](ctx, s.db, `SELECT sink AS name, sum(greatest(CASE stream WHEN 'events' THEN `+streamEnd("events")+` WHEN 'audit' THEN `+streamEnd("audit")+` ELSE `+streamEnd("requests")+` END-last_id, 0))::bigint AS pending,
 			sum(skipped)::bigint AS failed, max(last_error) AS error FROM ship_cursors GROUP BY sink`)
 		if err != nil {
 			return nil, err

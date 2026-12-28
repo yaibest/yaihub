@@ -1370,6 +1370,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查失败的和慢的请求，保留 7 天。没有提示词和回答 */
+        get: operations["listRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/apply": {
         parameters: {
             query?: never;
@@ -2953,6 +2970,16 @@ export interface components {
             auditRetentionDays?: number;
             /** @description 默认 7 */
             shapeRetentionDays?: number;
+            /**
+             * Format: double
+             * @description 流式请求的首 token 超过多少秒算慢，默认 5
+             */
+            slowFirstTokenSeconds?: number;
+            /**
+             * Format: double
+             * @description 非流式请求的总时间超过多少秒算慢，默认 60
+             */
+            slowRequestSeconds?: number;
             /** @description 扩容建议按安全容量的百分之多少计算，默认 80 */
             capacitySafetyPercent?: number;
             channels?: components["schemas"]["Channel"][];
@@ -2996,7 +3023,7 @@ export interface components {
         };
         /** @enum {string} */
         LogSinkType: "loki" | "otlp" | "syslog";
-        /** @description 把事件和审计日志送到外部日志系统 */
+        /** @description 把事件、审计日志、请求记录送到外部日志系统 */
         LogSink: {
             name: string;
             type: components["schemas"]["LogSinkType"];
@@ -3004,6 +3031,8 @@ export interface components {
             address: string;
             events?: boolean;
             audit?: boolean;
+            /** @description 失败的和慢的请求 */
+            requests?: boolean;
             /** @description 作为 Authorization 头的凭据名 */
             headerSecret?: string;
             /** @description Loki 的租户 */
@@ -3137,6 +3166,72 @@ export interface components {
             latencyP50?: number;
             /** Format: double */
             latencyP95?: number;
+        };
+        /**
+         * @description 核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回
+         * @enum {string}
+         */
+        RequestStage: "auth" | "limit" | "read" | "route" | "pick" | "connect" | "wait" | "generate";
+        /** @description 一个失败的或慢的请求 */
+        RequestLog: {
+            /**
+             * Format: date-time
+             * @description 网关收到请求的时间
+             */
+            time: string;
+            /** @description 请求编号，也在响应头 X-Request-Id 里 */
+            id: string;
+            project?: string;
+            /** @description 密钥编号；空表示密钥不对 */
+            key?: string;
+            keyName?: string;
+            service?: string;
+            /** @description 请求里写的服务名，找不到这个服务时才有 */
+            model?: string;
+            endpoint?: string;
+            gateway?: string;
+            deployment?: string;
+            /** @description 副本的序号，从 1 开始 */
+            replica?: number;
+            replicaId?: string;
+            /** @description 发给过几个副本 */
+            attempts?: number;
+            /** @description 状态码；499 是调用方先断开 */
+            status: number;
+            /** @description 错误代码；空表示成功，只是慢 */
+            code?: string;
+            stage: components["schemas"]["RequestStage"];
+            /** @description 每一步用了多少毫秒 */
+            stages: {
+                [key: string]: number;
+            };
+            stream?: boolean;
+            /**
+             * Format: double
+             * @description 只有流式请求有
+             */
+            ttftMs?: number;
+            /** Format: double */
+            latencyMs: number;
+            /** Format: int64 */
+            inputTokens?: number;
+            /** Format: int64 */
+            outputTokens?: number;
+        };
+        RequestList: {
+            items: components["schemas"]["RequestLog"][];
+            /** @description 符合条件的总条数 */
+            total: number;
+            /**
+             * Format: int64
+             * @description 这段时间里超过每分钟上限、只计了数的失败请求
+             */
+            omittedFailed?: number;
+            /**
+             * Format: int64
+             * @description 同上，慢的请求
+             */
+            omittedSlow?: number;
         };
         /** @enum {string} */
         BenchmarkState: "pending" | "preparing" | "running" | "succeeded" | "failed" | "cancelled";
@@ -6287,6 +6382,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UsageRow"][];
                     "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRequests: {
+        parameters: {
+            query?: {
+                /** @description 请求编号；填了就不看时间范围 */
+                id?: string;
+                kind?: "failed" | "slow";
+                /** @description 密钥编号 */
+                key?: string;
+                service?: string;
+                deployment?: string;
+                project?: string;
+                /** @description 默认往前 24 小时 */
+                since?: string;
+                until?: components["parameters"]["until"];
+                limit?: components["parameters"]["limit"];
+                /** @description 跳过前面多少条，用于分页 */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestList"];
                 };
             };
             default: components["responses"]["Error"];

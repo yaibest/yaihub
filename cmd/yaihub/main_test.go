@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yaibest/yaihub/internal/gateway"
 	"github.com/yaibest/yaihub/internal/testdb"
 	"github.com/yaibest/yaihub/test/simnode"
 )
@@ -190,6 +192,7 @@ targets: [{ deployment: demo, weight: 100 }]
 		t.Fatalf("有副本的节点不应该能验收：%v", err)
 	}
 	must(t, "", "events", "--object", "deployment/demo")
+	failedRequest(t, addr, dir)
 
 	// 备份；换一个数据库和目录恢复；用原来的密码登录，节点自己连回来。
 	b := filepath.Join(t.TempDir(), "b.tar.gz")
@@ -220,5 +223,51 @@ func TestCommandLine(t *testing.T) {
 	yes := fs.Bool("yes", false, "")
 	if pos, err := parse(fs, []string{"a", "--yes", "--", "vllm", "--yes=no", "--", "-x"}, 1, -1); err != nil || !*yes || !slices.Equal(pos, []string{"a", "vllm", "--yes=no", "--", "-x"}) {
 		t.Fatalf("“--”后面应原样留着：%q %v", pos, err)
+	}
+}
+
+// failedRequest 经网关发两个会失败的请求，再用命令行查出来。
+func failedRequest(t *testing.T, addr, dir string) { // 2-K2
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	ready, done := make(chan string, 1), make(chan error, 1)
+	go func() {
+		done <- gateway.Run(ctx, gateway.Config{ID: "gw-cli", Listen: "127.0.0.1:0", Server: "https://" + addr, CAFile: filepath.Join(dir, "gateway", "ca.crt"), TokenFile: filepath.Join(dir, "gateway", "token"),
+			DataDir: t.TempDir(), OnListen: func(a net.Addr) { ready <- a.String() }})
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	}()
+	at := <-ready
+	key := strings.TrimSpace(must(t, "", "key", "create", "cli-key"))
+	ask := func(id, key string) int {
+		req, _ := http.NewRequestWithContext(ctx, "POST", "http://"+at+"/v1/chat/completions", strings.NewReader(`{"model":"nope","messages":[]}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Request-Id", id)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	eventually(t, func() bool { return ask("cli-1", key) == 404 }, "网关认得新密钥")
+	ask("cli-2", "wrong")
+	eventually(t, func() bool {
+		out, err := cli(t, "", "requests", "cli-1")
+		return err == nil && strings.Contains(out, "404 model_not_found") && strings.Contains(out, "cli-key") && strings.Contains(out, "gw-cli") && strings.Contains(out, "停在这一步")
+	}, "按编号查到失败的请求")
+	eventually(t, func() bool {
+		return strings.Contains(must(t, "", "requests", "--kind", "failed", "--since", "1h"), "cli-2")
+	}, "列出失败的请求")
+	if out := must(t, "", "requests", "--kind", "slow"); strings.Contains(out, "cli-") {
+		t.Fatalf("没有慢的请求：\n%s", out)
+	}
+	if _, err := cli(t, "", "requests", "none"); err == nil || !strings.Contains(err.Error(), "没有找到") {
+		t.Fatal(err)
 	}
 }

@@ -24,6 +24,7 @@ import { OverviewPage } from './pages/Overview.tsx'
 import { PlaygroundPage } from './pages/Playground.tsx'
 import { PoolPage, PoolsPage } from './pages/Pools.tsx'
 import { ProjectPage, ProjectsPage } from './pages/Projects.tsx'
+import { RequestsPage } from './pages/Requests.tsx'
 import { ServicesPage } from './pages/Services.tsx'
 import { SettingsPage } from './pages/Settings.tsx'
 import { TuningPage } from './pages/Tuning.tsx'
@@ -78,6 +79,8 @@ export function Page() {
       return <AuditPage />
     case 'usage':
       return <UsagePage />
+    case 'requests':
+      return <RequestsPage />
     case 'settings':
       return <SettingsPage tab={name ?? 'platform'} />
     default:

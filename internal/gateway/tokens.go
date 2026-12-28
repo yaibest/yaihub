@@ -113,11 +113,11 @@ func chooseProtocol(offered []string, answer http.Header) {
 }
 
 // clientSecrets 用 API 密钥换短期令牌，请求和响应的格式与 OpenAI 一致。
-func (p *Proxy) clientSecrets(w http.ResponseWriter, r *http.Request, c *config, who *caller) {
-	fail := func(e *apiError) { writeError(w, r, e) }
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		fail(&apiError{status: http.StatusMethodNotAllowed, typ: "invalid_request_error", code: "method_not_allowed", text: "请用 POST"})
+func (x *exchange) clientSecrets() {
+	w, c, who := x.w, x.cfg, x.who
+	fail := func(e *apiError) { x.reject(e) }
+	if x.r.Method != http.MethodPost {
+		x.wrongMethod("POST", "请用 POST")
 		return
 	}
 	if who.internal || who.key.Benchmark {
@@ -135,7 +135,7 @@ func (p *Proxy) clientSecrets(w http.ResponseWriter, r *http.Request, c *config,
 		} `json:"expires_after"`
 		Session map[string]json.RawMessage `json:"session"`
 	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxClientSecretLen))
+	b, err := io.ReadAll(http.MaxBytesReader(w, x.r.Body, maxClientSecretLen))
 	if err != nil || json.Unmarshal(b, &in) != nil {
 		fail(invalid(`请求体应为 JSON，例如 {"session":{"model":"服务名"}}`))
 		return
@@ -148,6 +148,7 @@ func (p *Proxy) clientSecrets(w http.ResponseWriter, r *http.Request, c *config,
 		fail(invalid("缺少 session.model，应填写服务名"))
 		return
 	}
+	x.model = service
 	if c.services[service] == nil || !who.allows(service) {
 		fail(unknownService(service))
 		return
@@ -160,7 +161,7 @@ func (p *Proxy) clientSecrets(w http.ResponseWriter, r *http.Request, c *config,
 		}
 		life = time.Duration(s) * time.Second
 	}
-	end := p.now().Add(life).Unix()
+	end := x.p.now().Add(life).Unix()
 	if k := who.key.ExpiresUnix; k > 0 {
 		end = min(end, k)
 	}

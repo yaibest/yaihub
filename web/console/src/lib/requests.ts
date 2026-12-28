@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+// 请求记录里的步骤和错误代码，写成人能看懂的话。错误代码来自网关，见 internal/gateway。
+import type { RequestLog, RequestStage } from '../api/types.ts'
+
+/** 步骤和它的说明，按先后顺序。 */
+export const STAGES: readonly (readonly [RequestStage, string, string])[] = [
+  ['auth', '核对密钥', ''],
+  ['limit', '等限流的名额', ''],
+  ['read', '收请求', '调用方上传请求内容的时间'],
+  ['route', '找服务', ''],
+  ['pick', '选副本', ''],
+  ['connect', '连副本', ''],
+  ['wait', '等引擎返回', '到引擎给出第一段内容为止，包括在引擎里排队'],
+  ['generate', '引擎陆续返回', '第一段内容之后'],
+]
+export const stageLabel = (stage: RequestStage): string => STAGES.find(([key]) => key === stage)?.[1] ?? stage
+
+/** 错误代码 → [原因, 下一步]。 */
+const CODES: Record<string, readonly [string, string]> = {
+  missing_api_key: ['没有带密钥', '请求头里要有 Authorization: Bearer <API 密钥>。'],
+  invalid_api_key: ['密钥无效', '密钥写错了，或已经吊销。'],
+  expired_api_key: ['密钥已过期', '延长它的有效期，或换一个新的。'],
+  invalid_token: ['短期令牌无效', '令牌写错了，或签发它的密钥已经吊销。'],
+  expired_token: ['短期令牌已过期', '重新换取一个。'],
+  api_key_required: ['要用密钥，不能用短期令牌', '用 API 密钥换取短期令牌。'],
+  token_service_mismatch: ['短期令牌用错了服务', '为要用的服务另外换取令牌。'],
+  benchmark_replica_unavailable: ['压测的副本不可用', '重新开始压测。'],
+  not_ready: ['网关还没有拿到配置', '确认控制面已启动，网关连得上它。'],
+  unknown_url: ['网关不提供这个接口', '检查调用方写的地址。'],
+  method_not_allowed: ['请求方法不对', '大多数接口用 POST。'],
+  rate_limit_exceeded: ['超过限额', '降低频率，或调大密钥、项目的限额。'],
+  max_inflight_exceeded: ['同时处理的请求太多', '等前面的请求结束，或调大密钥、项目的限额。'],
+  max_sessions_exceeded: ['实时会话太多', '关掉不用的会话，或调大密钥、项目的限额。'],
+  sessions_full: ['实时会话已满', '等其他会话结束，或增加副本。'],
+  invalid_request: ['请求内容不对', '调用方收到的错误信息里写了是哪里不对。'],
+  request_too_large: ['请求太大', '缩小图片、音频，或减少内容。'],
+  unsupported_media_type: ['请求格式不支持', '用 JSON；上传文件时用表单。'],
+  media_url_not_allowed: ['不允许下载这个网址的文件', '把内容直接放进请求，或在系统设置里允许这个域名。'],
+  model_not_found: ['没有这个服务，或密钥不能用它', '核对服务名，和密钥能访问的服务。'],
+  endpoint_not_supported: ['服务不支持这个接口', '换用支持它的服务。'],
+  previous_response_not_found: ['找不到之前的响应', '保存它的副本已经停止，重新开始对话。'],
+  voice_not_allowed: ['音色不能用在这个服务里', '换一个音色，或调整它的使用范围。'],
+  voice_not_supported: ['引擎不支持上传的音色', '用引擎自带的音色，或换一个服务。'],
+  voice_unavailable: ['暂时取不到音色', '确认网关连得上控制面。'],
+  voice_register_failed: ['副本没有接受这个音色', '看副本日志里的原因。'],
+  no_available_replica: ['没有可用的副本', '看部署的状态，或增加副本。'],
+  replica_unreachable: ['连不上副本', '看副本的状态，和节点的连通性检查。'],
+  replica_disconnected: ['副本中途断开', '看副本日志，引擎可能重启或崩溃了。'],
+  replica_error: ['引擎返回了错误', '调用方收到的就是引擎的原话；也可以看副本日志。'],
+  request_timeout: ['超过总时长上限', '改用流式请求，或调大服务的总时长上限。'],
+  stream_idle_timeout: ['引擎太久没有新内容', '看副本是不是卡住了，或调大服务的流式间隔上限。'],
+  client_closed: ['调用方先断开', '调用方等不及，或自己的超时设得太短。'],
+}
+
+/** 一句话的原因。 */
+export const reason = (r: RequestLog): string => (r.code ? (CODES[r.code]?.[0] ?? r.code) : `慢在“${stageLabel(r.stage)}”`)
+
+const SLOW: Partial<Record<RequestStage, string>> = {
+  limit: '限额快用完了。调大密钥或项目的限额。',
+  read: '调用方的网络慢，或上传的内容很大。',
+  connect: '看节点的连通性检查；换过副本时，前一个副本连不上。',
+  wait: '引擎忙不过来，或请求很长。看副本的排队数，考虑增加副本。',
+}
+/** 下一步做什么。 */
+export const advice = (r: RequestLog): string => (r.code ? CODES[r.code]?.[1] : SLOW[r.stage]) ?? ''
+
+/** 毫秒，写成合适的单位。 */
+export const span = (ms: number | undefined): string =>
+  ms === undefined ? '—' : ms < 1 ? '不到 1 毫秒' : ms < 1000 ? `${Math.round(ms)} 毫秒` : `${(ms / 1000).toLocaleString('zh-CN', { maximumFractionDigits: ms < 10_000 ? 1 : 0 })} 秒`

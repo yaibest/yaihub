@@ -92,6 +92,12 @@ params:                 # 控制台的参数表单，见 docs/design/03-engines.
     flag: --no-enable-prefix-caching
     type: bool
     inverted: true
+  - key: log_requests
+    title: 记录请求编号
+    help: 引擎日志里给每个请求多记两行，写着请求编号和采样参数，没有提示词。排查某个请求时打开。
+    flag: --enable-log-requests
+    type: bool
+    portable: false
 remote_code_args: [--trust-remote-code]
 import:                 # 从命令导入时怎样认出它
   commands: [vllm serve, vllm.entrypoints.openai.api_server]

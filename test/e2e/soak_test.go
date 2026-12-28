@@ -234,7 +234,10 @@ func (l *soakLoad) check(t *testing.T) {
 		return resp.StatusCode
 	}
 	var k api.ApiKeyCreated
-	ok(t, "POST", "/api-keys", api.ApiKeyInput{Name: "soak-check"}, &k)
+	eventually(t, 30*time.Second, "能建密钥", func() bool { // 数据库重启后要重新选主，这几秒里修改操作返回 503
+		code, b, err := call("POST", "/api-keys", api.ApiKeyInput{Name: "soak-check"})
+		return err == nil && code < 300 && json.Unmarshal(b, &k) == nil
+	})
 	eventually(t, 15*time.Second, "新密钥生效", func() bool { return status(k.Key) == http.StatusOK })
 	ok(t, "DELETE", "/api-keys/"+k.ApiKey.Id, nil, nil)
 	eventually(t, 15*time.Second, "删掉的密钥失效", func() bool { return status(k.Key) == http.StatusUnauthorized })

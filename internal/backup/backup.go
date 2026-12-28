@@ -35,7 +35,7 @@ var Tables = []string{"cluster", "users", "projects", "project_members", "pools"
 	"voices", "voice_trash", "voice_usage", "node_upgrades", "benchmarks", "capacity_profiles", "presets", "tunings"}
 
 // Skipped 是不备份的表：都是临时数据，或能重新取到的，丢了不影响使用。
-var Skipped = []string{"sessions", "deliveries", "login_flows", "usage_batches", "traffic_shapes", "metric_minutes", "controllers", "upstream_recipes", "upstream_state", "goose_db_version"}
+var Skipped = []string{"sessions", "deliveries", "login_flows", "usage_batches", "traffic_shapes", "request_logs", "request_omitted", "metric_minutes", "controllers", "upstream_recipes", "upstream_state", "goose_db_version"}
 
 // Meta 描述备份文件。
 type Meta struct {
@@ -227,6 +227,10 @@ func Restore(ctx context.Context, db *store.DB, dataDir string, in io.Reader, fo
 		if _, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence($1,'id'), greatest((SELECT max(id) FROM `+pgx.Identifier{t}.Sanitize()+`), 1))`, t); err != nil {
 			return m, err
 		}
+	}
+	// 请求记录没有备份，编号从头开始，外送的进度也要从头记。
+	if _, err := tx.Exec(ctx, `DELETE FROM ship_cursors WHERE stream='requests'`); err != nil {
+		return m, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT setval('deployment_color', greatest((SELECT max(color) FROM deployments), 1))`); err != nil {
 		return m, err

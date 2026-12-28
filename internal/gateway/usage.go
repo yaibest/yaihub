@@ -44,6 +44,7 @@ type recorder struct {
 	wake    chan struct{} // 有新批次可发
 	mu      sync.Mutex
 	records []*pb.RequestRecord
+	logs    logBook
 	since   time.Time
 	files   []*batchFile // 从旧到新
 	bytes   int64
@@ -83,14 +84,28 @@ func (r *recorder) path(id string) string { return filepath.Join(r.dir, id+batch
 func (r *recorder) add(x *pb.RequestRecord) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.records) == 0 {
-		r.since = time.Now()
-	}
+	r.touch()
 	if len(r.records) >= maxInMemory {
 		r.dropped++
 		return
 	}
 	r.records = append(r.records, x)
+}
+
+// touch 在攒第一条时开始计时。
+func (r *recorder) touch() {
+	if len(r.records) == 0 && r.logs.empty() {
+		r.since = time.Now()
+	}
+}
+
+// log 记录一个失败的或慢的请求。
+func (r *recorder) log(x *pb.RequestLog) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.touch()
+	// 控制面断开很久时，剩下的空间留给用量：用量丢了算不清账，请求记录丢了只是查不到。
+	r.logs.add(x, r.now().Unix()/60, r.bytes < maxSpoolBytes/2)
 }
 
 // flush 把到期的记录写成批次。force 用于退出前。
@@ -102,25 +117,31 @@ func (r *recorder) flush(force bool) {
 			wait = flushOnline
 		}
 		n := len(r.records)
-		if n == 0 || (!force && n < batchSize && time.Since(r.since) < wait) {
+		if (n == 0 && r.logs.empty()) || (!force && n < batchSize && time.Since(r.since) < wait) {
 			r.mu.Unlock()
 			return
 		}
 		take := r.records[:min(n, batchSize)]
+		logs, omitted := r.logs.requests[:min(len(r.logs.requests), batchSize)], r.logs.omitted
+		r.logs.omitted = nil // 写不进去时会放回来
 		r.seq++
 		id := fmt.Sprintf("%013d-%06d-%s", time.Now().UnixMilli(), r.seq%1_000_000, wire.ReplicaID())
 		r.mu.Unlock()
 
-		b, err := proto.Marshal(&pb.UsageBatch{BatchId: id, Records: take})
+		b, err := proto.Marshal(&pb.UsageBatch{BatchId: id, Records: take, Requests: logs, Omitted: omitted})
 		if err == nil {
 			err = writeAtomic(r.path(id), b)
 		}
 		if err != nil {
 			slog.Error("保存用量失败，稍后重试；请检查网关数据目录的磁盘空间", "error", err)
+			r.mu.Lock()
+			r.logs.omitted = append(omitted, r.logs.omitted...)
+			r.mu.Unlock()
 			return
 		}
 		r.mu.Lock()
 		r.records = slices.Clone(r.records[len(take):])
+		r.logs.requests = slices.Clone(r.logs.requests[len(logs):])
 		r.files = append(r.files, &batchFile{id: id, size: int64(len(b))})
 		r.bytes += int64(len(b))
 		for len(r.files) > maxSpoolFiles || r.bytes > maxSpoolBytes {

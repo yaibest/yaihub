@@ -48,6 +48,7 @@ const NAV: NavGroup[] = [
       { page: 'voices', text: '音色' },
       { page: 'keys', text: 'API 密钥' },
       { page: 'usage', text: '用量' },
+      { page: 'requests', text: '请求记录' },
     ],
   },
   {

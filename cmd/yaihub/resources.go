@@ -447,6 +447,8 @@ func init() {
 		f.BoolVar(&watch, "f", false, "持续跟随")
 		f.StringVar(&object, "object", "", "例如 deployment/demo、node/gpu-01")
 	}, func(ctx context.Context, s *session, _ []string) error { return events(ctx, s, object, watch) })})
+	var q requestQuery
+	register(command{"requests", "[编号] [--kind failed|slow] [--service 服务] [--deployment 部署] [--key 密钥编号] [--since 24h]", "查失败的和慢的请求", remote(0, 1, q.flags, q.run)})
 }
 
 func secretValue(typ string) (string, error) {

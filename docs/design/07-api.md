@@ -63,6 +63,7 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 官方配方 | `/recipes/upstream` | 有多少份、什么时候更新的；`/refresh` 马上更新，`/import` 用文件整份换掉 |
 | 事件 | `/events` | 按对象和时间查询，支持订阅 |
 | 用量 | `/usage` | 按密钥、服务、时间汇总与导出 |
+| 请求记录 | `/requests` | 失败的和慢的请求，按编号、服务、部署、密钥、时间查；没记下来的条数在 `omittedFailed`、`omittedSlow` 里。见 [19](19-observability.md#3-请求记录访问日志追踪)（第 2 阶段） |
 
 还要增加的接口，实现时并入上表：[官方配方](15-easy-deploy.md#接口)、[密钥自助、额度和外部来源](17-distribution.md#8-接口和页面)、[服务账号](19-observability.md#5-服务账号)。
 

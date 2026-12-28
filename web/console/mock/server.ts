@@ -729,6 +729,11 @@ export function createMock(options: { delay?: number } = {}): Mock {
           },
         }), { headers: { 'Content-Type': 'text/event-stream' } })
       }
+      case 'requests': {
+        const eq = (key: string, value = '') => !q.get(key) || q.get(key) === value
+        const rows = state.requests.filter((r) => eq('id', r.id) && eq('kind', r.code ? 'failed' : 'slow') && eq('key', r.key) && eq('service', r.service) && eq('project', r.project) && (q.get('id') || r.time >= (q.get('since') ?? '')))
+        return json({ items: rows.slice(Number(q.get('offset')) || 0).slice(0, Number(q.get('limit')) || 100), total: rows.length, ...(q.get('id') ? {} : { omittedFailed: 4120, omittedSlow: 0 }) })
+      }
       case 'usage':
         return q.get('format') === 'csv' ? csv(usage(q)) : json(usage(q))
       default:

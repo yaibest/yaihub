@@ -65,6 +65,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("创建网关数据目录失败：%w", err)
 	}
 	proxy := NewProxy(spoolDir, usage.add)
+	proxy.log = usage.log
 	defer proxy.transport.CloseIdleConnections()
 	l := &link{cfg: cfg, proxy: proxy, usage: usage}
 	proxy.voices.fetch = l.voice

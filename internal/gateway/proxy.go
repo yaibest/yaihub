@@ -42,6 +42,10 @@ const (
 	writeStall            = time.Minute // 调用方这么久不收数据就断开
 	maxRetries            = 2
 	statusClientClosed    = 499
+
+	codeClientClosed = "client_closed"
+	codeReplica      = "replica_error" // 引擎返回的错误，原样转给调用方
+	codeDisconnected = "replica_disconnected"
 )
 
 // apiError 是返回给调用方的错误，格式与 OpenAI 一致。
@@ -49,9 +53,19 @@ type apiError struct {
 	status          int
 	typ, code, text string
 	retryAfter      string
+	request         string // 请求编号
 }
 
 func (e *apiError) Error() string { return e.text }
+
+// withID 在错误信息里写上请求编号，调用方报障时给出它就能查到这个请求。
+func (e *apiError) withID(id string) *apiError {
+	out := *e
+	if id != "" {
+		out.request, out.text = id, e.text+"（请求编号 "+id+"）"
+	}
+	return &out
+}
 
 func (e *apiError) body() []byte {
 	b, _ := json.Marshal(map[string]any{"error": map[string]any{"message": e.text, "type": e.typ, "param": nil, "code": e.code}})
@@ -78,7 +92,7 @@ func (e *apiError) bodyFor(path string) []byte {
 	if t == "" {
 		t = "api_error"
 	}
-	b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]any{"type": t, "message": e.text}})
+	b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]any{"type": t, "message": e.text}, "request_id": e.request})
 	return b
 }
 
@@ -132,11 +146,20 @@ type config struct {
 	tokenKey []byte
 	byLoad   map[string]bool // 要读引擎指标的部署
 	media    []string        // 允许下载图片、视频、音频的域名
+
+	slowFirstToken, slowRequest time.Duration
 }
 
 func newConfig(s *pb.GatewaySnapshot) *config {
 	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, internal: s.InternalKeyHash, gateways: max(1, s.GatewayCount),
-		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, byLoad: map[string]bool{}, media: s.MediaDomains}
+		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, byLoad: map[string]bool{}, media: s.MediaDomains,
+		slowFirstToken: defaultSlowFirstToken, slowRequest: defaultSlowRequest}
+	if s.SlowFirstTokenMs > 0 {
+		c.slowFirstToken = time.Duration(s.SlowFirstTokenMs) * time.Millisecond
+	}
+	if s.SlowRequestMs > 0 {
+		c.slowRequest = time.Duration(s.SlowRequestMs) * time.Millisecond
+	}
 	for _, k := range s.Keys {
 		c.keys[k.Hash], c.keysByID[k.Id] = k, k
 	}
@@ -164,6 +187,7 @@ type Proxy struct {
 	transport *http.Transport
 	spoolDir  string
 	record    func(*pb.RequestRecord)
+	log       func(*pb.RequestLog) // 接收失败的和慢的请求，可以为空
 	now       func() time.Time
 	ready     atomic.Bool // 至少有过一份快照
 
@@ -305,34 +329,40 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := p.cfg.Load()
+	x := &exchange{p: p, w: w, r: r, cfg: c, start: p.now(), id: requestID(r.Header)}
+	r.Header.Set(headerRequest, x.id) // 转给引擎的也是这个编号
+	w.Header().Set(headerRequest, x.id)
+	defer x.log()
+	x.enter(stageAuth)
 	who, e := p.authenticate(c, r)
 	if e != nil {
-		writeError(w, r, e)
+		x.reject(e)
 		return
 	}
+	x.who = who
+	x.enter(stageRoute)
 	if !cleanPath(r.URL) {
-		writeError(w, r, notFoundPath(r.URL.EscapedPath()))
+		x.reject(notFoundPath(r.URL.EscapedPath()))
 		return
 	}
 	if r.URL.Path == "/v1/models" || strings.HasPrefix(r.URL.Path, "/v1/models/") {
-		p.models(w, r, c, who)
+		x.models()
 		return
 	}
 	if r.URL.Path == pathClientSecrets {
-		p.clientSecrets(w, r, c, who)
+		x.clientSecrets()
 		return
 	}
 	if !p.bal.knownPath(r.URL.Path) {
-		writeError(w, r, notFoundPath(r.URL.Path))
+		x.reject(notFoundPath(r.URL.Path))
 		return
 	}
 	if r.Method != http.MethodPost && r.Method != http.MethodGet {
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, &apiError{status: http.StatusMethodNotAllowed, typ: "invalid_request_error", code: "method_not_allowed", text: "这个接口不支持 " + r.Method + "，请用 POST"})
+		x.wrongMethod("GET, POST", "这个接口不支持 "+r.Method+"，请用 POST")
 		return
 	}
-	x := &exchange{p: p, w: w, r: r, cfg: c, who: who, start: p.now()}
 	if qs := c.quotas(who); len(qs) > 0 {
+		x.enter(stageLimit)
 		take := takeRequest
 		if isUpgrade(r) {
 			take = takeSession
@@ -340,7 +370,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		t, b, e := p.limits.enter(r.Context(), qs, take, c.gateways)
 		b.header(w.Header())
 		if e != nil {
-			writeError(w, r, e)
+			x.reject(e)
 			return
 		}
 		defer func() { t.done(x.used.in + x.used.out) }()
@@ -348,11 +378,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	x.serve()
 }
 
+func (x *exchange) wrongMethod(allow, text string) {
+	x.w.Header().Set("Allow", allow)
+	x.reject(&apiError{status: http.StatusMethodNotAllowed, typ: "invalid_request_error", code: "method_not_allowed", text: text})
+}
+
 // models 直接回答可访问的服务。
-func (p *Proxy) models(w http.ResponseWriter, r *http.Request, c *config, who *caller) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", "GET")
-		writeError(w, r, &apiError{status: http.StatusMethodNotAllowed, typ: "invalid_request_error", code: "method_not_allowed", text: "请用 GET"})
+func (x *exchange) models() {
+	if x.r.Method != http.MethodGet {
+		x.wrongMethod("GET", "请用 GET")
 		return
 	}
 	type model struct {
@@ -362,13 +396,13 @@ func (p *Proxy) models(w http.ResponseWriter, r *http.Request, c *config, who *c
 		OwnedBy string `json:"owned_by"`
 	}
 	list := []model{}
-	for _, s := range c.ordered {
-		if who.allows(s.Name) {
+	for _, s := range x.cfg.ordered {
+		if x.who.allows(s.Name) {
 			list = append(list, model{s.Name, "model", s.CreatedUnix, "yaihub"})
 		}
 	}
 	var out any = map[string]any{"object": "list", "data": list}
-	if id, ok := strings.CutPrefix(r.URL.Path, "/v1/models/"); ok {
+	if id, ok := strings.CutPrefix(x.r.URL.Path, "/v1/models/"); ok {
 		out = nil
 		for _, m := range list {
 			if m.ID == id {
@@ -376,12 +410,13 @@ func (p *Proxy) models(w http.ResponseWriter, r *http.Request, c *config, who *c
 			}
 		}
 		if out == nil {
-			writeError(w, r, unknownService(id))
+			x.model = id
+			x.reject(unknownService(id))
 			return
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
+	x.w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(x.w).Encode(out)
 }
 
 func unknownService(name string) *apiError {
@@ -396,7 +431,15 @@ type exchange struct {
 	cfg   *config
 	who   *caller
 	start time.Time
+	id    string // 请求编号
 
+	steps    steps
+	attempts int32  // 发给过几个副本
+	status   int    // 返回给调用方的状态码
+	code     string // 错误代码，成功时为空
+	stream   bool
+
+	model   string // 请求里写的服务名
 	service string
 	targets []target
 	idle    time.Duration
@@ -425,23 +468,26 @@ func (x *exchange) serve() {
 		x.websocket()
 		return
 	}
+	x.enter(stageRead)
 	pl, e := x.readBody()
 	if e != nil {
-		writeError(x.w, x.r, e)
+		x.reject(e)
 		return
 	}
 	defer pl.close()
+	x.enter(stageRoute)
+	x.stream = pl.stream
 	if e := x.route(pl.model); e != nil {
-		writeError(x.w, x.r, e)
+		x.reject(e)
 		return
 	}
 	if e := x.prepare(pl); e != nil {
-		writeError(x.w, x.r, e)
+		x.reject(e)
 		return
 	}
 	images, e := x.takeImages(pl)
 	if e != nil {
-		writeError(x.w, x.r, e)
+		x.reject(e)
 		return
 	}
 	status, tk := x.forward(pl)
@@ -463,6 +509,7 @@ func (x *exchange) takeImages(pl *payload) (*ticket, *apiError) {
 	if len(qs) == 0 {
 		return t, nil
 	}
+	x.enter(stageLimit)
 	t, _, e := x.p.limits.enter(x.r.Context(), qs, counts{images: pl.images}, x.cfg.gateways)
 	return t, e
 }
@@ -544,6 +591,7 @@ func (x *exchange) readBody() (*payload, *apiError) {
 
 // route 由服务名得到可选的部署。
 func (x *exchange) route(service string) *apiError {
+	x.model = service
 	x.idle, x.total = defaultStreamIdle, defaultRequestTimeout
 	if x.who.internal {
 		if d := x.r.Header.Get(headerDeployment); d != "" {
@@ -701,15 +749,17 @@ func (d *watchdog) tick() {
 
 // send 向副本发一次请求。sent 为假表示连接没有建立，请求确定没有被处理。
 func (x *exchange) send(ctx context.Context, l *lease, pl *payload) (resp *http.Response, sent bool, err error) {
-	var connected atomic.Bool
+	var connected atomic.Pointer[time.Time]
 	var settle *time.Timer
+	x.enter(stageConnect)
 	if l.probe {
 		settle = time.AfterFunc(time.Hour, l.ok)
 		settle.Stop()
 		defer settle.Stop()
 	}
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
-		connected.Store(true)
+		now := time.Now()
+		connected.Store(&now)
 		if settle != nil {
 			settle.Reset(probeSettle)
 		}
@@ -727,7 +777,11 @@ func (x *exchange) send(ctx context.Context, l *lease, pl *payload) (resp *http.
 	req.ContentLength = size
 	req.Header = outHeader(x.r.Header, l)
 	resp, err = x.p.transport.RoundTrip(req)
-	return resp, connected.Load(), err
+	at := connected.Load()
+	if at != nil {
+		x.steps.enter(stageWait, *at)
+	}
+	return resp, at != nil, err
 }
 
 // query 改写查询参数里的服务名。
@@ -747,6 +801,7 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 	dog := x.watch(cancel, pl.stream)
 	defer dog.timer.Stop()
 
+	x.enter(stagePick)
 	tried := map[string]bool{}
 	l, e := x.pick(tried, pl.estimate)
 	if e != nil {
@@ -755,8 +810,10 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 	defer func() { l.release() }()
 	for attempt := 0; ; attempt++ {
 		x.lease = l
+		x.attempts++
 		tried[l.replicaID] = true
 		if x.voice != nil {
+			x.enter(stageConnect)
 			if e := x.p.voices.ensure(ctx, l, x.voice.Id); e != nil {
 				if ctx.Err() != nil {
 					return x.aborted(context.Cause(ctx)), tokens{}
@@ -774,7 +831,7 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 			return x.aborted(context.Cause(ctx)), tokens{}
 		case err != nil:
 			l.fail()
-			slog.Warn("转发失败，已暂时摘除副本", "deployment", l.deployment, "replica", l.index, "address", l.addr, "sent", sent, "error", err)
+			slog.Warn("转发失败，已暂时摘除副本", "request", x.id, "deployment", l.deployment, "replica", l.index, "address", l.addr, "sent", sent, "error", err)
 			if !sent && attempt < maxRetries {
 				if n, _ := x.pick(tried, pl.estimate); n != nil {
 					l.release()
@@ -784,12 +841,12 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 			}
 			if sent {
 				// 可能已经开始生成，重试会重复，把错误交给调用方决定。
-				return x.reject(&apiError{status: http.StatusBadGateway, typ: "server_error", code: "replica_disconnected", text: "副本在返回结果前断开了连接，请求可能已部分执行，网关没有自动重试。可以重新发送；反复出现时请在控制台查看副本日志"}), tokens{}
+				return x.reject(&apiError{status: http.StatusBadGateway, typ: "server_error", code: codeDisconnected, text: "副本在返回结果前断开了连接，请求可能已部分执行，网关没有自动重试。可以重新发送；反复出现时请在控制台查看副本日志"}), tokens{}
 			}
 			return x.reject(&apiError{status: http.StatusBadGateway, typ: "server_error", code: "replica_unreachable", retryAfter: "10", text: "连接不上副本。请稍后重试，或在控制台查看副本状态和节点的连通性检查"}), tokens{}
 		case resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusBadGateway:
 			l.fail()
-			slog.Warn("副本返回错误，已暂时摘除", "deployment", l.deployment, "replica", l.index, "status", resp.StatusCode)
+			slog.Warn("副本返回错误，已暂时摘除", "request", x.id, "deployment", l.deployment, "replica", l.index, "status", resp.StatusCode)
 			if resp.StatusCode == http.StatusServiceUnavailable && attempt < maxRetries {
 				if n, _ := x.pick(tried, pl.estimate); n != nil {
 					_ = resp.Body.Close()
@@ -813,9 +870,11 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 	}
 }
 
+// reject 返回一个错误，并记下错误代码。
 func (x *exchange) reject(e *apiError) int {
+	x.status, x.code = e.status, e.code
 	if !x.wrote {
-		writeError(x.w, x.r, e)
+		writeError(x.w, x.r, e.withID(x.id))
 	}
 	return e.status
 }
@@ -832,21 +891,24 @@ func (x *exchange) aborted(cause error) int {
 	if errors.Is(cause, errIdle) || errors.Is(cause, errTotal) {
 		return x.reject(timeoutError(cause, x))
 	}
+	x.code = codeClientClosed
 	return statusClientClosed
 }
 
 // broken 处理返回到一半的错误。状态码已经发出，只能补一个错误事件，再异常断开，让调用方知道内容不完整。
 func (x *exchange) broken(err error, resp *http.Response) int {
 	if x.r.Context().Err() != nil || errors.Is(err, errClosed) {
+		x.code = codeClientClosed
 		return statusClientClosed
 	}
-	e := &apiError{status: http.StatusBadGateway, typ: "server_error", code: "replica_disconnected", text: "副本在返回过程中断开，内容不完整。请重试，或在控制台查看副本日志"}
+	e := &apiError{status: http.StatusBadGateway, typ: "server_error", code: codeDisconnected, text: "副本在返回过程中断开，内容不完整。请重试，或在控制台查看副本日志"}
 	if errors.Is(err, errIdle) || errors.Is(err, errTotal) {
 		e = timeoutError(err, x)
 	}
-	slog.Warn("响应中断", "deployment", x.lease.deployment, "replica", x.lease.index, "error", err)
+	x.code = e.code
+	slog.Warn("响应中断", "request", x.id, "deployment", x.lease.deployment, "replica", x.lease.index, "error", err)
 	if isEventStream(resp) {
-		_, _ = io.WriteString(x.w, e.eventFor(x.r.URL.Path))
+		_, _ = io.WriteString(x.w, e.withID(x.id).eventFor(x.r.URL.Path))
 		_ = http.NewResponseController(x.w).Flush()
 	}
 	return -e.status // 负数表示写完用量后要异常断开
@@ -874,6 +936,7 @@ func (x *exchange) relay(resp *http.Response, pl *payload, dog *watchdog) (token
 		h.Del(n)
 	}
 	h.Del(headerReplica)
+	h.Set(headerRequest, x.id) // 有的引擎也会返回编号，以网关的为准
 	if x.who.internal {
 		h.Set(headerReplica, x.lease.title())
 	}
@@ -913,6 +976,7 @@ func (x *exchange) relay(resp *http.Response, pl *payload, dog *watchdog) (token
 		now := time.Now()
 		if x.firstByte.IsZero() {
 			x.firstByte = now
+			x.steps.enter(stageGenerate, now)
 			x.lease.started()
 		}
 		if deadline.Sub(now) < writeStall/2 { // 不必每块都改
@@ -978,7 +1042,10 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 		status = -status
 	}
 	end := x.p.now()
-	x.used = tk
+	x.used, x.status, x.stream = tk, status, stream
+	if status >= 400 && x.code == "" {
+		x.code = codeReplica
+	}
 	rec := &pb.RequestRecord{
 		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out, Images: x.images,
 		Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码

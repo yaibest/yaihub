@@ -75,6 +75,7 @@ func (x *exchange) pickSession(tried map[string]bool) (*lease, *apiError) {
 }
 
 func (x *exchange) wsServe(service string) int {
+	x.enter(stagePick)
 	tried := map[string]bool{}
 	l, e := x.pickSession(tried)
 	if e != nil {
@@ -83,6 +84,7 @@ func (x *exchange) wsServe(service string) int {
 	defer func() { l.release() }()
 	for attempt := 0; ; attempt++ {
 		x.lease = l
+		x.attempts++
 		tried[l.replicaID] = true
 		resp, sent, err := x.wsDial(l)
 		if err == nil {
@@ -108,10 +110,11 @@ func (x *exchange) wsServe(service string) int {
 			sent, err = false, fmt.Errorf("副本返回 %d", resp.StatusCode)
 		}
 		if x.r.Context().Err() != nil {
+			x.code = codeClientClosed
 			return statusClientClosed
 		}
 		l.fail()
-		slog.Warn("建立 WebSocket 失败，已暂时摘除副本", "deployment", l.deployment, "replica", l.index, "address", l.addr, "error", err)
+		slog.Warn("建立 WebSocket 失败，已暂时摘除副本", "request", x.id, "deployment", l.deployment, "replica", l.index, "address", l.addr, "error", err)
 		if !sent && attempt < maxRetries {
 			if n, _ := x.pickSession(tried); n != nil {
 				l.release()
@@ -125,11 +128,15 @@ func (x *exchange) wsServe(service string) int {
 
 // wsDial 把握手转给副本。不转发扩展协商，这样双方都不会压缩，网关才能读懂文本消息。
 func (x *exchange) wsDial(l *lease) (*http.Response, bool, error) {
+	x.enter(stageConnect)
 	ctx, cancel := context.WithCancel(x.r.Context())
 	timer := time.AfterFunc(wsHandshake, cancel)
 	defer timer.Stop()
-	var connected atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
+	var connected atomic.Pointer[time.Time]
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		now := time.Now()
+		connected.Store(&now)
+	}})
 	head, q := outHeader(x.r.Header, l), x.r.URL.Query()
 	hideToken(head, q)
 	if q.Has("model") || x.who.service != "" {
@@ -146,9 +153,13 @@ func (x *exchange) wsDial(l *lease) (*http.Response, bool, error) {
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	resp, err := x.p.transport.RoundTrip(req)
+	at := connected.Load()
+	if at != nil {
+		x.steps.enter(stageWait, *at)
+	}
 	if err != nil {
 		cancel()
-		return nil, connected.Load(), err
+		return nil, at != nil, err
 	}
 	if rw, ok := resp.Body.(io.ReadWriteCloser); ok {
 		resp.Body = &upgradedBody{rw, cancel}
@@ -180,11 +191,13 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 		return x.reject(invalid("这个连接不能升级为 WebSocket，请使用 HTTP/1.1"))
 	}
 	x.wrote, x.firstByte = true, time.Now()
+	x.steps.enter(stageGenerate, x.firstByte)
 	defer func() { _ = down.Close() }()
 	_ = down.SetDeadline(time.Time{})
 	var head bytes.Buffer
 	head.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
 	h.Del(headerReplica)
+	h.Set(headerRequest, x.id)
 	if x.who.internal {
 		h.Set(headerReplica, x.lease.title())
 	}
@@ -192,6 +205,7 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 	_ = h.Write(&head)
 	head.WriteString("\r\n")
 	if _, err := down.Write(head.Bytes()); err != nil {
+		x.code = codeClientClosed
 		return statusClientClosed
 	}
 	done := make(chan error, 2)
@@ -212,6 +226,9 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 				}
 			}
 			if err != nil {
+				if !s.goodbye() {
+					err = errReplicaGone
+				}
 				done <- err
 				return
 			}
@@ -225,7 +242,7 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 				}
 			}
 			return rewriteSession(b, service, model), nil
-		})
+		}, s.leave)
 		var refused *wsRefused
 		if errors.As(err, &refused) {
 			s.closeWith(refused.code, refused.reason) // 对方应答或等待到期后断开
@@ -233,8 +250,11 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 		}
 		done <- err
 	}()
-	if err := <-done; err != nil && !errors.Is(err, io.EOF) {
-		slog.Debug("WebSocket 结束", "deployment", x.lease.deployment, "replica", x.lease.index, "reason", err)
+	if err := <-done; errors.Is(err, errReplicaGone) {
+		x.code = codeDisconnected
+		slog.Warn("实时会话中断：副本断开了连接", "request", x.id, "deployment", x.lease.deployment, "replica", x.lease.index)
+	} else if err != nil && !errors.Is(err, io.EOF) {
+		slog.Debug("WebSocket 结束", "request", x.id, "deployment", x.lease.deployment, "replica", x.lease.index, "reason", err)
 	}
 	return http.StatusSwitchingProtocols
 }
@@ -249,7 +269,7 @@ func (e *wsRefused) Error() string { return e.reason }
 
 // pumpFrames 逐帧搬运调用方发来的数据。文本消息拼完整后交给 rewrite，再作为一帧转发；
 // 分片也要拼起来，否则拆开发送就能绕过检查。其他帧原样通过。
-func pumpFrames(dst io.Writer, src *bufio.Reader, rewrite func([]byte) ([]byte, error)) error {
+func pumpFrames(dst io.Writer, src *bufio.Reader, rewrite func([]byte) ([]byte, error), leaving func()) error {
 	buf := make([]byte, 16<<10)
 	var text bytes.Buffer // 正在拼的文本消息，已去掉掩码
 	inText := false
@@ -313,6 +333,8 @@ func pumpFrames(dst io.Writer, src *bufio.Reader, rewrite func([]byte) ([]byte, 
 		}
 		if op < wsControl {
 			inText = false
+		} else if op == wsClose {
+			leaving()
 		}
 		at := head
 		for {

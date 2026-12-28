@@ -978,6 +978,42 @@ func (e ReplicaState) Valid() bool {
 	}
 }
 
+// Defines values for RequestStage.
+const (
+	StageAuth     RequestStage = "auth"
+	StageConnect  RequestStage = "connect"
+	StageGenerate RequestStage = "generate"
+	StageLimit    RequestStage = "limit"
+	StagePick     RequestStage = "pick"
+	StageRead     RequestStage = "read"
+	StageRoute    RequestStage = "route"
+	StageWait     RequestStage = "wait"
+)
+
+// Valid indicates whether the value is a known member of the RequestStage enum.
+func (e RequestStage) Valid() bool {
+	switch e {
+	case StageAuth:
+		return true
+	case StageConnect:
+		return true
+	case StageGenerate:
+		return true
+	case StageLimit:
+		return true
+	case StagePick:
+		return true
+	case StageRead:
+		return true
+	case StageRoute:
+		return true
+	case StageWait:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Role.
 const (
 	RoleAdmin    Role = "admin"
@@ -1182,6 +1218,24 @@ func (e ListAuditLogsParamsFormat) Valid() bool {
 	case ListAuditLogsParamsFormatCsv:
 		return true
 	case ListAuditLogsParamsFormatJson:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListRequestsParamsKind.
+const (
+	RequestFailed ListRequestsParamsKind = "failed"
+	RequestSlow   ListRequestsParamsKind = "slow"
+)
+
+// Valid indicates whether the value is a known member of the ListRequestsParamsKind enum.
+func (e ListRequestsParamsKind) Valid() bool {
+	switch e {
+	case RequestFailed:
+		return true
+	case RequestSlow:
 		return true
 	default:
 		return false
@@ -2361,8 +2415,14 @@ type GlobalSettings struct {
 	ShapeRetentionDays int `json:"shapeRetentionDays,omitempty,omitzero"`
 
 	// SharedMemoryPercent 共享的卡上显存预算之和的上限，百分比，默认 95
-	SharedMemoryPercent int   `json:"sharedMemoryPercent,omitempty,omitzero"`
-	Version             int64 `json:"version"`
+	SharedMemoryPercent int `json:"sharedMemoryPercent,omitempty,omitzero"`
+
+	// SlowFirstTokenSeconds 流式请求的首 token 超过多少秒算慢，默认 5
+	SlowFirstTokenSeconds float64 `json:"slowFirstTokenSeconds,omitempty,omitzero"`
+
+	// SlowRequestSeconds 非流式请求的总时间超过多少秒算慢，默认 60
+	SlowRequestSeconds float64 `json:"slowRequestSeconds,omitempty,omitzero"`
+	Version            int64   `json:"version"`
 }
 
 // GroupRule defines model for GroupRule.
@@ -2659,7 +2719,7 @@ type LogLine struct {
 	Time    string `json:"time,omitempty,omitzero"`
 }
 
-// LogSink 把事件和审计日志送到外部日志系统
+// LogSink 把事件、审计日志、请求记录送到外部日志系统
 type LogSink struct {
 	// Address Loki、OTLP 填 https 地址，不带接口路径；syslog 填 tls://、tcp:// 或 udp:// 开头的地址
 	Address string `json:"address"`
@@ -2669,6 +2729,9 @@ type LogSink struct {
 	// HeaderSecret 作为 Authorization 头的凭据名
 	HeaderSecret string `json:"headerSecret,omitempty,omitzero"`
 	Name         string `json:"name"`
+
+	// Requests 失败的和慢的请求
+	Requests bool `json:"requests,omitempty,omitzero"`
 
 	// Tenant Loki 的租户
 	Tenant string      `json:"tenant,omitempty,omitzero"`
@@ -3353,6 +3416,70 @@ type Replica struct {
 // ReplicaState defines model for ReplicaState.
 type ReplicaState string
 
+// RequestList defines model for RequestList.
+type RequestList struct {
+	Items []RequestLog `json:"items"`
+
+	// OmittedFailed 这段时间里超过每分钟上限、只计了数的失败请求
+	OmittedFailed int64 `json:"omittedFailed,omitempty,omitzero"`
+
+	// OmittedSlow 同上，慢的请求
+	OmittedSlow int64 `json:"omittedSlow,omitempty,omitzero"`
+
+	// Total 符合条件的总条数
+	Total int `json:"total"`
+}
+
+// RequestLog 一个失败的或慢的请求
+type RequestLog struct {
+	// Attempts 发给过几个副本
+	Attempts int `json:"attempts,omitempty,omitzero"`
+
+	// Code 错误代码；空表示成功，只是慢
+	Code       string `json:"code,omitempty,omitzero"`
+	Deployment string `json:"deployment,omitempty,omitzero"`
+	Endpoint   string `json:"endpoint,omitempty,omitzero"`
+	Gateway    string `json:"gateway,omitempty,omitzero"`
+
+	// Id 请求编号，也在响应头 X-Request-Id 里
+	Id          string `json:"id"`
+	InputTokens int64  `json:"inputTokens,omitempty,omitzero"`
+
+	// Key 密钥编号；空表示密钥不对
+	Key       string  `json:"key,omitempty,omitzero"`
+	KeyName   string  `json:"keyName,omitempty,omitzero"`
+	LatencyMs float64 `json:"latencyMs"`
+
+	// Model 请求里写的服务名，找不到这个服务时才有
+	Model        string `json:"model,omitempty,omitzero"`
+	OutputTokens int64  `json:"outputTokens,omitempty,omitzero"`
+	Project      string `json:"project,omitempty,omitzero"`
+
+	// Replica 副本的序号，从 1 开始
+	Replica   int    `json:"replica,omitempty,omitzero"`
+	ReplicaId string `json:"replicaId,omitempty,omitzero"`
+	Service   string `json:"service,omitempty,omitzero"`
+
+	// Stage 核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回
+	Stage RequestStage `json:"stage"`
+
+	// Stages 每一步用了多少毫秒
+	Stages map[string]float64 `json:"stages"`
+
+	// Status 状态码；499 是调用方先断开
+	Status int  `json:"status"`
+	Stream bool `json:"stream,omitempty,omitzero"`
+
+	// Time 网关收到请求的时间
+	Time time.Time `json:"time"`
+
+	// TtftMs 只有流式请求有
+	TtftMs float64 `json:"ttftMs,omitempty,omitzero"`
+}
+
+// RequestStage 核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回
+type RequestStage string
+
 // Resources defines model for Resources.
 type Resources struct {
 	Cpus        float64 `json:"cpus,omitempty,omitzero"`
@@ -3911,6 +4038,30 @@ type GetNodeMetricsParams struct {
 	Minutes Minutes `form:"minutes,omitempty" json:"minutes,omitempty,omitzero"`
 }
 
+// ListRequestsParams defines parameters for ListRequests.
+type ListRequestsParams struct {
+	// Id 请求编号；填了就不看时间范围
+	Id   string                 `form:"id,omitempty" json:"id,omitempty,omitzero"`
+	Kind ListRequestsParamsKind `form:"kind,omitempty" json:"kind,omitempty,omitzero"`
+
+	// Key 密钥编号
+	Key        string `form:"key,omitempty" json:"key,omitempty,omitzero"`
+	Service    string `form:"service,omitempty" json:"service,omitempty,omitzero"`
+	Deployment string `form:"deployment,omitempty" json:"deployment,omitempty,omitzero"`
+	Project    string `form:"project,omitempty" json:"project,omitempty,omitzero"`
+
+	// Since 默认往前 24 小时
+	Since time.Time `form:"since,omitempty" json:"since,omitempty,omitzero"`
+	Until Until     `form:"until,omitempty" json:"until,omitempty,omitzero"`
+	Limit Limit     `form:"limit,omitempty" json:"limit,omitempty,omitzero"`
+
+	// Offset 跳过前面多少条，用于分页
+	Offset int `form:"offset,omitempty" json:"offset,omitempty,omitzero"`
+}
+
+// ListRequestsParamsKind defines parameters for ListRequests.
+type ListRequestsParamsKind string
+
 // ListTuningsParams defines parameters for ListTunings.
 type ListTuningsParams struct {
 	Deployment string `form:"deployment,omitempty" json:"deployment,omitempty,omitzero"`
@@ -4321,6 +4472,9 @@ type ServerInterface interface {
 	// RefreshUpstreamRecipes 立即更新官方配方；在后台进行，进度用 GET 查
 	// (POST /recipes/upstream/refresh)
 	RefreshUpstreamRecipes(w http.ResponseWriter, r *http.Request)
+	// ListRequests 查失败的和慢的请求，保留 7 天。没有提示词和回答
+	// (GET /requests)
+	ListRequests(w http.ResponseWriter, r *http.Request, params ListRequestsParams)
 
 	// (GET /secrets)
 	ListSecrets(w http.ResponseWriter, r *http.Request)
@@ -6716,6 +6870,156 @@ func (siw *ServerInterfaceWrapper) RefreshUpstreamRecipes(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// ListRequests operation middleware
+func (siw *ServerInterfaceWrapper) ListRequests(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRequestsParams
+
+	// ------------- Optional query parameter "id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "id", r.URL.Query(), &params.Id, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "key" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "key", r.URL.Query(), &params.Key, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "key"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "service" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "service", r.URL.Query(), &params.Service, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "service"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "service", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "deployment" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "deployment", r.URL.Query(), &params.Deployment, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "deployment"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project", r.URL.Query(), &params.Project, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "project"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "since" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "since", r.URL.Query(), &params.Since, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "since"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "since", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "until" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "until", r.URL.Query(), &params.Until, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "until"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "until", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRequests(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSecrets operation middleware
 func (siw *ServerInterfaceWrapper) ListSecrets(w http.ResponseWriter, r *http.Request) {
 
@@ -7624,6 +7928,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/settings/deliveries", wrapper.ListDeliveries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/events", wrapper.ListEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/usage", wrapper.GetUsage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/requests", wrapper.ListRequests)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/apply", wrapper.Apply)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prometheus/targets", wrapper.PrometheusTargets)
 

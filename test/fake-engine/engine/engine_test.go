@@ -186,7 +186,7 @@ func TestLifecycle(t *testing.T) {
 	var out output
 	sig, done := make(chan os.Signal, 1), make(chan error, 1)
 	go func() {
-		done <- Run(ctx, args(t, port), vars(map[string]string{"FAKE_START_DELAY": "300ms", "FAKE_LOAD_STEPS": "4", "FAKE_KV_USAGE": "0.95"}), &out, sig)
+		done <- Run(ctx, args(t, port, "--enable-log-requests"), vars(map[string]string{"FAKE_START_DELAY": "300ms", "FAKE_LOAD_STEPS": "4", "FAKE_KV_USAGE": "0.95"}), &out, sig)
 	}()
 	waitFor(t, "50% 进度", func() bool { return strings.Contains(out.String(), "50% Completed") })
 	if c, _ := get(t, base+"/health"); c != 0 {
@@ -209,6 +209,17 @@ func TestLifecycle(t *testing.T) {
 	}
 	if c, _ := get(t, base+"/v1/models"); c != 401 {
 		t.Errorf("没有密钥应返回 401，得到 %d", c)
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", base+"/v1/chat/completions", strings.NewReader(`{"model":"demo","messages":[{"role":"user","content":"secret-prompt"}]}`))
+	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Request-Id", "req-7")
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 200 {
+		t.Fatal(resp, err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	if s := out.String(); !strings.Contains(s, "Received request chatcmpl-req-7: params:") || strings.Contains(s, "secret-prompt") { // 2-K2：打开“记录请求编号”之后
+		t.Error(s)
 	}
 	sig <- syscall.SIGUSR1
 	waitFor(t, "卡死", func() bool { return strings.Contains(out.String(), "hang=true") })
