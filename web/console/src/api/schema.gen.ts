@@ -2994,6 +2994,8 @@ export interface components {
              */
             coldStartSeconds?: number;
             services?: string[];
+            /** @description 把它当备用目标的服务 */
+            fallbackFor?: string[];
             allowDowntime?: boolean;
             priority?: number;
             warmStandby?: number;
@@ -3167,6 +3169,20 @@ export interface components {
             /** @description 部署里的 LoRA 适配器名 */
             adapter?: string;
         };
+        ServiceFallback: {
+            deployment: string;
+            /** @description 部署里的 LoRA 适配器名 */
+            adapter?: string;
+        };
+        /** @description 分流的目标用不了，请求正转给备用目标 */
+        UsingFallback: {
+            /** @description 最近一次转给了谁 */
+            target: string;
+            /** @description 分流的目标是好的，只是接不下了 */
+            busy?: boolean;
+            /** Format: date-time */
+            since: string;
+        };
         /** @description 内部核算用的单价，前三项按每百万 token，图片按张。只影响以后的请求 */
         ServicePrice: {
             /** Format: double */
@@ -3194,6 +3210,8 @@ export interface components {
             routing?: "least_inflight" | "least_load";
             /** @description 不写就不算成本 */
             price?: components["schemas"]["ServicePrice"];
+            /** @description 备用目标，targets 都用不了时按顺序试 */
+            fallback?: components["schemas"]["ServiceFallback"][];
         };
         ServiceInput: {
             /** @description 所属项目 */
@@ -3227,6 +3245,8 @@ export interface components {
             ttftP95?: number;
             /** @description 当前的实时会话数 */
             sessions?: number;
+            /** @description 正在用备用目标时才有 */
+            usingFallback?: components["schemas"]["UsingFallback"];
         };
         /**
          * @description 要不要按最终用户统计：不统计（默认）、原样记下、只记哈希

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Plus } from 'lucide-react'
+import { ArrowUp, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
 import { useCurrency, useDeployments, useServices } from '../api/hooks.ts'
@@ -11,7 +11,7 @@ import { useCan } from '../lib/permissions.ts'
 import { fromPriceForm, priceText, toPriceForm, type PriceForm } from '../lib/price.ts'
 import { href } from '../lib/router.ts'
 import { curlFor, pythonFor, useGatewayUrl } from '../lib/snippets.ts'
-import { Btn, Code, Empty, Load, MenuItem, Note, PageHead, RowMenu, seriesClass } from '../ui/basic.tsx'
+import { Ago, Btn, Code, Empty, Load, MenuItem, Note, PageHead, RowMenu, seriesClass } from '../ui/basic.tsx'
 import { Field, Input, Search, Select, Toolbar, useSearch } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
@@ -21,6 +21,8 @@ import { ListTable } from '../ui/table.tsx'
 export const ROUTING: Record<string, string> = { least_inflight: '最少在途请求', least_load: '最低负载' }
 /** 同一个部署可以出现多次：基础模型一次，每个适配器一次。 */
 export const targetKey = (deployment: string, adapter?: string): string => (adapter ? `${deployment} · ${adapter}` : deployment)
+
+const MAX_FALLBACK = 5
 
 /** 权重换算成百分比；权重全为 0 时都是 0。 */
 export function shares(weights: readonly number[]): number[] {
@@ -55,7 +57,7 @@ export function ServicesPage() {
       <Toolbar><Search label={platform ? '搜索服务名、部署' : '搜索服务名'} /><ProjectFilter /></Toolbar>
       <Load query={services}>
         {(items) => (
-          <ListTable items={filter(items).filter((s) => match(s.name, ...s.spec.targets.map((t) => t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : platform ? '还没有服务。新建部署时会顺带创建一个。' : '你的项目里还没有服务'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th>{platform && <th>分流到</th>}<th>状态</th>{platform && <><th className="num">请求/分钟</th><th className="num">P95 首 token</th></>}<th className="actions"><span className="sr-only">操作</span></th></tr>}>
+          <ListTable items={filter(items).filter((s) => match(s.name, ...[...s.spec.targets, ...(s.spec.fallback ?? [])].map((t) => t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : platform ? '还没有服务。新建部署时会顺带创建一个。' : '你的项目里还没有服务'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th>{platform && <th>分流到</th>}<th>状态</th>{platform && <><th className="num">请求/分钟</th><th className="num">P95 首 token</th></>}<th className="actions"><span className="sr-only">操作</span></th></tr>}>
             {(s) => {
               const share = shares(s.spec.targets.map((t) => t.weight))
               const price = priceText(s.spec.price, currency)
@@ -74,9 +76,10 @@ export function ServicesPage() {
                       ))}
                       {s.spec.targets.length === 0 && <span className="muted">没有部署</span>}
                     </div>
+                    {s.spec.fallback && s.spec.fallback.length > 0 && <div className="small">备用：{s.spec.fallback.map((t, i) => <span key={targetKey(t.deployment, t.adapter)} className="nowrap">{i > 0 && '、'}<a href={href('deployments', t.deployment)}>{t.deployment}</a>{t.adapter && ` · ${t.adapter}`}</span>)}</div>}
                     <div className="small muted">负载均衡：{ROUTING[s.spec.routing ?? 'least_inflight'] ?? s.balancing}</div>
                   </td>}
-                  <td><Status info={SERVICE_STATUS[s.state]} />{platform && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}</td>
+                  <td><Status info={SERVICE_STATUS[s.state]} />{platform && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}{s.usingFallback && <div className="small">{s.usingFallback.busy ? '忙不过来，多出来的转给' : '正在用'}备用目标 <a className="nowrap" href={href('deployments', s.usingFallback.target)}>{s.usingFallback.target}</a>，<Ago at={s.usingFallback.since} />开始</div>}</td>
                   {platform && <><td className="num">{num(s.requestsPerMinute, 1)}</td><td className="num">{s.ttftP95 === undefined ? '—' : `${num(s.ttftP95)} ms`}</td></>}
                   <td className="actions">
                     <RowMenu name={s.name}>
@@ -159,12 +162,16 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
     targets.set(d.name, { deployment: d.name })
     for (const a of d.spec.adapters ?? []) targets.set(targetKey(d.name, a.name), { deployment: d.name, adapter: a.name })
   }
-  for (const t of service?.spec.targets ?? []) targets.set(targetKey(t.deployment, t.adapter), { deployment: t.deployment, adapter: t.adapter })
+  for (const t of [...(service?.spec.targets ?? []), ...(service?.spec.fallback ?? [])]) targets.set(targetKey(t.deployment, t.adapter), { deployment: t.deployment, adapter: t.adapter })
   const names = [...targets.keys()]
   const deploymentOf = (key: string) => deployments.find((d) => d.name === targets.get(key)?.deployment)
   const share = shares(names.map((n) => weights[n] ?? 0))
   const chosen = names.filter((n) => (weights[n] ?? 0) > 0)
   const kinds = new Set(chosen.map((n) => deploymentOf(n)?.kind).filter(Boolean))
+  const [order, setOrder] = useState(() => (service?.spec.fallback ?? []).map((t) => targetKey(t.deployment, t.adapter)))
+  const backups = order.filter((n) => !chosen.includes(n)) // 分到了流量的就不再是备用
+  const spare = names.filter((n) => !chosen.includes(n) && !backups.includes(n))
+  const unlike = backups.filter((n) => kinds.size === 1 && deploymentOf(n)?.kind && !kinds.has(deploymentOf(n)?.kind))
   const save = async () => {
     const body = {
       name,
@@ -173,6 +180,7 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
       spec: {
         ...service?.spec,
         targets: chosen.map((n) => ({ deployment: '', ...targets.get(n), weight: weights[n] ?? 0 })),
+        fallback: backups.length ? backups.map((n) => ({ deployment: '', ...targets.get(n) })) : undefined,
         routing,
         streamIdleTimeout: stream.trim() || undefined,
         requestTimeout: timeout.trim() || undefined,
@@ -180,7 +188,7 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
     }
     const ok = await act(
       () => service ? api('put', '/services/{name}', { path: { name: service.name }, body }) : api('post', '/services', { body }),
-      service ? '分流已更新' : `已创建服务 ${name}`,
+      service ? '已保存，几秒内生效' : `已创建服务 ${name}`,
       () => { refreshAll(); onClose() },
     )
     if (ok) onClose()
@@ -201,6 +209,21 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
         {names.length === 0 && <Empty>还没有部署可选</Empty>}
       </div>
       {kinds.size > 1 && <Note status={WARN}>选中的部署类型不同（{[...kinds].map(kindLabel).join('、')}），同一个请求可能有的能处理、有的不能。</Note>}
+      <h3 className="subhead">备用目标</h3>
+      <p className="hint">分流的部署都用不了时，请求按顺序试这些部署；恢复以后马上转回来。响应头 <code>X-Yaihub-Target</code> 写着由谁处理。</p>
+      {backups.length > 0 && (
+        <ol aria-label="备用目标" className="mt-1">
+          {backups.map((n, i) => (
+            <li key={n} className="flex items-center gap-2 border-b py-1.5">
+              <span className="num small muted w-4">{i + 1}</span><i className={`swatch ${seriesClass(deploymentOf(n)?.color)}`} /><span className="min-w-0 flex-1 truncate" title={n}>{n}</span>
+              {i > 0 && <Btn small kind="ghost" icon={ArrowUp} aria-label={`把 ${n} 往前移`} onClick={() => setOrder(backups.with(i, backups[i - 1] ?? n).with(i - 1, n))}>前移</Btn>}
+              <Btn small kind="ghost danger" icon={X} aria-label={`移除备用目标 ${n}`} onClick={() => setOrder(backups.filter((x) => x !== n))}>移除</Btn>
+            </li>
+          ))}
+        </ol>
+      )}
+      {spare.length > 0 && backups.length < MAX_FALLBACK && <Select aria-label="加一个备用目标" className="mt-2" value="" onChange={(e) => e.target.value && setOrder([...backups, e.target.value])}><option value="">加一个备用目标…</option>{spare.map((n) => <option key={n} value={n}>{n}</option>)}</Select>}
+      {unlike.length > 0 && <Note status={WARN}>{unlike.join('、')} 的类型和分流的部署不同。它处理不了的请求会跳过它。</Note>}
       <Field label="负载均衡" hint={routing === 'least_load' ? '按引擎的排队数和还没处理的 token 数选，适合长短请求混在一起的对话服务。' : '选正在处理的请求最少的副本。'}>
         <Select value={routing} onChange={(e) => setRouting(e.target.value as typeof routing)}><option value="least_inflight">{ROUTING.least_inflight}</option><option value="least_load">{ROUTING.least_load}</option></Select>
       </Field>

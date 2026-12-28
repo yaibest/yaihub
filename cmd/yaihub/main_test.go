@@ -164,6 +164,24 @@ targets: [{ deployment: demo, weight: 100 }]
 	wait("2/2", "deploy", "ls")
 	must(t, "", "service", "split", "qwen", "demo=50")
 	wait("demo=50", "service", "ls")
+	spare := filepath.Join(t.TempDir(), "spare.yaml")
+	if err := os.WriteFile(spare, []byte("kind: Deployment\nname: spare\nmodel: { source: local, id: /data/demo }\nengine: fake\nengineVersion: v1\nreplicas: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "", "apply", "--yes", "-f", spare)
+	if out := must(t, "", "service", "fallback", "qwen", "spare"); !strings.Contains(out, "按顺序试：spare") {
+		t.Fatalf("没有设上备用目标：%s", out)
+	}
+	if out := must(t, "", "service", "ls"); !strings.Contains(out, "demo=50，备用 spare") {
+		t.Fatalf("列表里看不到备用目标：\n%s", out)
+	}
+	if _, err := cli(t, "", "service", "fallback", "qwen", "spare:lora"); err == nil || !strings.Contains(err.Error(), "没有适配器 lora") {
+		t.Fatalf("应说明没有这个适配器：%v", err)
+	}
+	if out := must(t, "", "service", "fallback", "qwen", "--none"); !strings.Contains(out, "没有备用目标") {
+		t.Fatalf("没有去掉备用目标：%s", out)
+	}
+	must(t, "", "deploy", "rm", "spare")
 	if out := must(t, "", "service", "price", "qwen"); !strings.Contains(out, "没有填单价") {
 		t.Fatalf("还没有单价：%s", out)
 	}

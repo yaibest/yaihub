@@ -82,16 +82,17 @@ func (x *exchange) wsServe(service string) int {
 		return x.reject(e)
 	}
 	defer func() { l.release() }()
-	for attempt := 0; ; attempt++ {
+	for {
 		x.lease = l
 		x.attempts++
+		x.tries++
 		tried[l.replicaID] = true
 		resp, sent, err := x.wsDial(l)
 		if err == nil {
 			up, upgraded := resp.Body.(io.ReadWriteCloser)
 			switch {
 			case resp.StatusCode == http.StatusSwitchingProtocols && upgraded:
-				l.ok()
+				x.answered(l)
 				status := x.wsRelay(up, resp.Header, l.model, service)
 				_ = up.Close()
 				return status
@@ -115,7 +116,7 @@ func (x *exchange) wsServe(service string) int {
 		}
 		l.fail()
 		slog.Warn("建立 WebSocket 失败，已暂时摘除副本", "request", x.id, "deployment", l.deployment, "replica", l.index, "address", l.addr, "error", err)
-		if !sent && attempt < maxRetries {
+		if !sent {
 			if n, _ := x.pickSession(tried); n != nil {
 				l.release()
 				l = n
@@ -198,6 +199,7 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 	head.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
 	h.Del(headerReplica)
 	h.Set(headerRequest, x.id)
+	h.Set(headerTarget, x.lease.deployment)
 	if x.who.person != nil {
 		h.Set(headerReplica, x.lease.title())
 	}

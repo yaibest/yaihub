@@ -1918,6 +1918,9 @@ type Deployment struct {
 	Color     int       `json:"color"`
 	CreatedAt time.Time `json:"createdAt,omitempty,omitzero"`
 
+	// FallbackFor 把它当备用目标的服务
+	FallbackFor []string `json:"fallbackFor,omitempty,omitzero"`
+
 	// Headroom 余量百分比；没有容量档案时不返回
 	Headroom *float64 `json:"headroom,omitempty"`
 
@@ -3892,7 +3895,10 @@ type Service struct {
 	State     ServiceState `json:"state"`
 	TtftP95   float64      `json:"ttftP95,omitempty,omitzero"`
 	UpdatedAt time.Time    `json:"updatedAt,omitempty,omitzero"`
-	Version   int64        `json:"version"`
+
+	// UsingFallback 分流的目标用不了，请求正转给备用目标
+	UsingFallback *UsingFallback `json:"usingFallback,omitempty,omitzero"`
+	Version       int64          `json:"version"`
 
 	// Vision 模型能看图。没有这一项表示不知道
 	Vision *bool `json:"vision,omitempty,omitzero"`
@@ -3937,6 +3943,13 @@ type ServiceAccountInput struct {
 	Role Role `json:"role"`
 }
 
+// ServiceFallback defines model for ServiceFallback.
+type ServiceFallback struct {
+	// Adapter 部署里的 LoRA 适配器名
+	Adapter    string `json:"adapter,omitempty,omitzero"`
+	Deployment string `json:"deployment"`
+}
+
 // ServiceInput defines model for ServiceInput.
 type ServiceInput struct {
 	Name string `json:"name"`
@@ -3958,6 +3971,9 @@ type ServicePrice struct {
 
 // ServiceSpec defines model for ServiceSpec.
 type ServiceSpec struct {
+	// Fallback 备用目标，targets 都用不了时按顺序试
+	Fallback []ServiceFallback `json:"fallback,omitempty,omitzero"`
+
 	// Price 内部核算用的单价，前三项按每百万 token，图片按张。只影响以后的请求
 	Price *ServicePrice `json:"price,omitempty,omitzero"`
 
@@ -4252,6 +4268,16 @@ type UserInput struct {
 
 // UserSource service 是服务账号，只在 /me 里出现
 type UserSource string
+
+// UsingFallback 分流的目标用不了，请求正转给备用目标
+type UsingFallback struct {
+	// Busy 分流的目标是好的，只是接不下了
+	Busy  bool      `json:"busy,omitempty,omitzero"`
+	Since time.Time `json:"since"`
+
+	// Target 最近一次转给了谁
+	Target string `json:"target"`
+}
 
 // Voice defines model for Voice.
 type Voice struct {

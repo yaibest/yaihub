@@ -69,7 +69,9 @@ type gatewayConn struct {
 	inflight map[string]int32
 	sessions map[string]int32 // 按副本
 	services map[string]int32 // 按服务
-	probes   map[string]chan *pb.ProbeResult
+	// fallbacks 是它正在用备用目标的服务；为空指针表示连上以后还没有报过。
+	fallbacks map[string]*pb.FallbackUse
+	probes    map[string]chan *pb.ProbeResult
 }
 
 func newGatewayHub(s *Server) *gatewayHub {
@@ -250,6 +252,9 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			c.mu.Lock()
 			c.inflight, c.sessions, c.services = k.Stats.Inflight, k.Stats.Sessions, k.Stats.ServiceSessions
 			c.mu.Unlock()
+			if c.reportFallbacks(k.Stats.Fallbacks) {
+				h.s.wake()
+			}
 			h.limits.report(limits, k.Stats)
 			if c.quotas && !k.Stats.Backlog && h.ledger.settled(c.id) { // 断开期间的用量都进了账，不用再替它留着
 				if _, err := h.s.db.Exec(ctx, `UPDATE gateways SET shares=NULL WHERE id=$1`, c.id); err != nil {
@@ -462,6 +467,9 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		g := &pb.GwService{Name: v.Name, Project: v.Project, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing, Price: pricePB(v.Spec.Price)}
 		for _, t := range v.Spec.Targets {
 			g.Targets = append(g.Targets, &pb.GwTarget{Deployment: t.Deployment, Weight: int32(t.Weight), Adapter: t.Adapter}) //nolint:gosec // 权重已校验上限
+		}
+		for _, t := range v.Spec.Fallback {
+			g.Fallback = append(g.Fallback, &pb.GwTarget{Deployment: t.Deployment, Adapter: t.Adapter})
 		}
 		snap.Services = append(snap.Services, g)
 	}

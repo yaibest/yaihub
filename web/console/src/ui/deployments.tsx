@@ -57,7 +57,7 @@ export function DeploymentTable({ items, empty }: { items: readonly Deployment[]
           <td className="nowrap">{d.spec.engine} <span className="muted">{d.spec.image ? '指定镜像' : d.spec.engineVersion}</span></td>
           <td className="nowrap">{layoutText(d.spec.resources)}</td>
           {many && <td>{d.project}</td>}
-          <td>{d.services?.length ? <span className="flex gap-1.5">{d.services.map((s) => <span className="tag" key={s}>{s}</span>)}</span> : <span className="muted">未关联</span>}</td>
+          <td>{d.services?.length || d.fallbackFor?.length ? <span className="flex gap-1.5">{d.services?.map((s) => <span className="tag" key={s}>{s}</span>)}{d.fallbackFor?.map((s) => <span className="tag muted" key={`~${s}`}>{s} 的备用</span>)}</span> : <span className="muted">未关联</span>}</td>
           <td className="actions">
             <RowMenu name={d.name}>
               <MenuItem need="deployment.write" to={copyHref(d.name)}>复制</MenuItem>

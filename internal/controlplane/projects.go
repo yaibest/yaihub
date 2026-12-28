@@ -286,7 +286,7 @@ const noService = "\n"
 
 // scopeKeys 把“本项目的全部服务”展开成名单。
 func scopeKeys(w *World, snap *pb.GatewaySnapshot, svcs []service, keys []apiKey, people []memberQuota) {
-	w.ServiceProject = map[string]string{}
+	w.Services, w.ServiceProject = svcs, map[string]string{}
 	byProject := map[string][]string{}
 	for _, v := range svcs {
 		w.ServiceProject[v.Name] = v.Project
@@ -848,7 +848,7 @@ func checkSameProject(ctx context.Context, tx pgx.Tx) error {
 		return err
 	}
 	for _, v := range svcs {
-		for _, t := range v.Spec.Targets {
+		for _, t := range targetsOf(&v.Spec) {
 			if d := w.deployment(t.Deployment); d != nil && d.Project != v.Project {
 				return conflict("服务 %s 在项目 %s，它指向的部署 %s 在项目 %s。请把它们一起移动", v.Name, v.Project, d.Name, d.Project)
 			}
@@ -866,7 +866,7 @@ func checkSameProject(ctx context.Context, tx pgx.Tx) error {
 
 // checkTargetsProject 要求服务指向的部署和服务在同一个项目里。known 是同一次提交里还没写库的部署和它的项目。
 func checkTargetsProject(ctx context.Context, q store.Querier, project string, sp *api.ServiceSpec, known map[string]string) error {
-	for _, t := range sp.Targets {
+	for _, t := range targetsOf(sp) {
 		have, ok := known[t.Deployment]
 		if !ok {
 			err := q.QueryRow(ctx, `SELECT project FROM deployments WHERE name=$1`, t.Deployment).Scan(&have)

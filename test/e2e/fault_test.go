@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -226,6 +227,121 @@ func TestFaultNodeLost(t *testing.T) {
 			return online(t, node) && len(containers(t, node, a.name)) == 0 && len(a.replicas()) == 2
 		})
 	})
+}
+
+// 备用目标：杀掉主部署的引擎，1 秒内转到备用；主部署的机器断电，10 秒内转到备用；恢复后都马上回来。
+func TestFaultFallback(t *testing.T) { // 2-L6
+	for _, n := range []string{"node1", "node2"} {
+		var v api.Node
+		ok(t, "GET", "/nodes/"+n, nil, &v)
+		ok(t, "PUT", "/nodes/"+n, api.NodeInput{Version: v.Version, Labels: map[string]string{"box": n}}, nil)
+	}
+	main := deploy(t, "fallback-main", 1, 1, "placement: { nodeSelector: { box: node1 } }")
+	spare := deploy(t, "fallback-spare", 1, 1, "placement: { nodeSelector: { box: node2 } }")
+	set := func(fallback []api.ServiceFallback) {
+		t.Helper()
+		var s api.Service
+		ok(t, "GET", "/services/"+main.name, nil, &s)
+		s.Spec.Fallback = fallback
+		ok(t, "PUT", "/services/"+main.name, api.ServiceInput{Name: s.Name, Version: s.Version, Spec: s.Spec}, nil)
+	}
+	set([]api.ServiceFallback{{Deployment: spare.name}})
+	t.Cleanup(func() { set(nil) }) // 还当着备用的部署删不掉
+	time.Sleep(2 * time.Second)
+
+	// 每 20 毫秒发一个，不等前面的返回，记下各由谁处理。
+	type shot struct {
+		at time.Time
+		by string // 空的是失败
+	}
+	watch := func(what string, within time.Duration, cut, restore func()) {
+		t.Helper()
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		var shots []shot
+		stop, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
+				wg.Go(func() {
+					at := time.Now()
+					by, err := main.who()
+					mu.Lock()
+					defer mu.Unlock()
+					if err != nil && !strings.HasPrefix(err.Error(), "502") {
+						t.Errorf("%s：%s 发出的请求过了 %s 失败：%v", what, at.Format("15:04:05.000"), time.Since(at).Round(time.Millisecond), err)
+					}
+					shots = append(shots, shot{at, by})
+				})
+			}
+		}()
+		last := func(by string) bool { // 最近的请求由谁处理
+			mu.Lock()
+			defer mu.Unlock()
+			return len(shots) > 0 && shots[len(shots)-1].by == by
+		}
+		time.Sleep(time.Second)
+		start := time.Now()
+		cut()
+		gone := time.Now()
+		moved := eventually(t, 30*time.Second, "转到备用", func() bool { return last(spare.name) })
+		var s api.Service
+		eventually(t, 15*time.Second, "服务写着正在用备用目标", func() bool {
+			ok(t, "GET", "/services/"+main.name, nil, &s)
+			return s.UsingFallback != nil && s.UsingFallback.Target == spare.name
+		})
+		restore()
+		main.running(120 * time.Second)
+		back := eventually(t, 30*time.Second, "回到主部署", func() bool { return last(main.name) })
+		eventually(t, 30*time.Second, "结束的事件", func() bool { return event(t, "FallbackEnded", start) })
+		close(stop)
+		<-done
+		wg.Wait()
+		by := map[string]int{}
+		for _, x := range shots {
+			if by[x.by]++; x.by == "" && x.at.After(gone) { // 断开之前已经发给引擎的会失败，之后的一个都不能
+				t.Errorf("%s：断开 %s 以后发出的请求失败了", what, x.at.Sub(gone).Round(time.Millisecond))
+			}
+		}
+		t.Logf("%s：%s 后转到备用；主部署就绪后 %s 回来；备用处理了 %d 个，断开那一刻正在处理的失败了 %d 个", what, moved.Round(10*time.Millisecond), back.Round(10*time.Millisecond), by[spare.name], by[""])
+		if moved > within || !event(t, "FallbackStarted", start) {
+			t.Errorf("%s：要求 %s 内转过去，并记下事件", what, within)
+		}
+	}
+
+	watch("引擎进程退出", time.Second, func() {
+		sh(t, "node1", "docker kill -s KILL "+main.replicas()[0].Members[0].ContainerId)
+	}, func() { // 节点代理会自己重启引擎，先等控制面看到它停了
+		eventually(t, 30*time.Second, "主部署停了", func() bool { return main.get().Ready == 0 })
+	})
+
+	box, network := project+"-node1-1", project+"_default"
+	ip, err := docker("inspect", "-f", `{{(index .NetworkSettings.Networks "`+network+`").IPAddress}}`, box)
+	if err != nil {
+		t.Fatal(ip)
+	}
+	connected := true
+	connect := func() {
+		if !connected {
+			if out, err := docker("network", "connect", "--ip", strings.TrimSpace(ip), "--alias", "node1", network, box); err != nil {
+				t.Fatal(out)
+			}
+			connected = true
+		}
+	}
+	t.Cleanup(connect)
+	// 从网络上看，拔掉网线和断电一样：没有人回包，也没有人说连接断了。
+	watch("机器断电", 10*time.Second, func() {
+		if out, err := docker("network", "disconnect", network, box); err != nil {
+			t.Fatal(out)
+		}
+		connected = false
+	}, connect)
 }
 
 // 磁盘写满：下载前就说明缺多少空间，节点代理和已有副本不受影响。

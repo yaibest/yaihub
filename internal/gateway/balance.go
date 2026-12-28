@@ -168,6 +168,7 @@ type choice struct {
 	benchmark bool
 	byLoad    bool
 	estimate  int64
+	voice     bool // 要能用上传的音色
 	// sessions 不为空时按会话数选副本，返回副本在全部网关上的会话数。
 	sessions func(replica string) int64
 }
@@ -203,7 +204,7 @@ func (b *balancer) pick(c choice) (*lease, error) {
 			if !c.usable(r, now) || (t.adapter != "" && r.adapters[t.adapter] == "") {
 				continue
 			}
-			if !r.paths[c.path] {
+			if !r.paths[c.path] || c.voice && r.voices == nil {
 				wrongPath = true
 				continue
 			}

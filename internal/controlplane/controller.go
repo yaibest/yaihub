@@ -94,5 +94,8 @@ func (s *Server) reconcile(ctx context.Context) error {
 	if err := s.gateways.push(w, snap); err != nil {
 		return err
 	}
+	if err := s.trackFallbacks(ctx, w); err != nil {
+		slog.Warn("记录备用目标的使用情况失败，稍后重试", "err", err)
+	}
 	return s.buildManifests(ctx, w, models)
 }

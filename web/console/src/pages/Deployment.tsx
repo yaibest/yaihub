@@ -63,13 +63,14 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
       {(d) => {
         const list = replicas.data ?? []
         const failed = list.filter((r) => r.state === 'failed' || (r.diagnosis && r.state !== 'running'))
+        const used = [...new Set([...(d.services ?? []), ...(d.fallbackFor ?? [])])]
         const remove = async () => {
           const ok = await confirmDialog({
             title: `删除部署 ${d.name}？`,
             body: (
               <>
                 <p>会停止全部 {d.replicas} 个副本并删除修订记录，不能撤销。模型缓存会保留。</p>
-                {d.services && d.services.length > 0 && <Note status={WARN}>服务 {d.services.join('、')} 正在使用它，删除后这些服务会少一个去处。</Note>}
+                {used.length > 0 && <Note status={WARN}>服务 {used.join('、')} 还在用它。先到“服务”里把它从分流和备用目标中去掉，才能删除。</Note>}
               </>
             ),
             confirm: '删除',
@@ -93,6 +94,7 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
                 ...(d.priority ? [['优先级', d.priority] as const] : []),
                 ...(d.spec.adapters?.length ? [['适配器', d.spec.adapters.map((a) => a.name).join('、')] as const] : []),
                 ['服务', d.services?.length ? <a href={href('services')}>{d.services.join('、')}</a> : '未关联'],
+                ...(d.fallbackFor?.length ? [['备用', <a key="f" href={href('services')}>{d.fallbackFor.join('、')} 的备用目标</a>] as const] : []),
                 ['修订', d.revision],
                 ['冷启动', d.coldStartSeconds ? duration(d.coldStartSeconds) : '还没有实测'],
               ]}
