@@ -85,14 +85,14 @@
 | 1A-H5 | 完成 | `TestNodeLost*`、`TestDeviceFaultMovesReplica`、`TestStalledReplicaRestartsOnOtherCards`；故障注入 NodeLost、CardDrop、EngineHang | — |
 | 1A-H6 | 完成 | `TestDrainNode`、`TestDrainAndMaintenance` | — |
 | 1A-I1 | 完成 | 独立运行、订阅、落盘、重启后按快照转发 → `TestRunWithControlPlane`；数据库也停掉、网关重启、错误密钥得 401 → `TestFaultControlPlaneDown` | 端到端那条是现有套件，我这次没有重跑 |
-| 1A-I2 | 完成 | 请求体、表单、查询参数 → `TestEndpoints`、`TestParseJSON`、`FuzzParseJSON`、`TestParseForm`、`TestWebSocket`；`/v1/models` 由网关回答 → `TestEndpoints` | — |
+| 1A-I2 | 完成 | 请求体、表单、查询参数 → `TestEndpoints`、`TestParseJSON`、`FuzzParseJSON`、`TestParseForm`、`TestWebSocket`；`/v1/models` 由网关回答 → `TestEndpoints`；`stream` 写成 `1`、`"true"` 时和引擎的认法一致 → `TestLooseStream` | — |
 | 1A-I3 | 完成 | 没声明的路径和 `/flush_cache` 等管理接口都被拒绝，到引擎的请求为 0 → `TestAllowList` | — |
 | 1A-I4 | 完成 | 权重 → `TestWeights`；最少在途 → `TestLeastInflight`；WebSocket 固定副本 → `TestWebSocket` | 第 2 阶段改为按负载选，见 2-D4 |
 | 1A-I5 | 完成 | 被动摘除、10 秒后只放一个探测 → `TestEjectAndRetry`；主动 → `TestNotReady`；卡死 → `TestStalledReplicaRestartsOnOtherCards`、`TestFaultEngineHang`；失联后迁移 → `TestNodeLossMigratesReplicas` ；停掉节点后 13.4 秒标为失联，同一轮调和里就通知网关摘除 → `TestFaultNodeLost` | — |
 | 1A-I6 | 完成 | 何时重试、最多 2 次 → `TestRetryLimits`、`TestRetryOtherDeployment`；两种时限 → `TestTimeouts`（用缩短的时限）；调用方断开后引擎立刻停 → `TestLeastInflight` | — |
 | 1A-I7 | 完成 | 与直连逐字节比对 → `TestStreamIdentical`；去掉多出的用量块 → `TestSSEFilter`；不攒着发 → `TestStreamNotBuffered` | 比对的是假引擎的输出 |
 | 1A-I8 | 完成 | 限定服务、过期、错误密钥 → `TestAuth`；转发带引擎密钥、去掉调用方密钥 → `TestEndpoints`；只存哈希、明文只返回一次 → `TestApiKeyShownOnce` | — |
-| 1A-I9 | 完成 | 按密钥、服务、分钟汇总 → `TestEndToEnd`；断线重发不重复 → `TestRecorder`；按天分区、默认留 7 天 → `TestTrafficShapeRetention` | — |
+| 1A-I9 | 完成 | 按密钥、服务、分钟汇总 → `TestEndToEnd`；断线重发不重复 → `TestRecorder`；几个网关同时上报不死锁，没收到确认的 30 秒后重发 → `TestUsageFromManyGateways`、`TestUnackedUsageIsResent`；按天分区、默认留 7 天 → `TestTrafficShapeRetention` | — |
 | 1A-I10 | 完成 | 2,000 并发流式，三轮合计：每个 token 额外 p99 3.07 毫秒，首 token 1.72 毫秒，零错误，0.6 核、314 MiB；报告见 [S-05](../spikes/s05-gateway-baseline.md) | 三个进程在同一台机器上；单轮有一次首 token 5.18 毫秒 |
 | 1A-J1 | 进行中 | 假设备插件注入每种故障各走一遍全流程：Xid、不可纠正的 ECC 迁走并等手动恢复，两种降级不迁走也不再放新副本 → `TestFaultDevices`；掉卡 → `TestFaultCardDrop`；插件卡死 → `TestFaultPluginHang`；ECC、行重映射、NVLink、PCIe、降频的判断 → `TestHealth`、`TestPcieGeneration`、`TestXidEvents`（模拟库） | 真机 |
 | 1A-J2 | 完成 | 判定 → `TestStall`；假引擎卡死后上报，节点代理不擅自停 → `dind:Metrics`；摘除并重启 → `TestFaultEngineHang` | — |
@@ -146,7 +146,7 @@
 | 编号 | 状态 | 怎么验证的 | 还差什么 |
 |---|---|---|---|
 | 2-A1 | 完成 | `TestPlaceGroup`、`TestSpreadByLabel`、`TestWaitReason` | — |
-| 2-A2 | 完成 | 全部准备好才启动、0 号先起、参数进等价命令 → `dind:MultiNode`、`TestMultiNodeAndBudget`、`TestGroupReplica`；两台真机上组队推理，见 [S-04](../spikes/s04-engines.md#跨两台机器流水线并行vllm) | — |
+| 2-A2 | 完成 | 全部准备好才启动、0 号先起、参数进等价命令 → `dind:MultiNode`、`TestMultiNodeAndBudget`、`TestGroupReplica`；每个成员都对外服务时各用各的引擎密钥 → `TestGroupServesFromAll`；两台真机上组队推理，见 [S-04](../spikes/s04-engines.md#跨两台机器流水线并行vllm) | — |
 | 2-A3 | 完成 | 任一成员卡死后整组换新 → `dind:GroupStall`；成员失败只上报、不自行重启，下一代整组重来 → `dind:MultiNode`；断线时同样 → `dind:GroupOffline`；整组重启 → `TestGroupReplica`；节点失联 → `TestGroupMovesWhenNodeLost`；真机上杀引擎、停节点代理，见 [S-04](../spikes/s04-engines.md#跨两台机器流水线并行vllm) | — |
 | 2-A4 | 进行中 | 网卡、RDMA、环境变量 → `TestCommConfig`、`TestNCCLEnv`、`TestRDMANics`、`TestRDMAFiles`；端口互放、对外关闭 → `dind:MultiNode` | 真实 RDMA 流量 |
 | 2-A5 | 进行中 | `cpuset-cpus`、`cpuset-mems` → `TestCpuset`；按标签分散 → `TestSpreadByLabel` | 真实多 NUMA 机器 |
