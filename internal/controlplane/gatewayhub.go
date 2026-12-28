@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -450,7 +451,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 	if snap.Voices, err = s.snapshotVoices(ctx, svcs); err != nil {
 		return nil, err
 	}
-	keys, err := store.Many[apiKey](ctx, s.db, `SELECT * FROM api_keys WHERE NOT revoked ORDER BY id`)
+	keys, err := store.Many[apiKey](ctx, s.db, fmt.Sprintf(`SELECT k.*, `+pausedWhen+` AS paused FROM api_keys k LEFT JOIN users u ON u.name=k.person WHERE NOT k.revoked ORDER BY k.id`, s.idle()))
 	if err != nil {
 		return nil, err
 	}
@@ -458,6 +459,9 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions)} //nolint:gosec // 已校验上限
 		if k.ExpiresAt != nil {
 			g.ExpiresUnix = k.ExpiresAt.Unix()
+		}
+		if g.Paused = k.pausedText(s.idle()); g.Paused != "" {
+			g.ExpiresUnix = 1 // 还没升级的网关不认得 paused，让它当成过期的
 		}
 		snap.Keys = append(snap.Keys, g)
 	}

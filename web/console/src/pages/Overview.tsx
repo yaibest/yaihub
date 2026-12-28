@@ -13,9 +13,10 @@ import { go, href, objectHref } from '../lib/router.ts'
 import { Ago, DeploymentName, Empty, LinkBtn, Load, Meter, PageHead, Panel, seriesClass } from '../ui/basic.tsx'
 import { headroomText } from '../ui/deployments.tsx'
 import { Metric, Metrics, TrendMetric } from '../ui/metric.tsx'
+import { ExpiringKeys } from './MyKeys.tsx'
 import { DEPLOYMENT_STATUS, deviceStatus, LEVEL_STATUS, nodeStatus, Status, StatusIcon } from '../ui/status.tsx'
 
-const objectName = (object: string) => object.slice(object.indexOf('/') + 1)
+const objectName = (object: string) => (object === 'directory' ? 'LDAP 核对' : object.slice(object.indexOf('/') + 1))
 
 /** brief：说明只占一行，放在总览里；全文在通知弹窗里看。 */
 export function AttentionList({ items, brief }: { items: readonly Attention[]; brief?: boolean }) {
@@ -87,6 +88,7 @@ export function OverviewPage() {
               <LinkBtn to={href('nodes') + '?add=1'} icon={PlusIcon} need="node.add">添加节点</LinkBtn>
               <LinkBtn to={href('hub')} icon={PlusIcon} kind="primary" need="deployment.write">新建部署</LinkBtn>
             </PageHead>
+            <ExpiringKeys />
             <Metrics>
               <TrendMetric label="推理请求" series={data.requests} unit="次/秒" />
               <TrendMetric label="P95 首 token" series={data.ttft} unit="ms" />

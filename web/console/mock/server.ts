@@ -176,13 +176,13 @@ export function createMock(options: { delay?: number } = {}): Mock {
   function usage(query: URLSearchParams, mine: (row: { key?: string; project?: string }) => boolean): UsageRow[] {
     const size = query.get('step') === 'day' ? 86400_000 : 3600_000
     const since = Date.parse(query.get('since') ?? '') || Date.now() - 86400_000
-    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k1', '客服系统', 'image', 12], ['playground/lin', '控制台体验', 'qwen4', 9], ['playground/zhang', '控制台体验', 'asr', 4]] as const
+    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k5', '林的笔记本', 'qwen4', 31], ['k1', '客服系统', 'image', 12], ['playground/lin', '控制台体验', 'qwen4', 9], ['playground/zhang', '控制台体验', 'asr', 4]] as const
     const rows: UsageRow[] = []
     for (let t = Math.ceil(since / size) * size; t < Date.now(); t += size) {
       for (const [key, keyName, service, base] of pairs) {
         const project = service === 'asr' ? 'speech' : 'default'
         if ((query.get('key') ?? key) !== key || (query.get('service') ?? service) !== service || (query.get('project') ?? project) !== project) continue
-        const user = key.startsWith('playground/') ? key.slice('playground/'.length) : undefined
+        const user = key.startsWith('playground/') ? key.slice('playground/'.length) : state.keys.find((k) => k.id === key)?.person
         if (!mine({ key, project }) || (query.get('user') ?? user) !== user) continue
         const requests = Math.round((base * (size / 3600_000)) * (0.6 + 0.4 * Math.sin((t / 86400_000) * 2 * Math.PI - 1)))
         rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, requests, ...(service === 'image' ? { inputTokens: 0, outputTokens: 0, images: requests * 2 } : { inputTokens: requests * 1840, outputTokens: service === 'embed' ? 0 : requests * 310 }), errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400 })
@@ -286,17 +286,45 @@ export function createMock(options: { delay?: number } = {}): Mock {
       user.mustChangePassword = false
       return none()
     }
+    if (parts[0] === 'me' && parts[1] === 'api-keys') {
+      const own = () => state.keys.filter((k) => k.person === user.name && !k.revoked)
+      if (method === 'GET') return json(own())
+      const until = (days = 90) => new Date(Date.now() + days * 86400_000).toISOString()
+      if (parts[2]) {
+        const k = find(own(), (x) => x.id === parts[2], '这个密钥')
+        if (method === 'DELETE') {
+          k.revoked = true
+          return none()
+        }
+        return json(Object.assign(k, { expiresAt: until((await body<{ days?: number }>()).days), version: k.version + 1 }))
+      }
+      const input = await body<{ name: string; project?: string; services?: string[]; days?: number }>()
+      const p = find(state.projects, (x) => x.name === (input.project ?? user.projects?.[0]), `项目 ${input.project}`)
+      if (!p.selfService) throw new Fail(403, 'forbidden', `项目 ${p.name} 没有打开密钥自助。请找项目管理员要一把密钥`)
+      const k = { id: `k${++nextId}`, name: input.name, project: p.name, services: input.services ?? [], person: user.name, owner: user.name, prefix: 'yk_5d1c', version: 1, createdAt: new Date().toISOString(), requestsToday: 0, expiresAt: until(input.days) }
+      state.keys.unshift(k)
+      return json({ key: 'yk_5d1c9b0e4f7a2c8d6e3b1f0a9c8d7e6f', apiKey: k }, 201)
+    }
+    if (path === '/auth/ldap/check') {
+      need('admin')
+      if (method === 'POST') {
+        const { confirm = [] } = await body<{ confirm?: string[] }>()
+        const held = state.directory.held.filter((h) => !confirm.includes(h.user))
+        state.directory = { checkedAt: new Date().toISOString(), checked: 128, changed: state.directory.held.length - held.length, held }
+      }
+      return json(state.directory)
+    }
     // 使用者只看得到自己项目的服务、自己的用量；当了项目管理员的，再加上那个项目的密钥和用量
     const plain = user.role === 'user'
     const sees = (project = '') => user.role === 'admin' || Boolean(user.projects?.includes(project) && !user.suspended?.includes(project))
     const manages = (project = '') => user.role === 'admin' || Boolean(user.adminProjects?.includes(project))
-    const mine = (row: { key?: string; project?: string }) => row.key === `playground/${user.name}` || (plain ? manages(row.project) : sees(row.project))
+    const mine = (row: { key?: string; project?: string }) => row.key === `playground/${user.name}` || state.keys.some((k) => k.id === row.key && k.person === user.name) || (plain ? manages(row.project) : sees(row.project))
     if (plain && !['playground', 'services', 'voices', 'settings', 'projects', 'api-keys', 'usage', 'requests'].includes(root)) need('viewer')
     if (root === 'playground') return playground(parts.slice(1).join('/'), req)
     const reading = method === 'GET' || path === '/deployments/preview' || path === '/deployments/recommend' || path === '/models/identify'
     const adminOnly = ['users', 'service-accounts'].includes(root) || (!reading && ['secrets', 'settings', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
     const connectivity = root === 'nodes' && sub === 'actions'
-    const inProject = root === 'api-keys' || (root === 'projects' && sub === 'members') // 项目管理员也能改，下面再核对是哪个项目
+    const inProject = root === 'api-keys' || (root === 'projects' && ['members', 'self-service'].includes(sub ?? '')) // 项目管理员也能改，下面再核对是哪个项目
     if (inProject) {
       if (!reading && !user.adminProjects?.length) need('admin')
     } else if (adminOnly) need('admin')
@@ -634,6 +662,12 @@ export function createMock(options: { delay?: number } = {}): Mock {
           const input = await body<{ admin?: boolean; disabled?: boolean }>()
           Object.assign(u, { projects: [...without(u.projects), name], adminProjects: [...without(u.adminProjects), ...(input.admin ? [name] : [])], suspended: [...without(u.suspended), ...(input.disabled ? [name] : [])] })
           return json(projectView(find(state.projects, (p) => p.name === name, `项目 ${name}`)))
+        }
+        if (sub === 'self-service') {
+          if (!manages(name)) throw new Fail(403, 'forbidden', `需要是项目 ${name} 的项目管理员`)
+          const p = find(state.projects, (x) => x.name === name, `项目 ${name}`)
+          p.selfService = (await body<{ keys: boolean }>()).keys
+          return json(projectView(p))
         }
         if (method === 'DELETE') {
           state.projects = state.projects.filter((p) => p.name !== name)

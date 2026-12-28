@@ -49,6 +49,7 @@ type person struct {
 	subject  string // 改名后不变的标识
 	username string
 	groups   []string
+	locked   bool // 账号在那边已停用
 }
 
 // ---------- 对外连接 ----------
@@ -136,6 +137,9 @@ func checkIdentity(ctx context.Context, q store.Querier, in *api.Identity) error
 	if in.DefaultRole == api.NoDefaultRole && len(in.DefaultProjects) > 0 {
 		return invalid("默认项目是给用默认角色进来的人的。请先选默认角色，或者去掉默认项目")
 	}
+	if in.IdleDays < 0 || in.IdleDays > 365 {
+		return invalid("多少天没登录就暂停个人密钥，应在 1–365 之间；0 表示默认的 %d 天", idleDays)
+	}
 	return checkNames(ctx, q, "项目", "projects", in.DefaultProjects)
 }
 
@@ -206,9 +210,6 @@ func (s *Server) admit(ctx context.Context, p person) (string, error) {
 			if name = u.Name; u.Disabled {
 				return forbidden("账号已停用，请联系管理员")
 			}
-			if _, err := tx.Exec(ctx, `UPDATE users SET role=$2 WHERE name=$1`, name, role); err != nil {
-				return err
-			}
 		case errors.Is(err, store.ErrNotFound):
 			tag, err := tx.Exec(ctx, `INSERT INTO users (name, role, password_hash, source, subject) VALUES ($1,$2,'',$3,$4) ON CONFLICT DO NOTHING`, name, role, p.source, p.subject)
 			if err != nil {
@@ -220,30 +221,46 @@ func (s *Server) admit(ctx context.Context, p person) (string, error) {
 		default:
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE user_name=$1 AND source='directory'`, name); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `INSERT INTO project_members (project, user_name, source) SELECT name, $1, 'directory' FROM projects WHERE name=ANY($2)`, name, nonNil(projects)); err != nil {
+		if err := placePerson(ctx, tx, name, role, projects); err != nil {
 			return err
 		}
 		return forgetMarks(ctx, tx)
 	})
 	if err == nil {
-		s.wake() // 体验页的可见范围可能变了
+		s.wake() // 个人密钥能用的范围可能变了
 	}
 	return name, err
+}
+
+// placePerson 按用户组换掉一个人的角色和项目。管理员另外指定的项目不动。
+func placePerson(ctx context.Context, tx pgx.Tx, name string, role api.Role, projects []string) error {
+	if _, err := tx.Exec(ctx, `UPDATE users SET role=$2, lost_reason='' WHERE name=$1`, name, role); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE user_name=$1 AND source='directory'`, name); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name, source) SELECT name, $1, 'directory' FROM projects WHERE name=ANY($2)`, name, nonNil(projects))
+	return err
 }
 
 // newSession 给用户发一个会话令牌。
 func (s *Server) newSession(ctx context.Context, name string) (string, time.Time, error) {
 	token, exp := wire.NewSecret("ys-"), time.Now().Add(sessionLife)
+	var idle bool
 	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT coalesce(last_login_at, created_at)<now()-make_interval(days=>$2) FROM users WHERE name=$1`, name, s.idle()).Scan(&idle); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO sessions (token_hash, user_name, expires_at) VALUES ($1,$2,$3)`, wire.HashKey(token), name, exp); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE users SET last_login_at=now() WHERE name=$1`, name)
 		return err
 	})
+	if err == nil && idle {
+		s.wake() // 太久没登录而暂停的个人密钥，马上恢复
+	}
 	return token, exp, err
 }
 
@@ -513,19 +530,37 @@ func (s *Server) ldapDial(ctx context.Context, set api.LdapSettings) (*ldap.Conn
 
 // ldapFind 查出用户的条目和用户组。没有或不止一个时返回 errBadPassword。
 func (s *Server) ldapFind(ctx context.Context, c *ldap.Conn, set api.LdapSettings, username string) (person, string, error) {
-	who := person{source: api.UserLdap}
-	if set.BindDn != "" {
-		_, pw, err := s.openSecret(ctx, s.db, set.BindSecret)
-		if err != nil {
-			return who, "", err
-		}
-		if err := c.Bind(set.BindDn, pw); err != nil {
-			return who, "", fmt.Errorf("查找账号登录 LDAP 失败：%w", err)
-		}
+	if err := s.ldapBind(ctx, c, set); err != nil {
+		return person{source: api.UserLdap}, "", err
 	}
+	return ldapEntry(c, set, set.BaseDn, ldap.ScopeWholeSubtree, userFilter(set, ldap.EscapeFilter(username)), username)
+}
+
+func userFilter(set api.LdapSettings, username string) string {
+	return strings.ReplaceAll(orElse(set.UserFilter, defaultFilter), "{username}", username)
+}
+
+// ldapBind 用查找账号登录。
+func (s *Server) ldapBind(ctx context.Context, c *ldap.Conn, set api.LdapSettings) error {
+	if set.BindDn == "" {
+		return nil
+	}
+	_, pw, err := s.openSecret(ctx, s.db, set.BindSecret)
+	if err != nil {
+		return err
+	}
+	if err := c.Bind(set.BindDn, pw); err != nil {
+		return fmt.Errorf("查找账号登录 LDAP 失败：%w", err)
+	}
+	return nil
+}
+
+// ldapEntry 查出一个人的条目和用户组。
+func ldapEntry(c *ldap.Conn, set api.LdapSettings, base string, scope int, filter, username string) (person, string, error) {
+	who := person{source: api.UserLdap}
 	nameAttr, groupAttr := orElse(set.UsernameAttribute, "uid"), orElse(set.GroupAttribute, "memberOf")
-	find := func(base, filter string, limit int, attrs ...string) ([]*ldap.Entry, error) {
-		r, err := c.Search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, limit, int(outboundLimit.Seconds()), false, filter, attrs, nil))
+	find := func(base string, scope int, filter string, limit int, attrs ...string) ([]*ldap.Entry, error) {
+		r, err := c.Search(ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, limit, int(outboundLimit.Seconds()), false, filter, attrs, nil))
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) || ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
 			err = nil
 		}
@@ -534,7 +569,7 @@ func (s *Server) ldapFind(ctx context.Context, c *ldap.Conn, set api.LdapSetting
 		}
 		return r.Entries, err
 	}
-	es, err := find(set.BaseDn, strings.ReplaceAll(orElse(set.UserFilter, defaultFilter), "{username}", ldap.EscapeFilter(username)), 2, nameAttr, groupAttr, "entryUUID", "objectGUID")
+	es, err := find(base, scope, filter, 2, nameAttr, groupAttr, "entryUUID", "objectGUID", "userAccountControl", "nsAccountLock", "pwdAccountLockedTime")
 	if err != nil {
 		return who, "", fmt.Errorf("在 LDAP 里查找用户失败：%w", err)
 	}
@@ -542,7 +577,7 @@ func (s *Server) ldapFind(ctx context.Context, c *ldap.Conn, set api.LdapSetting
 		return who, "", errBadPassword
 	}
 	e := es[0]
-	who.username = orElse(e.GetEqualFoldAttributeValue(nameAttr), username)
+	who.username, who.locked = orElse(e.GetEqualFoldAttributeValue(nameAttr), username), lockedEntry(e)
 	who.subject = e.GetEqualFoldAttributeValue("entryUUID")
 	if b := e.GetRawAttributeValue("objectGUID"); who.subject == "" && len(b) > 0 {
 		who.subject = hex.EncodeToString(b)
@@ -552,7 +587,7 @@ func (s *Server) ldapFind(ctx context.Context, c *ldap.Conn, set api.LdapSetting
 	}
 	who.groups = e.GetEqualFoldAttributeValues(groupAttr)
 	if set.GroupBaseDn != "" {
-		gs, err := find(set.GroupBaseDn, strings.ReplaceAll(orElse(set.GroupFilter, "(member={dn})"), "{dn}", ldap.EscapeFilter(e.DN)), 1000, "cn")
+		gs, err := find(set.GroupBaseDn, ldap.ScopeWholeSubtree, strings.ReplaceAll(orElse(set.GroupFilter, "(member={dn})"), "{dn}", ldap.EscapeFilter(e.DN)), 1000, "cn")
 		if err != nil {
 			return who, "", fmt.Errorf("在 LDAP 里查找用户组失败：%w", err)
 		}
@@ -562,6 +597,14 @@ func (s *Server) ldapFind(ctx context.Context, c *ldap.Conn, set api.LdapSetting
 		}
 	}
 	return who, e.DN, nil
+}
+
+// lockedEntry 判断账号是不是已停用。公司多半是停用账号，不是删掉，条目和用户组都还在。
+func lockedEntry(e *ldap.Entry) bool {
+	uac, _ := strconv.ParseInt(e.GetEqualFoldAttributeValue("userAccountControl"), 10, 64)
+	return uac&2 != 0 || // AD 的 ACCOUNTDISABLE
+		strings.EqualFold(e.GetEqualFoldAttributeValue("nsAccountLock"), "true") || // FreeIPA、389 DS
+		e.GetEqualFoldAttributeValue("pwdAccountLockedTime") == "000001010000Z" // OpenLDAP 的永久锁定；别的值是输错密码的临时锁定
 }
 
 // ldapLogin 先查出用户的 DN，再用他的密码绑定一次。空密码会被服务器当成匿名绑定而通过，所以先拒绝。
@@ -591,6 +634,9 @@ func (s *Server) ldapLogin(ctx context.Context, username, password string) (stri
 			return "", errBadPassword
 		}
 		return "", down(err)
+	}
+	if who.locked { // 有的服务器只是标记，不会拒绝绑定
+		return "", forbidden("你的企业账号已停用，请联系管理员")
 	}
 	return s.admit(ctx, who)
 }

@@ -75,7 +75,7 @@ export function LinkBtn({ to, kind, small, icon: Icon, need, project, children }
   const user = useUser()
   if (need && !can(user, need, project)) return <Btn kind={kind} small={small} icon={Icon} need={need} project={project}>{children}</Btn>
   return (
-    <a className={buttonVariants(look(kind, small))} href={to}>
+    <a className={cn(buttonVariants(look(kind, small)))} href={to}>
       {Icon && <Icon data-icon="inline-start" aria-hidden />}
       {children}
     </a>

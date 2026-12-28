@@ -41,6 +41,7 @@ type Open = 'search' | 'attention' | 'password'
 
 export function Shell({ children }: { children: ReactNode }) {
   const { page, args } = useRoute()
+  const user = useUser()
   const [open, setOpen] = useState<Open>()
   const platform = useCan('platform.read') // 使用者看不到集群，这里只剩菜单和账号
   const overview = useQuery(platform ? 'overview' : null, () => api('get', '/overview'))
@@ -70,7 +71,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <Sidebar collapsible="icon">
           <SidebarHeader className="gap-2 pt-4">
             <div className="flex h-10 items-center justify-between pl-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:pl-0">
-              <a href={href(platform ? 'overview' : 'services')} aria-label="yaihub，回到首页" className="flex items-center gap-2.5 rounded-md text-sidebar-primary outline-none group-data-[collapsible=icon]:hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"><Logo /></a>
+              <a href={href(pageFor(user, 'overview'))} aria-label="yaihub，回到首页" className="flex items-center gap-2.5 rounded-md text-sidebar-primary outline-none group-data-[collapsible=icon]:hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"><Logo /></a>
               <SidebarTrigger className="text-sidebar-foreground hover:bg-sidebar-accent! hover:text-sidebar-accent-foreground max-md:hidden" />
             </div>
             <SidebarMenu>

@@ -100,7 +100,7 @@ export function SnippetDialog({ service, onClose }: { service: Service; onClose:
   const input = { image: service.vision }
   return (
     <Modal title={<>调用 <code>{service.name}</code></>} size="lg" onClose={onClose}>
-      <p className="hint">把 YAIHUB_KEY 换成你的 API 密钥。网关使用内部 CA 签发的证书时，调用方要先信任这份 CA。</p>
+      <p className="hint">把 YAIHUB_KEY 换成你的 API 密钥，没有就到<a href={href('my-keys')}>我的密钥</a>里建一把。网关使用内部 CA 签发的证书时，调用方要先信任这份 CA。</p>
       <h3 className="subhead">curl</h3><div className="mt"><Code text={curlFor(gateway, service.name, service.kind, input)} /></div>
       <h3 className="subhead">Python</h3><div className="mt"><Code text={pythonFor(gateway, service.name, service.kind, input)} /></div>
       <ModalFoot><Btn onClick={onClose}>关闭</Btn></ModalFoot>

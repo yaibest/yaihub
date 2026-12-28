@@ -5,6 +5,7 @@ import { useProjects } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { Role, ServiceAccount, ServiceToken } from '../api/types.ts'
 import { useNow } from '../lib/clock.ts'
+import { expiry, VALIDITY } from '../lib/expiry.ts'
 import { ago, dateTime } from '../lib/format.ts'
 import { ROLE_LABEL } from '../lib/permissions.ts'
 import { Btn, Code, Load, MenuItem, Note, RowMenu } from '../ui/basic.tsx'
@@ -13,17 +14,7 @@ import { Check, Choices, Field, FieldGroup, Input, Search, Select, Toolbar, useS
 import { DISABLED, ENABLED, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
-const DAY = 86_400_000
 const MAX_TOKENS = 2
-const VALIDITY = [30, 90, 180, 365] as const
-
-/** 过期的、快过期的写清楚：令牌一过期，流水线就停了。 */
-export function expiry(at: string, now: number): { text: string; state: 'expired' | 'soon' | 'ok' } {
-  const left = Date.parse(at) - now
-  if (left <= 0) return { text: '已过期', state: 'expired' }
-  const days = Math.floor(left / DAY)
-  return { text: days ? `还有 ${days} 天到期` : '不到 1 天就到期', state: days < 14 ? 'soon' : 'ok' }
-}
 
 const used = (t: ServiceToken, now: number): string => (t.lastUsedAt ? `${ago(t.lastUsedAt, now)}用过` : '还没用过')
 
@@ -149,7 +140,7 @@ function TokensDialog({ account, onClose }: { account: ServiceAccount; onClose: 
           </div>
         )
       })}
-      <Field label="新令牌的有效期" hint="到期后程序会收到 401，到期前记得换。"><Select value={days} disabled={full} onChange={(e) => setDays(Number(e.target.value))}>{VALIDITY.map((d) => <option key={d} value={d}>{d === 365 ? '1 年' : `${d} 天`}</option>)}</Select></Field>
+      <Field label="新令牌的有效期" hint="到期后程序会收到 401，到期前记得换。"><Select value={days} disabled={full} onChange={(e) => setDays(Number(e.target.value))}>{VALIDITY.map(([d, text]) => <option key={d} value={d}>{text}</option>)}</Select></Field>
       {full && <Note status={WARN}>已经有 {MAX_TOKENS} 个在用，先吊销一个才能建新的。</Note>}
       <ModalFoot><Btn kind="ghost" onClick={onClose}>关闭</Btn><Btn kind="primary" need="user.manage" disabled={full} onClick={create}>新建令牌</Btn></ModalFoot>
     </Modal>

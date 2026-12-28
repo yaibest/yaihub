@@ -21,6 +21,7 @@ const CODES: Record<string, readonly [string, string]> = {
   invalid_api_key: ['密钥无效', '密钥写错了，或已经吊销。'],
   invalid_person: ['体验页的身份证明无效', '刷新页面重试。还不行时，核对控制面和网关所在机器的时间。'],
   expired_api_key: ['密钥已过期', '延长它的有效期，或换一个新的。'],
+  paused_api_key: ['密钥已暂停', '它的主人停用了、离开了项目，或太久没有登录。调用方收到的错误信息里写了怎么恢复。'],
   invalid_token: ['短期令牌无效', '令牌写错了，或签发它的密钥已经吊销。'],
   expired_token: ['短期令牌已过期', '重新换取一个。'],
   api_key_required: ['要用密钥，不能用短期令牌', '用 API 密钥换取短期令牌。'],

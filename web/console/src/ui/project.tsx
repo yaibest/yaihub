@@ -63,13 +63,13 @@ export function useDefaultProject(need?: Permission): string {
 }
 
 /** 项目在创建时定下，之后只能由管理员移动。 */
-export function ProjectField({ value, onChange, fixed, need }: { value: string; onChange: (name: string) => void; fixed?: boolean; need?: Permission }) {
+export function ProjectField({ value, onChange, fixed, need, hint = fixed ? '要换项目，请由管理员在“项目”页里移动。' : undefined }: { value: string; onChange: (name: string) => void; fixed?: boolean; need?: Permission; hint?: string }) {
   const { projects: all, many } = useProjectScope()
   const user = useUser()
   const projects = all.filter((p) => !need || can(user, need, p.name))
   if (!many) return null
   return (
-    <Field label="项目" hint={fixed ? '要换项目，请由管理员在“项目”页里移动。' : undefined}>
+    <Field label="项目" hint={hint}>
       <Select value={value} disabled={fixed} onChange={(e) => onChange(e.target.value)}>
         {!projects.some((p) => p.name === value) && <option>{value}</option>}
         {projects.map((p) => <option key={p.name}>{p.name}</option>)}

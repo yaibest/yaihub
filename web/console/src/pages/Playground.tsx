@@ -32,7 +32,6 @@ export function PlaygroundPage({ initial }: { initial?: string }) {
 
 function Playground({ services, initial }: { services: readonly Service[]; initial?: string }) {
   const canDeploy = useCan('deployment.write')
-  const canKeys = useCan('key.read')
   const [mode, setMode] = useState<Mode>(() => modeOf(services.find((s) => s.name === initial)))
   const [chosen, setChosen] = useState(initial)
   const [input, setInput] = useState<SnippetInput>()
@@ -63,7 +62,7 @@ function Playground({ services, initial }: { services: readonly Service[]; initi
         {service && (
           <Panel title="同样的请求，用代码调用" actions={<Segmented label="语言" value={language} options={[['curl', 'curl'], ['python', 'Python']]} onChange={setLanguage} />}>
             <Code text={(language === 'curl' ? curlFor : pythonFor)(gateway, service.name, service.kind, input ?? { image: service.vision })} />
-            <p className="hint">把 YAIHUB_KEY 换成你的 {canKeys ? <a href={href('keys')}>API 密钥</a> : 'API 密钥，没有就找项目管理员要'}。</p>
+            <p className="hint">把 YAIHUB_KEY 换成你的 API 密钥，没有就到<a href={href('my-keys')}>我的密钥</a>里建一把。</p>
           </Panel>
         )}
       </div>

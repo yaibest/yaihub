@@ -264,12 +264,13 @@ func (s *Server) oneVoice(ctx context.Context, name string) (api.Voice, error) {
 	type use struct {
 		Key      string    `db:"key_id"`
 		Name     string    `db:"key_name"`
+		Person   string    `db:"person"`
 		Requests int64     `db:"requests"`
 		Last     time.Time `db:"last_used_at"`
 	}
-	us, err := store.Many[use](ctx, s.db, `SELECT u.key_id, coalesce(k.name,'') AS key_name, u.requests, u.last_used_at FROM voice_usage u LEFT JOIN api_keys k ON k.id=u.key_id WHERE u.voice_id=$1 ORDER BY u.last_used_at DESC LIMIT 1000`, v.ID)
+	us, err := store.Many[use](ctx, s.db, `SELECT u.key_id, coalesce(k.name,'') AS key_name, coalesce(k.person,'') AS person, u.requests, u.last_used_at FROM voice_usage u LEFT JOIN api_keys k ON k.id=u.key_id WHERE u.voice_id=$1 ORDER BY u.last_used_at DESC LIMIT 1000`, v.ID)
 	for _, u := range us {
-		title, person := keyTitle(u.Key, u.Name)
+		title, person := keyTitle(u.Key, u.Name, u.Person)
 		if person != "" {
 			title += "（" + person + "）"
 		}

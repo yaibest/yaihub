@@ -47,6 +47,7 @@ const NAV: NavGroup[] = [
     items: [
       { page: 'playground', text: '体验' },
       { page: 'voices', text: '音色', need: 'platform.read' },
+      { page: 'my-keys', text: '我的密钥' },
       { page: 'keys', text: 'API 密钥', need: 'key.read' },
       { page: 'usage', text: '用量' },
       { page: 'requests', text: '请求记录' },
@@ -70,8 +71,8 @@ export const navFor = (user: User): NavGroup[] =>
     .map((g) => ({ ...g, items: g.items?.filter((i) => !i.need || can(user, i.need)) }))
     .filter((g) => g.page || g.items?.length)
 
-/** 地址里的页面对这个人是哪一页。使用者没有总览，进来先看能用哪些服务。 */
-export const pageFor = (user: User, asked: string): string => (asked === 'overview' && !can(user, 'platform.read') ? 'services' : asked)
+/** 地址里的页面对这个人是哪一页。使用者没有总览，进来先看自己的密钥。 */
+export const pageFor = (user: User, asked: string): string => (asked === 'overview' && !can(user, 'platform.read') ? 'my-keys' : asked)
 
 /** 打开一个页面需要的权限；链接可能是别人发来的，菜单里没有也会打开。 */
 export function pageNeed(page: string): Permission | undefined {

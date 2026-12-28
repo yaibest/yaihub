@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -45,6 +46,8 @@ type user struct {
 	Admins    []string       `db:"admin_projects"` // 其中他是项目管理员的
 	Suspended []string       `db:"suspended"`      // 其中停用了他的
 
+	Lost string `db:"lost_reason"` // 和 LDAP 核对时，为什么不能再用了
+
 	Description string `db:"description"` // 下面两项只有服务账号用
 	AllProjects bool   `db:"all_projects"`
 }
@@ -65,6 +68,23 @@ func (u *user) settle() *user {
 // manages 判断他能不能管一个项目的成员和密钥。
 func (u *user) manages(project string) bool {
 	return u.Role == api.RoleAdmin || slices.Contains(u.Admins, project)
+}
+
+// paused 说明他的个人密钥为什么都暂停了。停用的不用说，状态里已经写着。
+func (u *user) paused(idle int) string {
+	last := u.CreatedAt
+	if u.LastLogin != nil {
+		last = *u.LastLogin
+	}
+	switch {
+	case u.Disabled || u.Source == api.UserService:
+		return ""
+	case u.Lost != "":
+		return u.Lost
+	case time.Since(last) > time.Duration(idle)*24*time.Hour:
+		return fmt.Sprintf("超过 %d 天没有登录", idle)
+	}
+	return ""
 }
 
 func (u *user) view() api.User {
@@ -292,8 +312,10 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) ListUsers(w http.ResponseWriter, r *http.Request) {
 	us, err := store.Many[user](r.Context(), s.db, userQuery+` WHERE u.source<>'service' ORDER BY u.name`)
 	out := make([]api.User, len(us))
+	idle := s.idle()
 	for i := range us {
 		out[i] = us[i].view()
+		out[i].Paused = us[i].paused(idle)
 	}
 	reply(w, r, http.StatusOK, out, err)
 }
@@ -439,10 +461,10 @@ func (s *Server) UpdateUser(w http.ResponseWriter, r *http.Request, name string)
 	reply(w, r, http.StatusOK, out, err)
 }
 
-// DeleteUser 删除用户。
+// DeleteUser 删除用户，他的个人密钥永久吊销，用量记录保留。
 func (s *Server) DeleteUser(w http.ResponseWriter, r *http.Request, name string) {
 	auditOf(r.Context()).object = "user/" + name
-	noContent(w, r, s.locked(r.Context(), func(tx pgx.Tx) error {
+	err := s.locked(r.Context(), func(tx pgx.Tx) error {
 		tag, err := tx.Exec(r.Context(), `DELETE FROM users WHERE name=$1 AND source<>'service'`, name)
 		if err != nil {
 			return err
@@ -450,6 +472,16 @@ func (s *Server) DeleteUser(w http.ResponseWriter, r *http.Request, name string)
 		if tag.RowsAffected() == 0 {
 			return notFound("用户", name)
 		}
+		if tag, err = tx.Exec(r.Context(), `UPDATE api_keys SET revoked=true, version=version+1 WHERE person=$1 AND NOT revoked`, name); err != nil {
+			return err
+		}
+		if n := tag.RowsAffected(); n > 0 {
+			auditOf(r.Context()).detail = fmt.Sprintf("吊销了他的 %d 把个人密钥", n)
+		}
 		return keepAdmin(r.Context(), tx)
-	}))
+	})
+	if err == nil {
+		s.wake()
+	}
+	noContent(w, r, err)
 }

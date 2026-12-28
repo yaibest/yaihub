@@ -2,11 +2,14 @@
 // 设置：用 OIDC 或 LDAP 登录，用户组到角色和项目的映射。
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
+import { api } from '../api/client.ts'
 import { useProjects, useSecrets } from '../api/hooks.ts'
-import type { GroupRule, Identity, Role } from '../api/types.ts'
+import { useQuery } from '../api/query.ts'
+import type { DirectoryCheck, GroupRule, Identity, Role } from '../api/types.ts'
 import { ROLE_LABEL, useCan } from '../lib/permissions.ts'
 import { compact } from '../lib/text.ts'
-import { Btn, Code, Empty, Note } from '../ui/basic.tsx'
+import { Ago, Btn, Code, Empty, Load, Note } from '../ui/basic.tsx'
+import { act, confirmDialog } from '../ui/dialog.tsx'
 import { Check, Field, FieldGroup, Input, Select } from '../ui/form.tsx'
 import { SecretSelect } from '../ui/EnvSettingsForm.tsx'
 import { WARN } from '../ui/status.tsx'
@@ -14,6 +17,36 @@ import { FormPage, FormSection } from '../ui/form-page.tsx'
 import { saveSettings, TestButton, type TabProps } from './settingsTab.tsx'
 
 const ROLES: Role[] = ['user', 'viewer', 'operator', 'admin']
+
+/** 和 LDAP 核对账号的结果。要停掉的人太多时，在这里确认。 */
+function DirectoryStatus() {
+  const query = useQuery('directory-check', () => api('get', '/auth/ldap/check'), 60_000)
+  const run = (confirm: string[] = []) => act(() => api('post', '/auth/ldap/check', { body: { confirm } }), confirm.length ? '已停掉' : '核对完了')
+  const stop = async (held: DirectoryCheck['held']) => {
+    const ok = await confirmDialog({ title: `停掉这 ${held.length} 个人的密钥？`, body: <p>他们的个人密钥马上不能用，已登录的也会退出。账号在 LDAP 里恢复后，下次核对会自动接着能用。</p>, confirm: '停掉', danger: true })
+    if (ok) await run(held.map((h) => h.user))
+  }
+  return (
+    <FieldGroup label="和 LDAP 核对账号">
+      <p className="hint">每 12 小时核对一遍：查不到的、停用的、换了用户组的，都会跟着改。连不上 LDAP 时保持原样。</p>
+      <Load query={query}>
+        {(d) => (
+          <>
+            <div className="row mt"><Btn need="settings.write" onClick={() => run()}>马上核对</Btn><span className="small muted">{d.checkedAt ? <>上次：<Ago at={d.checkedAt} />{!d.problem && !d.held.length && `，核对了 ${d.checked} 个人，改了 ${d.changed} 个`}</> : '还没有核对过'}</span></div>
+            {d.problem && <Note status={WARN}>没有核对成，什么都没有改：{d.problem}</Note>}
+            {d.held.length > 0 && (
+              <>
+                <Note status={WARN}>有 {d.held.length} 个人的密钥要停掉，太多了，先没有动。多半是上面的查找条件改错了：改好以后再核对一次。确实都走了，就确认停掉。</Note>
+                <div className="inset max-h-72 overflow-y-auto">{d.held.map((h) => <div className="item" key={h.user}><b>{h.user}</b><span className="small muted">{h.reason}</span></div>)}</div>
+                <div className="row mt"><Btn kind="danger" need="settings.write" onClick={() => stop(d.held)}>确认停掉这 {d.held.length} 个人</Btn></div>
+              </>
+            )}
+          </>
+        )}
+      </Load>
+    </FieldGroup>
+  )
+}
 
 export function IdentityTab({ current, reload }: TabProps) {
   const [base] = useState(current)
@@ -26,6 +59,7 @@ export function IdentityTab({ current, reload }: TabProps) {
   const [rules, setRules] = useState<GroupRule[]>(base.identity?.groupRules ?? [])
   const [defaultRole, setDefaultRole] = useState(base.identity?.defaultRole ?? '')
   const [defaultProjects, setDefaultProjects] = useState<string[]>(base.identity?.defaultProjects ?? [])
+  const [idle, setIdle] = useState(String(base.identity?.idleDays || ''))
   const [who, setWho] = useState('')
   const next: Identity = compact<Identity>({
     oidc: oidc.issuer.trim() || oidc.clientId.trim() ? { ...oidc, scopes: scopes.split(/\s+/).filter(Boolean) } : undefined,
@@ -33,6 +67,7 @@ export function IdentityTab({ current, reload }: TabProps) {
     groupRules: rules,
     defaultRole,
     defaultProjects: defaultRole ? defaultProjects : [],
+    idleDays: Number(idle) || undefined,
   })
   // 和打开时的内容比较，不受字段顺序影响
   const [opened] = useState(() => JSON.stringify(next))
@@ -51,7 +86,9 @@ export function IdentityTab({ current, reload }: TabProps) {
       ? '启用 LDAP 要填地址和搜索起点。'
       : rules.some((r) => !r.group.trim())
         ? '用户组不能为空。'
-        : undefined
+        : idle && !(Number.isInteger(Number(idle)) && Number(idle) >= 1 && Number(idle) <= 365)
+          ? '多少天没登录要填 1–365 的整数。'
+          : undefined
   return (
     <FormPage dirty={dirty} problem={bad} need="settings.write" onSave={() => saveSettings(base, { identity: next }, reload)} onReset={reload}>
       <FormSection title="单点登录（OIDC）" note="跳转到公司的登录页，登录后回来。用授权码加 PKCE。">
@@ -114,6 +151,10 @@ export function IdentityTab({ current, reload }: TabProps) {
         <p className="hint">在用户组里移除一个人后，已登录的会话最多还能用 24 小时；要立刻生效，请在“用户与角色”里停用。</p>
         {enabled && rules.length === 0 && defaultRole === '' && <Note status={WARN}>没有映射，也不允许默认登录，所以企业账号都登录不了。</Note>}
         <Note>本地管理员账号始终可以登录，单点登录或 LDAP 出问题时用它进来修。</Note>
+      </FormSection>
+      <FormSection title="人走了以后" note="在平台里停用、移出项目，个人密钥几秒内就停。下面管的是平台自己不知道的情况。">
+        <Field label="多少天没有登录，就暂停他的个人密钥" className="w-72" hint="登录一次马上恢复。单点登录查不到对方的账号还在不在，只能靠这一条。"><Input type="number" min={1} max={365} disabled={!allowed} placeholder="30" value={idle} onChange={(e) => setIdle(e.target.value)} /></Field>
+        {base.identity?.ldap?.enabled && <DirectoryStatus />}
       </FormSection>
     </FormPage>
   )

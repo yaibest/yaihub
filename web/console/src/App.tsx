@@ -17,6 +17,7 @@ import { EnginesPage } from './pages/Engines.tsx'
 import { HubPage } from './pages/Hub.tsx'
 import { KeysPage } from './pages/Keys.tsx'
 import { LoginPage, PasswordPage } from './pages/Login.tsx'
+import { MyKeysPage } from './pages/MyKeys.tsx'
 import { ModelPage, ModelsPage } from './pages/Models.tsx'
 import { NodePage } from './pages/Node.tsx'
 import { NodesPage } from './pages/Nodes.tsx'
@@ -44,7 +45,8 @@ export function Page() {
   const page = pageFor(user, asked)
   const need = pageNeed(page)
   if (need && !can(user, need)) return <PageHead title="没有权限" sub={`看这一页${needText(need)}。`} />
-  if (user.role === 'user' && !user.projects?.length && ['services', 'playground'].includes(page)) return <NoProject />
+  const lonely = user.role !== 'admin' && !user.projects?.length
+  if (lonely && (page === 'my-keys' || (user.role === 'user' && ['services', 'playground'].includes(page)))) return <NoProject />
   switch (page) {
     case 'overview':
       return <OverviewPage />
@@ -68,6 +70,8 @@ export function Page() {
       return <EnginesPage engine={name} version={args[1]} />
     case 'playground':
       return <PlaygroundPage initial={query.get('service') ?? undefined} />
+    case 'my-keys':
+      return <MyKeysPage />
     case 'keys':
       return <KeysPage />
     case 'voices':

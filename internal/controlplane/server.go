@@ -104,8 +104,9 @@ type Server struct {
 	hub           *http.Client
 	voices        objstore.Store
 
-	settingsMu sync.RWMutex
-	settings   api.GlobalSettings
+	settingsMu  sync.RWMutex
+	directoryMu sync.Mutex // 同时只核对一遍 LDAP
+	settings    api.GlobalSettings
 
 	// blocked 是最近一次调和得到的“滚动更新为什么停着”。
 	blockedMu sync.RWMutex
@@ -328,7 +329,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tc *tls.Config) err
 		BaseContext: func(net.Listener) context.Context { return ctx }, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug)}
 	var wg sync.WaitGroup
 	// 调和、清理、告警、指标都由主实例做。
-	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.catalogLoop, s.watchSnapshots}
+	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.directoryLoop, s.catalogLoop, s.watchSnapshots}
 	wg.Go(func() { s.leaderLoop(ctx, jobs) })
 	if m := s.listenMetrics(ctx); m != nil {
 		wg.Go(func() {
