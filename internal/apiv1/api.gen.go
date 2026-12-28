@@ -525,6 +525,45 @@ func (e EngineVersionSpecMultiNodeServeFrom) Valid() bool {
 	}
 }
 
+// Defines values for ExternalFormat.
+const (
+	ExternalAnthropic ExternalFormat = "anthropic"
+	ExternalOpenAI    ExternalFormat = "openai"
+)
+
+// Valid indicates whether the value is a known member of the ExternalFormat enum.
+func (e ExternalFormat) Valid() bool {
+	switch e {
+	case ExternalAnthropic:
+		return true
+	case ExternalOpenAI:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExternalState.
+const (
+	ExternalAvailable ExternalState = "available"
+	ExternalExhausted ExternalState = "exhausted"
+	ExternalFailing   ExternalState = "failing"
+)
+
+// Valid indicates whether the value is a known member of the ExternalState enum.
+func (e ExternalState) Valid() bool {
+	switch e {
+	case ExternalAvailable:
+		return true
+	case ExternalExhausted:
+		return true
+	case ExternalFailing:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HubFitState.
 const (
 	FitCard    HubFitState = "card"
@@ -2557,6 +2596,71 @@ type Event struct {
 	Time    time.Time `json:"time"`
 }
 
+// ExternalFormat 对方的接口格式。只透传，不转换：openai 能用对话、补全、向量和 Responses，anthropic 能用 Messages
+type ExternalFormat string
+
+// ExternalLimit 一个月最多用多少，用完就停；0 表示不限
+type ExternalLimit struct {
+	// Cost 成本，货币见设置里的 currency
+	Cost     float64 `json:"cost,omitempty,omitzero"`
+	Requests int64   `json:"requests,omitempty,omitzero"`
+
+	// Tokens 输入加输出
+	Tokens int64 `json:"tokens,omitempty,omitzero"`
+}
+
+// ExternalProvider defines model for ExternalProvider.
+type ExternalProvider struct {
+	CreatedAt time.Time `json:"createdAt,omitempty,omitzero"`
+	Name      string    `json:"name"`
+
+	// Services 用着它的服务
+	Services []string             `json:"services"`
+	Spec     ExternalProviderSpec `json:"spec"`
+
+	// State 没发现问题、这个月的上限用完了、最近一次请求失败了。平台不主动探测
+	State     ExternalState `json:"state"`
+	UpdatedAt time.Time     `json:"updatedAt,omitempty,omitzero"`
+
+	// Used 这个周期里已经用了多少
+	Used    QuotaUsed `json:"used"`
+	Version int64     `json:"version"`
+}
+
+// ExternalProviderInput defines model for ExternalProviderInput.
+type ExternalProviderInput struct {
+	Name    string               `json:"name"`
+	Spec    ExternalProviderSpec `json:"spec"`
+	Version int64                `json:"version,omitempty,omitzero"`
+}
+
+// ExternalProviderSpec defines model for ExternalProviderSpec.
+type ExternalProviderSpec struct {
+	// BaseUrl https 开头的接口地址，例如 https://dashscope.aliyuncs.com/compatible-mode/v1
+	BaseUrl string `json:"baseUrl"`
+
+	// Format 对方的接口格式。只透传，不转换：openai 能用对话、补全、向量和 Responses，anthropic 能用 Messages
+	Format ExternalFormat `json:"format"`
+
+	// Models 只能用这些模型
+	Models []string `json:"models"`
+
+	// MonthlyLimit 一个月最多用多少，用完就停；0 表示不限
+	MonthlyLimit ExternalLimit `json:"monthlyLimit,omitempty,omitzero"`
+
+	// Prices 模型 → 单价。没写的用服务的单价
+	Prices map[string]ServicePrice `json:"prices,omitempty,omitzero"`
+
+	// Projects 放行的项目。服务和密钥所在的项目都放行了，请求才会发出去
+	Projects []string `json:"projects,omitempty,omitzero"`
+
+	// Secret 凭据的名字，类型是 token 或 opaque
+	Secret string `json:"secret"`
+}
+
+// ExternalState 没发现问题、这个月的上限用完了、最近一次请求失败了。平台不主动探测
+type ExternalState string
+
 // Extras defines model for Extras.
 type Extras struct {
 	Apt      []string `json:"apt,omitempty,omitzero"`
@@ -3933,8 +4037,11 @@ type SelfService struct {
 type Service struct {
 	Balancing string    `json:"balancing,omitempty,omitzero"`
 	CreatedAt time.Time `json:"createdAt,omitempty,omitzero"`
-	Kind      string    `json:"kind,omitempty,omitzero"`
-	Name      string    `json:"name"`
+
+	// External 请求可能会发到公司外面的模型服务
+	External bool   `json:"external,omitempty,omitzero"`
+	Kind     string `json:"kind,omitempty,omitzero"`
+	Name     string `json:"name"`
 
 	// OverloadedSince 从什么时候开始因为忙不过来拒绝请求；现在没有拒绝时不返回
 	OverloadedSince *time.Time `json:"overloadedSince,omitzero"`
@@ -3998,11 +4105,20 @@ type ServiceAccountInput struct {
 	Role Role `json:"role"`
 }
 
-// ServiceFallback defines model for ServiceFallback.
+// ServiceFallback deployment 和 external 写一个
 type ServiceFallback struct {
 	// Adapter 部署里的 LoRA 适配器名
 	Adapter    string `json:"adapter,omitempty,omitzero"`
-	Deployment string `json:"deployment"`
+	Deployment string `json:"deployment,omitempty,omitzero"`
+
+	// External 外部来源的名字。请求会发到公司外面
+	External string `json:"external,omitempty,omitzero"`
+
+	// Model 用外部来源的哪个模型
+	Model string `json:"model,omitempty,omitzero"`
+
+	// OnOverload 自己的部署只是忙不过来时，也发给这个外部来源；默认不发
+	OnOverload bool `json:"onOverload,omitempty,omitzero"`
 }
 
 // ServiceInput defines model for ServiceInput.
@@ -4049,12 +4165,21 @@ type ServiceSpec struct {
 	Targets           []ServiceTarget `json:"targets"`
 }
 
-// ServiceTarget defines model for ServiceTarget.
+// ServiceTarget deployment 和 external 写一个
 type ServiceTarget struct {
 	// Adapter 部署里的 LoRA 适配器名
 	Adapter    string `json:"adapter,omitempty,omitzero"`
-	Deployment string `json:"deployment"`
-	Weight     int    `json:"weight"`
+	Deployment string `json:"deployment,omitempty,omitzero"`
+
+	// External 外部来源的名字。请求会发到公司外面
+	External string `json:"external,omitempty,omitzero"`
+
+	// Model 用外部来源的哪个模型
+	Model string `json:"model,omitempty,omitzero"`
+
+	// OnOverload 自己的部署只是忙不过来时，也发给这个外部来源；默认不发
+	OnOverload bool `json:"onOverload,omitempty,omitzero"`
+	Weight     int  `json:"weight"`
 }
 
 // ServiceToken defines model for ServiceToken.
@@ -4646,6 +4771,12 @@ type CreateEngineVersionJSONRequestBody = EngineVersionInput
 // UpdateEngineVersionJSONRequestBody defines body for UpdateEngineVersion for application/json ContentType.
 type UpdateEngineVersionJSONRequestBody = EngineVersionInput
 
+// CreateExternalProviderJSONRequestBody defines body for CreateExternalProvider for application/json ContentType.
+type CreateExternalProviderJSONRequestBody = ExternalProviderInput
+
+// UpdateExternalProviderJSONRequestBody defines body for UpdateExternalProvider for application/json ContentType.
+type UpdateExternalProviderJSONRequestBody = ExternalProviderInput
+
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody LoginJSONBody
 
@@ -4888,6 +5019,21 @@ type ServerInterface interface {
 	// ListEvents 事件；watch=true 时以 SSE 持续推送
 	// (GET /events)
 	ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams)
+	// ListExternalProviders 列出外部来源。不是管理员的，只列放行了自己项目的
+	// (GET /external-providers)
+	ListExternalProviders(w http.ResponseWriter, r *http.Request)
+	// CreateExternalProvider 新建外部来源。没有放行的项目，请求不会发出去
+	// (POST /external-providers)
+	CreateExternalProvider(w http.ResponseWriter, r *http.Request)
+	// DeleteExternalProvider 删除没有服务在用的外部来源
+	// (DELETE /external-providers/{name})
+	DeleteExternalProvider(w http.ResponseWriter, r *http.Request, name ObjectName)
+
+	// (GET /external-providers/{name})
+	GetExternalProvider(w http.ResponseWriter, r *http.Request, name ObjectName)
+	// UpdateExternalProvider 修改外部来源，马上生效
+	// (PUT /external-providers/{name})
+	UpdateExternalProvider(w http.ResponseWriter, r *http.Request, name ObjectName)
 	// ListGateways 连着的网关，和断开了但还替它留着限流和额度的网关
 	// (GET /gateways)
 	ListGateways(w http.ResponseWriter, r *http.Request)
@@ -6462,6 +6608,112 @@ func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListEvents(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListExternalProviders operation middleware
+func (siw *ServerInterfaceWrapper) ListExternalProviders(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListExternalProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateExternalProvider operation middleware
+func (siw *ServerInterfaceWrapper) CreateExternalProvider(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateExternalProvider(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteExternalProvider operation middleware
+func (siw *ServerInterfaceWrapper) DeleteExternalProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteExternalProvider(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetExternalProvider operation middleware
+func (siw *ServerInterfaceWrapper) GetExternalProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetExternalProvider(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateExternalProvider operation middleware
+func (siw *ServerInterfaceWrapper) UpdateExternalProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateExternalProvider(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8972,6 +9224,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/pools/{name}", wrapper.DeletePool)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/pools/{name}", wrapper.GetPool)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/pools/{name}", wrapper.UpdatePool)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/external-providers", wrapper.ListExternalProviders)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/external-providers", wrapper.CreateExternalProvider)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/external-providers/{name}", wrapper.DeleteExternalProvider)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/external-providers/{name}", wrapper.GetExternalProvider)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/external-providers/{name}", wrapper.UpdateExternalProvider)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/audit-logs", wrapper.ListAuditLogs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/overview", wrapper.GetOverview)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/node-tokens", wrapper.CreateNodeToken)

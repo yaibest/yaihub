@@ -51,7 +51,7 @@ func (p *Proxy) fallbacks() []*pb.FallbackUse {
 	for _, name := range slices.Sorted(maps.Keys(p.fallback.on)) {
 		u := p.fallback.on[name]
 		s := c.services[name]
-		if s == nil || len(s.Fallback) == 0 || p.bal.recovered(s.Targets, now.Sub(u.last), u.busy) {
+		if s == nil || len(s.Fallback) == 0 || p.bal.recovered(p.usable(c, s), now.Sub(u.last), u.busy) {
 			delete(p.fallback.on, name)
 			continue
 		}

@@ -15,6 +15,7 @@ import { curlFor, pythonFor, useGatewayUrl, withKey } from '../lib/snippets.ts'
 import { sumUsage } from '../lib/usage.ts'
 import { Ago, Btn, Callout, Code, Empty, LinkBtn, Load, MenuItem, Note, PageHead, Panel, RowMenu, Segmented } from '../ui/basic.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
+import { OUTSIDE, OutsideNote } from '../ui/external.tsx'
 import { Check, Choices, Field, Input, Select } from '../ui/form.tsx'
 import { Metric, Metrics } from '../ui/metric.tsx'
 import { useDefaultProject } from '../ui/project.tsx'
@@ -164,7 +165,7 @@ function Callable({ services }: { services: readonly Service[] }) {
     <Panel title="能调用的服务" note="选一个，旁边就是调用它的代码。" actions={<LinkBtn small icon={ExternalLink} to={`${href('playground')}?service=${encodeURIComponent(service.name)}`}>先在体验页试试</LinkBtn>}>
       <div className="grid gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
         <div className="max-h-56 overflow-y-auto p-0.5 lg:max-h-96">
-          <Choices label="服务" value={service.name} onChange={setChosen} options={services.map((s) => ({ value: s.name, title: s.name, text: [kindLabel(s.kind), s.vision && '能看图', s.state !== 'available' && SERVICE_STATUS[s.state].text].filter(Boolean).join('，') }))} />
+          <Choices label="服务" value={service.name} onChange={setChosen} options={services.map((s) => ({ value: s.name, title: s.name, text: [kindLabel(s.kind), s.vision && '能看图', s.external && OUTSIDE, s.state !== 'available' && SERVICE_STATUS[s.state].text].filter(Boolean).join('，') }))} />
         </div>
         <CallCode service={service} />
       </div>
@@ -181,6 +182,7 @@ function CallCode({ service, secret }: { service: Service; secret?: string }) {
   const code = (language === 'curl' ? curlFor : pythonFor)(gateway, service.name, service.kind, { image: false })
   return (
     <div className="min-w-0">
+      <OutsideNote service={service} />
       <Segmented label="语言" value={language} options={[['curl', 'curl'], ['python', 'Python']]} onChange={setLanguage} />
       <div className="mt"><Code text={secret ? withKey(code, secret) : code} /></div>
       <p className="hint">{secret ? '代码里已经填好这把密钥，复制到终端就能跑。' : '把 YAIHUB_KEY 换成你的密钥。'}网关用内部 CA 签发的证书时，要先信任这份 CA。</p>

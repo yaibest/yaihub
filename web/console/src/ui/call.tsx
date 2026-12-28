@@ -6,6 +6,7 @@ import type { HandledBy } from '../api/playground.ts'
 import { readImage } from '../lib/image.ts'
 import { useCan } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
+import { externalOf, targetHref, targetText } from '../lib/targets.ts'
 import { Btn, Note } from './basic.tsx'
 import { errorText } from './dialog.tsx'
 import { BAD } from './status.tsx'
@@ -15,7 +16,7 @@ export function By({ service, by, children }: { service: string; by: HandledBy; 
   return (
     <p className="hint" data-testid="handled-by">
       {children}
-      {!platform ? null : by.replica || by.deployment ? <> · 由 {service} → {by.deployment ? <a href={href('deployments', by.deployment)}>{by.deployment}</a> : '未知部署'} 的副本 {by.replica ?? '未知'} 处理</> : ' · 响应里没有说明由哪个副本处理'}
+      {!platform ? null : externalOf(by.deployment) !== undefined ? <> · 由 {service} → <a href={targetHref(by.deployment ?? '')}>{targetText(by.deployment ?? '')}</a> 处理，内容发到了公司外面</> : by.replica || by.deployment ? <> · 由 {service} → {by.deployment ? <a href={href('deployments', by.deployment)}>{by.deployment}</a> : '未知部署'} 的副本 {by.replica ?? '未知'} 处理</> : ' · 响应里没有说明由哪个副本处理'}
     </p>
   )
 }

@@ -23,6 +23,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/wire"
@@ -148,9 +150,13 @@ type config struct {
 	ordered  []*pb.GwService
 	fleet    fleet
 	projects map[string]*pb.GwProject
-	voices   map[string]*pb.GwVoice // 按小写的名字
-	keysByID map[string]*pb.GwKey
-	tokenKey []byte
+	// externals 是外部来源，按名字。
+	externals map[string]*pb.GwExternal
+	egress    *pb.GwEgress
+	outside   *http.Transport        // 连外部来源用的，egress 没变就一直用同一个
+	voices    map[string]*pb.GwVoice // 按小写的名字
+	keysByID  map[string]*pb.GwKey
+	tokenKey  []byte
 	// endUserKey 用来算最终用户的哈希。
 	endUserKey []byte
 	byLoad     map[string]bool // 要读引擎指标的部署
@@ -161,7 +167,7 @@ type config struct {
 
 func newConfig(s *pb.GatewaySnapshot) *config {
 	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, fleet: fleet{all: int64(max(1, s.GatewayCount))},
-		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, endUserKey: s.EndUserKey, byLoad: map[string]bool{}, media: s.MediaDomains,
+		projects: map[string]*pb.GwProject{}, externals: map[string]*pb.GwExternal{}, egress: s.Egress, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, endUserKey: s.EndUserKey, byLoad: map[string]bool{}, media: s.MediaDomains,
 		slowFirstToken: defaultSlowFirstToken, slowRequest: defaultSlowRequest}
 	c.fleet.away = max(0, min(int64(s.GatewaysAway), c.fleet.all-1))
 	if s.SlowFirstTokenMs > 0 {
@@ -184,6 +190,9 @@ func newConfig(s *pb.GatewaySnapshot) *config {
 	for _, x := range s.Projects {
 		c.projects[x.Name] = x
 	}
+	for _, x := range s.Externals {
+		c.externals[x.Name] = x
+	}
 	for _, x := range s.Voices {
 		c.voices[strings.ToLower(x.Name)] = x
 	}
@@ -195,6 +204,7 @@ type Proxy struct {
 	cfg       atomic.Pointer[config]
 	bal       *balancer
 	transport *http.Transport
+	dialer    *net.Dialer
 	spoolDir  string
 	record    func(*pb.RequestRecord)
 	log       func(*pb.RequestLog) // 接收失败的和慢的请求，可以为空
@@ -225,20 +235,30 @@ func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
 		// 引擎的 HTTP 服务默认 5 秒关闭空闲连接，这里要更短，避免请求正好写进对方刚关掉的连接。
 		IdleConnTimeout: 4 * time.Second,
 	}
+	p.dialer = d
 	p.voices = newVoiceBook(p.transport)
 	p.bal.limits, p.limits.relaxed = p.limits, p.bal.recheck
-	p.cfg.Store(newConfig(&pb.GatewaySnapshot{}))
+	c := newConfig(&pb.GatewaySnapshot{})
+	c.outside = newExternalTransport(d, nil)
+	p.cfg.Store(c)
 	return p
 }
 
 // Apply 换上新的快照。
 func (p *Proxy) Apply(s *pb.GatewaySnapshot) {
 	c, deployments := newConfig(s), map[string]bool{}
-	p.bal.update(s.Deployments, c.fleet)
+	all := slices.Concat(s.Deployments, externalDeployments(s.Externals))
+	p.bal.update(all, c.fleet)
 	p.sessions.update(s.Deployments)
 	p.quotas.setUnits(s.TimeZone, s.Currency)
-	for _, d := range s.Deployments {
+	for _, d := range all {
 		deployments[d.Name] = true
+	}
+	if old := p.cfg.Load(); proto.Equal(old.egress, s.Egress) {
+		c.outside = old.outside
+	} else {
+		c.outside = newExternalTransport(p.dialer, s.Egress)
+		defer old.outside.CloseIdleConnections()
 	}
 	p.cfg.Store(c)
 	p.meters.keep(c, deployments)
@@ -511,6 +531,8 @@ type exchange struct {
 	service  string
 	targets  []target
 	fallback []target      // 备用目标，按顺序
+	barred   []*apiError   // 有的外部来源为什么不能用
+	special  bool          // 不能用是因为调用方或这个接口，别的请求还能用
 	tier     int           // 现在用的是第几个备用目标，0 是还在用 targets
 	tries    int           // 在这一层试过几个副本
 	busy     bool          // 用备用目标是因为接不下，不是坏了
@@ -623,7 +645,7 @@ func (x *exchange) prepare(pl *payload) *apiError {
 // readBody 读完请求体。读完之后才能及时发现调用方断开。
 func (x *exchange) readBody() (*payload, *apiError) {
 	if x.r.Method == http.MethodGet {
-		return &payload{model: x.r.URL.Query().Get("model"), close: func() {}, open: func(names) (io.Reader, int64) { return http.NoBody, 0 }}, nil
+		return &payload{model: x.r.URL.Query().Get("model"), close: func() {}, outside: noOutside, open: func(names) (io.Reader, int64) { return http.NoBody, 0 }}, nil
 	}
 	rc := http.NewResponseController(x.w)
 	_ = rc.SetReadDeadline(time.Now().Add(readBodyTimeout))
@@ -689,11 +711,12 @@ func (x *exchange) route(service string) *apiError {
 		return x.unknownService(service)
 	}
 	x.service = service
-	for _, t := range s.Targets {
-		x.targets = append(x.targets, target{t.Deployment, t.Weight, t.Adapter})
+	x.targets, x.fallback = x.admit(s, s.Targets), x.admit(s, s.Fallback)
+	for i := range x.fallback {
+		x.fallback[i].weight = 1
 	}
-	for _, t := range s.Fallback {
-		x.fallback = append(x.fallback, target{t.Deployment, 1, t.Adapter})
+	if len(x.targets)+len(x.fallback) == 0 && len(x.barred) > 0 {
+		return x.barred[0]
 	}
 	x.byLoad = s.Routing == routingLeastLoad
 	if s.StreamIdleMs > 0 {
@@ -787,7 +810,9 @@ func (x *exchange) pick(ctx context.Context, tried map[string]bool, estimate int
 			c.targets = x.fallback[x.tier-1 : x.tier]
 		}
 		failed := errNoReplica
-		if x.tries <= maxRetries {
+		if x.tier > 0 && !c.sticky && c.targets[0].external && x.busy && !c.targets[0].overload {
+			failed = errBusy // 自己的部署只是忙不过来，没写明就不去外部
+		} else if x.tries <= maxRetries {
 			var l *lease
 			if l, failed = x.acquire(ctx, c); failed == nil {
 				return l, nil
@@ -820,7 +845,11 @@ func (x *exchange) pick(ctx context.Context, tried map[string]bool, estimate int
 	case x.sticky != "" && !x.serves(x.sticky):
 		return nil, previousNotFound()
 	}
-	return nil, unavailable("no_available_replica", "%s 暂时没有可用的副本。请稍后重试，或在控制台查看部署状态", what)
+	e := unavailable("no_available_replica", "%s 暂时没有可用的副本。请稍后重试，或在控制台查看部署状态", what)
+	if len(x.barred) > 0 {
+		e.text += "。另外，" + x.barred[0].text
+	}
+	return nil, e
 }
 
 func sessionsFull(what string) *apiError {
@@ -831,7 +860,7 @@ func sessionsFull(what string) *apiError {
 // answered 表示副本接住了请求：恢复它，用的是备用目标时记一笔。
 func (x *exchange) answered(l *lease) {
 	l.ok()
-	if x.tier > 0 {
+	if x.tier > 0 && !x.special {
 		x.p.fallback.use(x.service, l.deployment, x.busy, x.p.now())
 	}
 }
@@ -909,7 +938,28 @@ func (d *watchdog) hold(more time.Duration) {
 	}
 }
 
-// send 向副本发一次请求。sent 为假表示连接没有建立，请求确定没有被处理。
+// request 生成转发的请求，并选好用哪个连接池。
+func (x *exchange) request(ctx context.Context, l *lease, pl *payload) (*http.Transport, *http.Request, error) {
+	if e := x.outside(); e != nil {
+		req, err := x.externalRequest(ctx, e, l, pl)
+		return x.cfg.outside, req, err
+	}
+	to := names{model: l.model, previous: x.previous}
+	if x.voice != nil {
+		to.voice = engineVoice(x.voice.Id)
+	}
+	body, size := pl.open(to)
+	u := url.URL{Scheme: "http", Host: l.addr, Path: x.r.URL.Path, RawQuery: x.query(l.model)}
+	req, err := http.NewRequestWithContext(ctx, x.r.Method, u.String(), body)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.ContentLength = size
+	req.Header = outHeader(x.r.Header, l)
+	return x.p.transport, req, nil
+}
+
+// send 向副本或外部来源发一次请求。sent 为假表示连接没有建立，请求确定没有被处理。
 func (x *exchange) send(ctx context.Context, l *lease, pl *payload) (resp *http.Response, sent bool, err error) {
 	var connected atomic.Pointer[time.Time]
 	var settle *time.Timer
@@ -926,19 +976,11 @@ func (x *exchange) send(ctx context.Context, l *lease, pl *payload) (resp *http.
 			settle.Reset(probeSettle)
 		}
 	}})
-	to := names{model: l.model, previous: x.previous}
-	if x.voice != nil {
-		to.voice = engineVoice(x.voice.Id)
-	}
-	body, size := pl.open(to)
-	u := url.URL{Scheme: "http", Host: l.addr, Path: x.r.URL.Path, RawQuery: x.query(l.model)}
-	req, err := http.NewRequestWithContext(ctx, x.r.Method, u.String(), body)
+	transport, req, err := x.request(ctx, l, pl)
 	if err != nil {
 		return nil, false, err
 	}
-	req.ContentLength = size
-	req.Header = outHeader(x.r.Header, l)
-	resp, err = x.p.transport.RoundTrip(req)
+	resp, err = transport.RoundTrip(req)
 	at := connected.Load()
 	if at != nil {
 		x.sent = true
@@ -1018,21 +1060,34 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 			}
 			if sent {
 				// 可能已经开始生成，重试会重复，把错误交给调用方决定。
-				return x.reject(&apiError{status: http.StatusBadGateway, typ: "server_error", code: codeDisconnected, text: "副本在返回结果前断开了连接，请求可能已部分执行，网关没有自动重试。可以重新发送；反复出现时请在控制台查看副本日志"}), tokens{}
+				return x.reject(&apiError{status: http.StatusBadGateway, typ: "server_error", code: codeDisconnected, text: x.handler() + "在返回结果前断开了连接，请求可能已部分执行，网关没有自动重试。可以重新发送；" + x.advice()}), tokens{}
 			}
-			return x.reject(&apiError{status: http.StatusBadGateway, typ: "server_error", code: "replica_unreachable", retryAfter: "10", text: "连接不上副本。请稍后重试，或在控制台查看副本状态和节点的连通性检查"}), tokens{}
-		case resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusBadGateway:
+			text := "连接不上副本。请稍后重试，或在控制台查看副本状态和节点的连通性检查"
+			if x.outside() != nil {
+				text = "连接不上" + x.handler() + "。请稍后重试，或让管理员检查网关所在的机器能不能访问它"
+			}
+			return x.reject(&apiError{status: http.StatusBadGateway, typ: "server_error", code: "replica_unreachable", retryAfter: "10", text: text}), tokens{}
+		}
+		do := x.judge(resp)
+		if do.eject {
 			l.fail()
 			slog.Warn("副本返回错误，已暂时摘除", "request", x.id, "deployment", l.deployment, "replica", l.index, "status", resp.StatusCode)
-			if resp.StatusCode == http.StatusServiceUnavailable {
-				if n := x.again(ctx, tried, pl.estimate); n != nil {
-					_ = resp.Body.Close()
-					l.release()
-					l = n
-					continue
-				}
+		}
+		if do.next {
+			if n := x.again(ctx, tried, pl.estimate); n != nil {
+				_ = resp.Body.Close()
+				l.release()
+				l = n
+				continue
 			}
-		default:
+		}
+		switch {
+		case do.own != nil:
+			_ = resp.Body.Close()
+			return x.reject(do.own), tokens{}
+		case do.next && !do.eject:
+			l.ok() // 它是好的，只是不接这个请求
+		case !do.eject:
 			x.answered(l)
 		}
 		tk, err := x.relay(resp, pl, dog)
@@ -1066,7 +1121,7 @@ func (x *exchange) reject(e *apiError) int {
 
 func timeoutError(cause error, x *exchange) *apiError {
 	if errors.Is(cause, errIdle) {
-		return &apiError{status: http.StatusGatewayTimeout, typ: "server_error", code: "stream_idle_timeout", text: fmt.Sprintf("副本 %s 没有新内容，已断开。请重试；确实需要更久时，在服务里调大 streamIdleTimeout", x.idle)}
+		return &apiError{status: http.StatusGatewayTimeout, typ: "server_error", code: "stream_idle_timeout", text: fmt.Sprintf("%s %s 没有新内容，已断开。请重试；确实需要更久时，在服务里调大 streamIdleTimeout", x.handler(), x.idle)}
 	}
 	return &apiError{status: http.StatusGatewayTimeout, typ: "server_error", code: "request_timeout", text: fmt.Sprintf("请求超过 %s 仍未完成，已断开。请改用流式请求，或在服务里调大 requestTimeout", x.total)}
 }
@@ -1086,7 +1141,7 @@ func (x *exchange) broken(err error, resp *http.Response) int {
 		x.code = codeClientClosed
 		return statusClientClosed
 	}
-	e := &apiError{status: http.StatusBadGateway, typ: "server_error", code: codeDisconnected, text: "副本在返回过程中断开，内容不完整。请重试，或在控制台查看副本日志"}
+	e := &apiError{status: http.StatusBadGateway, typ: "server_error", code: codeDisconnected, text: x.handler() + "在返回过程中断开，内容不完整。请重试；" + x.advice()}
 	if errors.Is(err, errIdle) || errors.Is(err, errTotal) {
 		e = timeoutError(err, x)
 	}
@@ -1110,7 +1165,9 @@ var buffers = sync.Pool{New: func() any { b := make([]byte, 16<<10); return &b }
 func (x *exchange) relay(resp *http.Response, pl *payload, dog *watchdog) (tokens, error) {
 	h := x.w.Header()
 	for k, vs := range resp.Header {
-		h[k] = vs
+		if x.outside() == nil || slices.Contains(externalHeaders, k) {
+			h[k] = vs
+		}
 	}
 	for _, f := range resp.Header.Values("Connection") {
 		for n := range strings.SplitSeq(f, ",") {
@@ -1251,7 +1308,7 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 		rec.TtftMs = ms(x.firstByte.Sub(x.start))
 	}
 	if x.lease != nil {
-		rec.Deployment, rec.ReplicaId = x.lease.deployment, x.lease.replicaID
+		rec.Deployment, rec.ReplicaId = x.lease.deployment, x.lease.recorded()
 	}
 	if x.voice != nil {
 		rec.Voice = x.voice.Id
@@ -1264,7 +1321,12 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 	}
 }
 
-// price 是请求开始时这个服务的单价，没有填时为空。
-func (x *exchange) price() *pb.GwPrice { return x.cfg.services[x.service].GetPrice() }
+// price 是请求开始时的单价，没有填时为空。由外部来源处理、那边又单独填了单价的，用那边的。
+func (x *exchange) price() *pb.GwPrice {
+	if p := x.outside().GetPrices(); p != nil && p[x.lease.model] != nil {
+		return p[x.lease.model]
+	}
+	return x.cfg.services[x.service].GetPrice()
+}
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }

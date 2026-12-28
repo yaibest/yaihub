@@ -2,7 +2,7 @@
 import { ArrowUp, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
-import { useCurrency, useDeployments, useServices } from '../api/hooks.ts'
+import { useCurrency, useDeployments, useExternals, useServices } from '../api/hooks.ts'
 import { refreshAll } from '../api/query.ts'
 import type { Deployment, Service } from '../api/types.ts'
 import { NAME_RULE } from '../lib/deploymentForm.ts'
@@ -11,16 +11,16 @@ import { useCan } from '../lib/permissions.ts'
 import { fromPriceForm, priceText, toPriceForm, type PriceForm } from '../lib/price.ts'
 import { href } from '../lib/router.ts'
 import { curlFor, pythonFor, useGatewayUrl } from '../lib/snippets.ts'
+import { targetHref, targetKey, targetText, type Target } from '../lib/targets.ts'
 import { Ago, Btn, Code, Empty, Load, MenuItem, Note, PageHead, RowMenu, seriesClass } from '../ui/basic.tsx'
-import { Field, Input, Search, Select, Toolbar, useSearch } from '../ui/form.tsx'
+import { Check, Field, Input, Search, Select, Toolbar, useSearch } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
+import { OutsideNote, OutsideTag } from '../ui/external.tsx'
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
 import { SERVICE_STATUS, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
 export const ROUTING: Record<string, string> = { least_inflight: '最少在途请求', least_load: '最低负载' }
-/** 同一个部署可以出现多次：基础模型一次，每个适配器一次。 */
-export const targetKey = (deployment: string, adapter?: string): string => (adapter ? `${deployment} · ${adapter}` : deployment)
 
 const MAX_FALLBACK = 5
 
@@ -39,7 +39,7 @@ export function ServicesPage() {
   const match = useSearch()
   const [open, setOpen] = useState<{ edit?: Service; price?: Service; code?: Service; create?: boolean }>({})
   const close = () => setOpen({})
-  const colorOf = (name: string) => deployments.find((d) => d.name === name)?.color
+  const colorOf = (name: string | undefined) => deployments.find((d) => d.name === name)?.color
   const remove = async (s: Service) => {
     const ok = await confirmDialog({
       title: `删除服务 ${s.name}？`,
@@ -57,7 +57,7 @@ export function ServicesPage() {
       <Toolbar><Search label={platform ? '搜索服务名、部署' : '搜索服务名'} /><ProjectFilter /></Toolbar>
       <Load query={services}>
         {(items) => (
-          <ListTable items={filter(items).filter((s) => match(s.name, ...[...s.spec.targets, ...(s.spec.fallback ?? [])].map((t) => t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : platform ? '还没有服务。新建部署时会顺带创建一个。' : '你的项目里还没有服务'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th>{platform && <th>分流到</th>}<th>状态</th>{platform && <><th className="num">请求/分钟</th><th className="num">P95 首 token</th></>}<th className="actions"><span className="sr-only">操作</span></th></tr>}>
+          <ListTable items={filter(items).filter((s) => match(s.name, ...[...s.spec.targets, ...(s.spec.fallback ?? [])].map((t) => t.external ?? t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : platform ? '还没有服务。新建部署时会顺带创建一个。' : '你的项目里还没有服务'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th>{platform && <th>分流到</th>}<th>状态</th>{platform && <><th className="num">请求/分钟</th><th className="num">P95 首 token</th></>}<th className="actions"><span className="sr-only">操作</span></th></tr>}>
             {(s) => {
               const share = shares(s.spec.targets.map((t) => t.weight))
               const price = priceText(s.spec.price, currency)
@@ -65,21 +65,21 @@ export function ServicesPage() {
                 <tr key={s.name}>
                   <td><code className="strong nowrap">{s.name}</code></td>
                   {many && <td className="small">{s.project}</td>}
-                  <td><span className="tag">{kindLabel(s.kind)}</span>{s.vision && <span className="tag ml-1.5">能看图</span>}{price && <div className="small muted mt-1">{price}</div>}</td>
+                  <td><span className="tag">{kindLabel(s.kind)}</span>{s.vision && <span className="tag ml-1.5">能看图</span>}{s.external && <span className="ml-1.5"><OutsideTag /></span>}{price && <div className="small muted mt-1">{price}</div>}</td>
                   {platform && <td>
                     <div className="bars mb-1.5 w-44" aria-hidden>
-                      {s.spec.targets.map((t, i) => <span key={targetKey(t.deployment, t.adapter)} className={seriesClass(colorOf(t.deployment))} style={{ width: `${share[i]}%` }} />)}
+                      {s.spec.targets.map((t, i) => <span key={targetKey(t)} className={seriesClass(colorOf(t.deployment))} style={{ width: `${share[i]}%` }} />)}
                     </div>
                     <div className="small">
                       {s.spec.targets.map((t, i) => (
-                        <span key={targetKey(t.deployment, t.adapter)} className="nowrap mr-3"><a href={href('deployments', t.deployment)}>{t.deployment}</a>{t.adapter && ` · ${t.adapter}`} <span className="muted">{share[i]}%</span></span>
+                        <span key={targetKey(t)} className="nowrap mr-3"><TargetName target={t} /> <span className="muted">{share[i]}%</span></span>
                       ))}
-                      {s.spec.targets.length === 0 && <span className="muted">没有部署</span>}
+                      {s.spec.targets.length === 0 && <span className="muted">没有目标</span>}
                     </div>
-                    {s.spec.fallback && s.spec.fallback.length > 0 && <div className="small">备用：{s.spec.fallback.map((t, i) => <span key={targetKey(t.deployment, t.adapter)} className="nowrap">{i > 0 && '、'}<a href={href('deployments', t.deployment)}>{t.deployment}</a>{t.adapter && ` · ${t.adapter}`}</span>)}</div>}
+                    {s.spec.fallback && s.spec.fallback.length > 0 && <div className="small">备用：{s.spec.fallback.map((t, i) => <span key={targetKey(t)} className="nowrap">{i > 0 && '、'}<TargetName target={t} /></span>)}</div>}
                     <div className="small muted">负载均衡：{ROUTING[s.spec.routing ?? 'least_inflight'] ?? s.balancing}</div>
                   </td>}
-                  <td><Status info={SERVICE_STATUS[s.state]} />{platform && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}{s.usingFallback && <div className="small">{s.usingFallback.busy ? '忙不过来，多出来的转给' : '正在用'}备用目标 <a className="nowrap" href={href('deployments', s.usingFallback.target)}>{s.usingFallback.target}</a>，<Ago at={s.usingFallback.since} />开始</div>}{s.overloadedSince && <div className="small">忙不过来，<Ago at={s.overloadedSince} />开始拒绝请求</div>}</td>
+                  <td><Status info={SERVICE_STATUS[s.state]} />{platform && !s.spec.targets.every((t) => t.external) && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}{s.usingFallback && <div className="small">{s.usingFallback.busy ? '忙不过来，多出来的转给' : '正在用'}备用目标 <a className="nowrap" href={targetHref(s.usingFallback.target)}>{targetText(s.usingFallback.target)}</a>，<Ago at={s.usingFallback.since} />开始</div>}{s.overloadedSince && <div className="small">忙不过来，<Ago at={s.overloadedSince} />开始拒绝请求</div>}</td>
                   {platform && <><td className="num">{num(s.requestsPerMinute, 1)}</td><td className="num">{s.ttftP95 === undefined ? '—' : `${num(s.ttftP95)} ms`}</td></>}
                   <td className="actions">
                     <RowMenu name={s.name}>
@@ -103,12 +103,18 @@ export function ServicesPage() {
   )
 }
 
+function TargetName({ target: t }: { target: Target }) {
+  if (t.external) return <>外部 <a href={href('settings', 'external')}>{t.external}</a> · {t.model}</>
+  return <><a href={href('deployments', t.deployment ?? '')}>{t.deployment}</a>{t.adapter && ` · ${t.adapter}`}</>
+}
+
 export function SnippetDialog({ service, onClose }: { service: Service; onClose: () => void }) {
   const gateway = useGatewayUrl()
   const input = { image: service.vision }
   return (
     <Modal title={<>调用 <code>{service.name}</code></>} size="lg" onClose={onClose}>
       <p className="hint">把 YAIHUB_KEY 换成你的 API 密钥，没有就到<a href={href('my-keys')}>我的密钥</a>里建一把。网关使用内部 CA 签发的证书时，调用方要先信任这份 CA。</p>
+      <OutsideNote service={service} />
       <h3 className="subhead">curl</h3><div className="mt"><Code text={curlFor(gateway, service.name, service.kind, input)} /></div>
       <h3 className="subhead">Python</h3><div className="mt"><Code text={pythonFor(gateway, service.name, service.kind, input)} /></div>
       <ModalFoot><Btn onClick={onClose}>关闭</Btn></ModalFoot>
@@ -148,7 +154,7 @@ function PriceDialog({ service, onClose }: { service: Service; onClose: () => vo
 export function ServiceDialog({ service, deployments, onClose }: { service?: Service; deployments: readonly Deployment[]; onClose: () => void }) {
   const [name, setName] = useState(service?.name ?? '')
   const [weights, setWeights] = useState<Record<string, number>>(() =>
-    Object.fromEntries((service?.spec.targets ?? []).map((t) => [targetKey(t.deployment, t.adapter), t.weight])))
+    Object.fromEntries((service?.spec.targets ?? []).map((t) => [targetKey(t), t.weight])))
   const [routing, setRouting] = useState<'least_inflight' | 'least_load'>(service?.spec.routing ?? 'least_inflight')
   const fallback = useDefaultProject()
   const [picked, setProject] = useState(service?.project)
@@ -158,22 +164,34 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
   const [queue, setQueue] = useState(String(service?.spec.maxQueue ?? ''))
   const [wait, setWait] = useState(service?.spec.queueTimeout ?? '')
   const editable = useCan('service.write')
-  // 服务只能指向本项目的部署；已在分流里但已被删除的也要列出来，方便移除
-  const targets = new Map<string, { deployment: string; adapter?: string }>()
+  const externals = useExternals().data ?? []
+  const [busy, setBusy] = useState<boolean>() // 没有动过时，每个外部模型保持原来的
+  // 服务只能指向本项目的部署，和放行了本项目的外部来源；已在分流里但已被删除的也要列出来，方便移除
+  const targets = new Map<string, Target>()
   for (const d of deployments.filter((x) => !x.project || x.project === project)) {
     targets.set(d.name, { deployment: d.name })
-    for (const a of d.spec.adapters ?? []) targets.set(targetKey(d.name, a.name), { deployment: d.name, adapter: a.name })
+    for (const a of d.spec.adapters ?? []) targets.set(targetKey({ deployment: d.name, adapter: a.name }), { deployment: d.name, adapter: a.name })
   }
-  for (const t of [...(service?.spec.targets ?? []), ...(service?.spec.fallback ?? [])]) targets.set(targetKey(t.deployment, t.adapter), { deployment: t.deployment, adapter: t.adapter })
-  const names = [...targets.keys()]
+  for (const p of externals.filter((x) => x.spec.projects?.includes(project))) {
+    for (const model of p.spec.models) targets.set(targetKey({ external: p.name, model }), { external: p.name, model })
+  }
+  for (const { weight: _, ...t } of [...(service?.spec.targets ?? []), ...(service?.spec.fallback ?? []).map((x) => ({ ...x, weight: 0 }))]) targets.set(targetKey(t), t)
+  // 外部模型可能有很多，加进来的才列出一行
+  const names = [...targets.keys()].filter((n) => !targets.get(n)?.external || weights[n] !== undefined)
+  const outside = [...targets.keys()].filter((n) => targets.get(n)?.external && weights[n] === undefined)
   const deploymentOf = (key: string) => deployments.find((d) => d.name === targets.get(key)?.deployment)
   const share = shares(names.map((n) => weights[n] ?? 0))
   const chosen = names.filter((n) => (weights[n] ?? 0) > 0)
   const kinds = new Set(chosen.map((n) => deploymentOf(n)?.kind).filter(Boolean))
-  const [order, setOrder] = useState(() => (service?.spec.fallback ?? []).map((t) => targetKey(t.deployment, t.adapter)))
+  const [order, setOrder] = useState(() => (service?.spec.fallback ?? []).map(targetKey))
   const backups = order.filter((n) => !chosen.includes(n)) // 分到了流量的就不再是备用
-  const spare = names.filter((n) => !chosen.includes(n) && !backups.includes(n))
+  const spare = [...targets.keys()].filter((n) => !chosen.includes(n) && !backups.includes(n))
   const unlike = backups.filter((n) => kinds.size === 1 && deploymentOf(n)?.kind && !kinds.has(deploymentOf(n)?.kind))
+  const sent = [...chosen, ...backups].flatMap((n) => { const t = targets.get(n); return t?.external ? [t] : [] })
+  const target = (n: string): Target => {
+    const t = targets.get(n) ?? {}
+    return t.external && busy !== undefined ? { ...t, onOverload: busy || undefined } : t
+  }
   const save = async () => {
     const body = {
       name,
@@ -181,8 +199,8 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
       project: project || undefined,
       spec: {
         ...service?.spec,
-        targets: chosen.map((n) => ({ deployment: '', ...targets.get(n), weight: weights[n] ?? 0 })),
-        fallback: backups.length ? backups.map((n) => ({ deployment: '', ...targets.get(n) })) : undefined,
+        targets: chosen.map((n) => ({ ...target(n), weight: weights[n] ?? 0 })),
+        fallback: backups.length ? backups.map(target) : undefined,
         routing,
         streamIdleTimeout: stream.trim() || undefined,
         requestTimeout: timeout.trim() || undefined,
@@ -212,9 +230,10 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
         ))}
         {names.length === 0 && <Empty>还没有部署可选</Empty>}
       </div>
+      {outside.length > 0 && <Select aria-label="加一个外部模型" className="mt-2" value="" onChange={(e) => e.target.value && setWeights({ ...weights, [e.target.value]: 0 })}><option value="">加一个外部模型…</option>{outside.map((n) => <option key={n} value={n}>{n}</option>)}</Select>}
       {kinds.size > 1 && <Note status={WARN}>选中的部署类型不同（{[...kinds].map(kindLabel).join('、')}），同一个请求可能有的能处理、有的不能。</Note>}
       <h3 className="subhead">备用目标</h3>
-      <p className="hint">分流的部署都用不了时，请求按顺序试这些部署；恢复以后马上转回来。响应头 <code>X-Yaihub-Target</code> 写着由谁处理。</p>
+      <p className="hint">分流的目标都用不了时，请求按顺序试这些；恢复以后马上转回来。响应头 <code>X-Yaihub-Target</code> 写着由谁处理。</p>
       {backups.length > 0 && (
         <ol aria-label="备用目标" className="mt-1">
           {backups.map((n, i) => (
@@ -228,6 +247,17 @@ export function ServiceDialog({ service, deployments, onClose }: { service?: Ser
       )}
       {spare.length > 0 && backups.length < MAX_FALLBACK && <Select aria-label="加一个备用目标" className="mt-2" value="" onChange={(e) => e.target.value && setOrder([...backups, e.target.value])}><option value="">加一个备用目标…</option>{spare.map((n) => <option key={n} value={n}>{n}</option>)}</Select>}
       {unlike.length > 0 && <Note status={WARN}>{unlike.join('、')} 的类型和分流的部署不同。它处理不了的请求会跳过它。</Note>}
+      {sent.length > 0 && (
+        <>
+          <Note status={WARN}>请求的内容会发到公司外面：{[...new Set(sent.map((t) => t.external))].join('、')}。</Note>
+          {sent.length < chosen.length + backups.length && (
+            <>
+              <Check checked={busy ?? sent.every((t) => t.onOverload)} onChange={setBusy}>自己的部署只是忙不过来时，也发到外部</Check>
+              <p className="hint">不选时，自己的部署一忙，就一个请求也不往外发，在这里排队或返回现在忙；坏了才由外部接下。</p>
+            </>
+          )}
+        </>
+      )}
       <Field label="负载均衡" hint={routing === 'least_load' ? '按引擎的排队数和还没处理的 token 数选，适合长短请求混在一起的对话服务。' : '选正在处理的请求最少的副本。'}>
         <Select value={routing} onChange={(e) => setRouting(e.target.value as typeof routing)}><option value="least_inflight">{ROUTING.least_inflight}</option><option value="least_load">{ROUTING.least_load}</option></Select>
       </Field>

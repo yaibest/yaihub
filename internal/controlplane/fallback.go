@@ -12,6 +12,7 @@ import (
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/store"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
 // 备用目标：分流的目标都用不了时，网关依次试它们，见设计 17“备用目标”。
@@ -20,17 +21,20 @@ import (
 // maxFallback 是一个服务最多几个备用目标。每一层都连不上时，每层要等好几秒，太多了调用方等不起。
 const maxFallback = 5
 
-// targetsOf 列出服务用到的全部部署，备用的也算。
+// targetsOf 列出服务用到的全部目标，备用的也算。
 func targetsOf(sp *api.ServiceSpec) []api.ServiceTarget {
 	out := slices.Clone(sp.Targets)
 	for _, t := range sp.Fallback {
-		out = append(out, api.ServiceTarget{Deployment: t.Deployment, Adapter: t.Adapter})
+		out = append(out, api.ServiceTarget{Deployment: t.Deployment, Adapter: t.Adapter, External: t.External, Model: t.Model, OnOverload: t.OnOverload})
 	}
 	return out
 }
 
 // targetTitle 是写给人看的目标名。
 func targetTitle(t api.ServiceTarget) string {
+	if t.External != "" {
+		return "外部来源 " + t.External + " 的 " + t.Model
+	}
 	return strings.TrimSuffix(t.Deployment+" 的适配器 "+t.Adapter, " 的适配器 ")
 }
 
@@ -53,7 +57,7 @@ func checkFallback(sp *api.ServiceSpec) error {
 	}
 	for _, name := range fallbackTitles(sp) {
 		if used[name] {
-			return invalid("%s 已经在分流里，或在备用目标里重复出现。备用目标要用别的部署", name)
+			return invalid("%s 已经在分流里，或在备用目标里重复出现。备用目标要用别的部署或外部来源", name)
 		}
 		used[name] = true
 	}
@@ -71,9 +75,17 @@ type fallbackUse struct {
 
 func (u *fallbackUse) text() (title, message string) {
 	if u.Busy {
-		return "接不下，正在用备用目标", "分流的部署忙不过来，多出来的请求转给了 " + u.Target
+		return "接不下，正在用备用目标", "分流的部署忙不过来，多出来的请求转给了" + spareTitle(u.Target)
 	}
-	return "正在用备用目标", "分流的部署都用不了，请求转给了 " + u.Target
+	return "正在用备用目标", "分流的目标都用不了，请求转给了" + spareTitle(u.Target)
+}
+
+// spareTitle 把网关报来的目标名写给人看。发到外部的要写明。
+func spareTitle(target string) string {
+	if name, ok := wire.External(target); ok {
+		return "外部来源 " + name + "，会发到公司外面"
+	}
+	return " " + target
 }
 
 func (u *fallbackUse) level() api.Level {
@@ -149,7 +161,7 @@ func (s *Server) trackFallbacks(ctx context.Context, w *World) error {
 			if _, err := s.db.Exec(ctx, `DELETE FROM service_fallbacks WHERE service=$1`, v.Name); err != nil {
 				return err
 			}
-			s.emit(ctx, api.LevelGood, "service/"+v.Name, "FallbackEnded", fmt.Sprintf("不再用备用目标 %s，一共用了 %s", old.Target, human(rough(w.Now.Sub(old.Since)))))
+			s.emit(ctx, api.LevelGood, "service/"+v.Name, "FallbackEnded", fmt.Sprintf("不再用备用目标 %s，一共用了 %s", strings.Replace(old.Target, wire.ExternalTarget(""), "外部来源 ", 1), human(rough(w.Now.Sub(old.Since)))))
 		}
 	}
 	return nil
@@ -166,9 +178,9 @@ func rough(d time.Duration) time.Duration {
 	return max(d, time.Second)
 }
 
-// serves 判断分流的部署里有没有能接请求的副本。
+// serves 判断分流的目标里有没有能接请求的。外部来源好不好不知道，当成能接。
 func (w *World) serves(sp *api.ServiceSpec, by map[string][]*Replica) bool {
 	return slices.ContainsFunc(sp.Targets, func(t api.ServiceTarget) bool {
-		return t.Weight > 0 && slices.ContainsFunc(by[t.Deployment], func(r *Replica) bool { return !r.gone && !r.Standby && r.State == api.ReplicaRunning })
+		return t.Weight > 0 && (t.External != "" || slices.ContainsFunc(by[t.Deployment], func(r *Replica) bool { return !r.gone && !r.Standby && r.State == api.ReplicaRunning }))
 	})
 }

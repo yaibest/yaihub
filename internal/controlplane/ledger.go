@@ -172,6 +172,9 @@ func (l *ledger) limit(snap *pb.GatewaySnapshot) (moved bool) {
 			set(quotas, wire.PersonSubject(p.Name, name), q)
 		}
 	}
+	for _, e := range snap.Externals {
+		set(quotas, wire.ExternalTarget(e.Name), e.Limit)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	fresh := func(a, b map[string]*pb.GwQuota) bool {
@@ -530,6 +533,10 @@ func (l *ledger) near() []quotaAlert {
 		}
 		for i := range limit {
 			mark := fmt.Sprintf("%s %d %d", period, i, limit[i])
+			_, external := wire.External(k)
+			if external && used[i] >= limit[i] {
+				mark += " full" // 用完了就不再发给外部，所以再报一次
+			}
 			part := float64(used[i]) / float64(max(1, limit[i])) * 100 // 成本的数很大，先乘会溢出
 			if limit[i] <= 0 || part < quotaWarn || l.alerted[k+" "+mark] {
 				continue
@@ -539,7 +546,11 @@ func (l *ledger) near() []quotaAlert {
 			most := wire.AmountText(i, limit[i], l.money)
 			text := fmt.Sprintf("%s的%s已经用了 %d%%（%s / %s），%s 重新开始算", wire.PeriodName(q.GetMonthly()), wire.AmountNames[i], int(part), strings.TrimSuffix(wire.AmountText(i, used[i], l.money), " "+l.money), most, next)
 			if used[i] >= limit[i] {
-				text = fmt.Sprintf("%s的%s %s 已经用完，新的请求会被拒绝，%s 恢复", wire.PeriodName(q.GetMonthly()), wire.AmountNames[i], most, next)
+				then := "新的请求会被拒绝"
+				if external {
+					then = "请求不再发给它"
+				}
+				text = fmt.Sprintf("%s的%s %s 已经用完，"+then+"，%s 恢复", wire.PeriodName(q.GetMonthly()), wire.AmountNames[i], most, next)
 			}
 			out = append(out, quotaAlert{k, mark, text})
 		}
@@ -564,6 +575,8 @@ func (s *Server) warnQuotas(ctx context.Context) {
 			var name string
 			_ = s.db.QueryRow(ctx, `SELECT name FROM api_keys WHERE id=$1`, id).Scan(&name)
 			object, text = "api-key/"+id, "密钥 "+name+" "+a.text
+		} else if name, ok := wire.External(a.subject); ok {
+			text = "外部来源 " + name + " " + a.text
 		}
 		s.emit(ctx, api.LevelWarn, object, "QuotaNearLimit", text)
 	}
@@ -590,7 +603,7 @@ func charges(rs []*pb.RequestRecord, at func(*pb.RequestRecord) time.Time, zone 
 			continue
 		}
 		y, m, d := at(r).In(zone).Date()
-		for _, k := range wire.QuotaSubjects(r.Project, r.Person, r.KeyId) {
+		for _, k := range wire.QuotaSubjects(r) {
 			for _, p := range []key{{time.Date(y, m, d, 0, 0, 0, 0, time.UTC), "day", k}, {time.Date(y, m, 1, 0, 0, 0, 0, time.UTC), "month", k}} {
 				sums[p] = sums[p].Plus(n, 1)
 			}
@@ -629,7 +642,7 @@ func rebuildLedger(ctx context.Context, tx pgx.Tx, zone string) error {
 	_, err := tx.Exec(ctx, `WITH u AS (
 			SELECT (minute AT TIME ZONE $1)::date AS day, input_tokens+output_tokens AS tokens, requests-errors-rejected AS requests, images, cost,
 				array_remove(ARRAY[CASE WHEN project<>'' THEN 'project/'||project END, CASE WHEN project<>'' AND person<>'' THEN 'person/'||project||'/'||person END,
-					CASE WHEN key_id<>'' AND key_id NOT LIKE 'playground/%' THEN 'key/'||key_id END], NULL) AS subjects
+					CASE WHEN key_id<>'' AND key_id NOT LIKE 'playground/%' THEN 'key/'||key_id END, CASE WHEN target LIKE 'external/%' THEN target END], NULL) AS subjects
 			FROM usage_minutes WHERE minute>now()-interval '33 days')
 		INSERT INTO quota_usage (period, start, subject, tokens, requests, images, cost)
 			SELECT p, date_trunc(p, day)::date, s, sum(tokens), sum(requests), sum(images), sum(cost) FROM u, unnest(subjects) s, unnest(ARRAY['day', 'month']) p GROUP BY 1, 2, 3`, zone)

@@ -67,6 +67,7 @@ func poolSnapshot(snap *pb.GatewaySnapshot, w *World, pool string) *pb.GatewaySn
 		d.Replicas = slices.DeleteFunc(d.Replicas, func(r *pb.GwReplica) bool { return !inPool[r.Id] })
 	}
 	out.Services = slices.DeleteFunc(out.Services, func(v *pb.GwService) bool { return !w.Projects[w.ServiceProject[v.Name]].allows(pool) })
+	keepExternals(out)
 	return out
 }
 

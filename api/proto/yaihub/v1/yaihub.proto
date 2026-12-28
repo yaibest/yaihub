@@ -432,6 +432,25 @@ message GatewaySnapshot {
   int32 gateways_away = 17;       // 断开了、又没有正常退出的网关，限流和额度要替它们留一份
   bytes end_user_key = 18;        // 算最终用户的哈希用的密钥，由主密钥推出，不会变
   string currency = 19;           // 写在成本后面的货币
+  repeated GwExternal externals = 20; // 外部来源，只有这些服务用到的
+  GwEgress egress = 21;           // 怎么连到外部来源，没有外部来源时为空
+}
+// 网关访问公司外面时用的代理和证书，来自全局设置。
+message GwEgress {
+  string https_proxy = 1;
+  string no_proxy = 2;
+  string ca = 3;                  // 公司内部的 CA，PEM；公共的一直信任
+}
+// 外部来源：别人的模型服务。请求会离开公司，所以服务和密钥的项目都放行了才发。
+message GwExternal {
+  string name = 1;
+  string base_url = 2;            // https 开头，结尾没有斜杠
+  string key = 3;                 // 对方给的密钥
+  string format = 4;              // openai 或 anthropic
+  repeated string models = 5;     // 只能用这些
+  repeated string projects = 6;   // 放行的项目
+  map<string, GwPrice> prices = 7; // 模型 → 单价；没有的用服务的
+  GwQuota limit = 8;              // 一个月最多用多少，为空表示不限
 }
 // 项目的上限，0 表示不限。
 message GwProject {
@@ -471,9 +490,10 @@ message GwPrice {
   double image = 4;
 }
 message GwTarget {
-  string deployment = 1;
+  string deployment = 1;          // 部署名；外部来源写成 external/名字
   int32 weight = 2;
-  string adapter = 3;             // 部署里的 LoRA 适配器名
+  string adapter = 3;             // 部署里的 LoRA 适配器名；外部来源的是模型名
+  bool on_overload = 4;           // 外部来源：自己的部署只是忙不过来时也用它
 }
 message GwDeployment {
   string name = 1;

@@ -60,16 +60,24 @@ func (s *Server) trustPool(ctx context.Context) (*x509.CertPool, error) {
 	if err != nil {
 		pool = x509.NewCertPool()
 	}
-	if name := s.globalSettings().Env.CaSecret; name != "" {
-		_, v, err := s.openSecret(ctx, s.db, name)
-		if err != nil {
-			return nil, err
-		}
-		if !pool.AppendCertsFromPEM([]byte(v)) {
-			return nil, fmt.Errorf("凭据 %s 里没有可用的 PEM 证书", name)
-		}
+	ca, err := s.internalCA(ctx)
+	if err == nil && ca != "" {
+		pool.AppendCertsFromPEM([]byte(ca))
 	}
-	return pool, nil
+	return pool, err
+}
+
+// internalCA 返回全局设置里的内部 CA，没有设时为空。
+func (s *Server) internalCA(ctx context.Context) (string, error) {
+	name := s.globalSettings().Env.CaSecret
+	if name == "" {
+		return "", nil
+	}
+	_, v, err := s.openSecret(ctx, s.db, name)
+	if err == nil && !x509.NewCertPool().AppendCertsFromPEM([]byte(v)) {
+		err = fmt.Errorf("凭据 %s 里没有可用的 PEM 证书", name)
+	}
+	return v, err
 }
 
 // outbound 是控制面访问企业身份系统、推送渠道、日志系统用的客户端：信任内部 CA，走全局设置里的代理，不跟随跳转。

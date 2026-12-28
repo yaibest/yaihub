@@ -93,11 +93,17 @@ func (c *cluster) gatewayAt(id, server string, pool ...string) string {
 // gatewayWith 启动一个网关，返回地址和让它正常退出的函数。
 func (c *cluster) gatewayWith(id, server string, pool ...string) (addr string, stop func()) {
 	c.t.Helper()
+	return c.gatewayIn(c.t.TempDir(), id, server, pool...)
+}
+
+// gatewayIn 同上，数据目录由调用方给。
+func (c *cluster) gatewayIn(data, id, server string, pool ...string) (addr string, stop func()) {
+	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() {
 		done <- gateway.Run(ctx, gateway.Config{ID: id, Pool: strings.Join(pool, ""), Listen: "127.0.0.1:0", Server: "https://" + server, VoiceSweep: 200 * time.Millisecond, MetricsListen: "127.0.0.1:0",
-			CAFile: filepath.Join(c.dir, "gateway", "ca.crt"), TokenFile: filepath.Join(c.dir, "gateway", "token"), DataDir: c.t.TempDir(), OnListen: func(a net.Addr) { ready <- a.String() }})
+			CAFile: filepath.Join(c.dir, "gateway", "ca.crt"), TokenFile: filepath.Join(c.dir, "gateway", "token"), DataDir: data, OnListen: func(a net.Addr) { ready <- a.String() }})
 	}()
 	stop = sync.OnceFunc(func() {
 		cancel()

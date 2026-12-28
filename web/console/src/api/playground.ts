@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // 体验页的推理调用：经控制面转给网关，请求和响应与 OpenAI 接口一致。
+import { externalOf } from '../lib/targets.ts'
 import { API_PREFIX, send } from './client.ts'
 import { readSse } from './sse.ts'
 
@@ -20,10 +21,12 @@ export interface ChatStats extends HandledBy {
 }
 
 const url = (path: string) => `${API_PREFIX}/playground/${path}`
-/** 网关用“部署名/序号”说明由哪个副本处理。 */
+/** 网关用“部署名/序号”说明由哪个副本处理；外部来源没有副本，只有名字。 */
 const handledBy = (res: Response): HandledBy => {
-  const [deployment, replica] = res.headers.get('X-Yaihub-Replica')?.split('/') ?? []
-  return { deployment, replica: replica && `#${replica}` }
+  const by = res.headers.get('X-Yaihub-Replica') ?? ''
+  if (externalOf(by) !== undefined) return { deployment: by }
+  const [deployment, replica] = by.split('/')
+  return { deployment: deployment || undefined, replica: replica && `#${replica}` }
 }
 
 interface ChatChunk {

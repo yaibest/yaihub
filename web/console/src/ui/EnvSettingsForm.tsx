@@ -154,7 +154,7 @@ export function EnvSettingsForm({ form, onChange, secrets, disabled, level }: {
           {registries.length === 0 && <p className="hint">还没有“镜像仓库”类型的凭据</p>}
         </FieldGroup>
       </FormSection>
-      <FormSection title="网络">
+      <FormSection title="网络" note={level === 'global' ? '代理和内部 CA 除了用来下载模型、拉镜像，控制面访问外网、网关访问外部来源时也用。' : undefined}>
         <div className="grid2">
           {input('HTTP 代理', 'httpProxy', inherit ?? 'http://proxy.corp:3128')}
           {input('HTTPS 代理', 'httpsProxy', inherit ?? 'http://proxy.corp:3128')}

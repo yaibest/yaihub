@@ -70,7 +70,7 @@ func start(t *testing.T, addr, db, dir string) func() {
 	}()
 	// 端口打开后还要一小会儿才选出主控制面，在那之前管理接口返回 503。
 	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	for i := 0; ; i++ {
+	for begin := time.Now(); ; {
 		resp, err := hc.Get("https://" + addr + "/api/v1/nodes")
 		if err == nil {
 			_ = resp.Body.Close()
@@ -78,7 +78,7 @@ func start(t *testing.T, addr, db, dir string) func() {
 				break
 			}
 		}
-		if i > 100 {
+		if time.Since(begin) > time.Minute {
 			t.Fatal("控制面没有启动")
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -182,6 +182,7 @@ targets: [{ deployment: demo, weight: 100 }]
 		t.Fatalf("没有去掉备用目标：%s", out)
 	}
 	must(t, "", "deploy", "rm", "spare")
+	t.Run("外部来源", externalCommands)
 	if out := must(t, "", "service", "price", "qwen"); !strings.Contains(out, "没有填单价") {
 		t.Fatalf("还没有单价：%s", out)
 	}
@@ -252,6 +253,46 @@ targets: [{ deployment: demo, weight: 100 }]
 	must(t, "new-password-1\n", "login", "https://"+addr, "--ca-sha256", fp)
 	wait("2/2", "deploy", "ls")
 	wait("在线", "node", "ls")
+}
+
+// externalCommands 建、放行、用在服务上、收回、删除一遍。
+func externalCommands(t *testing.T) { // 2-L7
+	has := func(out string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Fatalf("应当有 %q：\n%s", w, out)
+			}
+		}
+	}
+	must(t, "sk-vendor\n", "secret", "set", "vendor")
+	if _, err := cli(t, "", "external", "set", "ark", "--url", "http://ark.example", "--secret", "vendor", "--models", "a"); err == nil || !strings.Contains(err.Error(), "只支持 https") {
+		t.Fatal(err)
+	}
+	has(must(t, "", "external", "set", "ark", "--url", "https://ark.example/v3", "--secret", "vendor", "--models", "qwen:7b,b", "--limit", "tokens=1000,cost=2.5"), "还没有放行任何项目")
+	if _, err := cli(t, "", "service", "fallback", "qwen", "external/ark:qwen:7b"); err == nil || !strings.Contains(err.Error(), "没有放行项目 default") {
+		t.Fatal(err)
+	}
+	has(must(t, "", "external", "allow", "ark", "default"), "放行的项目：default")
+	has(must(t, "", "service", "fallback", "qwen", "external/ark:qwen:7b", "--on-overload"), "按顺序试：external/ark:qwen:7b（忙时也用）")
+	has(must(t, "", "service", "fallback", "qwen", "external/ark:qwen:7b"), "（忙时也用）")
+	if out := must(t, "", "service", "fallback", "qwen", "external/ark:qwen:7b", "--on-overload=false"); strings.Contains(out, "忙时也用") {
+		t.Fatal(out)
+	}
+	must(t, "", "service", "split", "qwen", "demo=50", "external/ark:b=5")
+	has(must(t, "", "service", "ls"), "demo=50 external/ark:b=5，备用 external/ark:qwen:7b")
+	has(must(t, "", "external", "set", "ark", "--limit", "requests=9"), "放行的项目：default")
+	has(must(t, "", "external", "ls"), "https://ark.example/v3", "qwen:7b,b", "default", "qwen", "没发现问题", "这个月 请求 0/9")
+	if _, err := cli(t, "", "external", "rm", "ark"); err == nil || !strings.Contains(err.Error(), "还在用外部来源 ark") {
+		t.Fatal(err)
+	}
+	has(must(t, "", "external", "deny", "ark", "default"), "还没有放行任何项目")
+	must(t, "", "service", "fallback", "qwen", "--none")
+	must(t, "", "service", "split", "qwen", "demo=50")
+	must(t, "", "external", "rm", "ark")
+	if _, err := cli(t, "", "external", "deny", "ark", "default"); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatal(err)
+	}
 }
 
 func TestCommandLine(t *testing.T) {

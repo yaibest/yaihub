@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 请求记录里的步骤和错误代码，写成人能看懂的话。错误代码来自网关，见 internal/gateway。
 import type { RequestLog, RequestStage } from '../api/types.ts'
+import { externalOf } from './targets.ts'
 
 /** 步骤和它的说明，按先后顺序。 */
 export const STAGES: readonly (readonly [RequestStage, string, string])[] = [
@@ -50,6 +51,9 @@ const CODES: Record<string, readonly [string, string]> = {
   voice_register_failed: ['副本没有接受这个音色', '看副本日志里的原因。'],
   overloaded: ['忙不过来', '副本都在处理上限那么多的请求，排队的也满了或等得太久。增加副本，或给服务设备用目标。'],
   no_available_replica: ['没有可用的副本', '看部署的状态，或增加副本。'],
+  external_not_allowed: ['项目没有放行外部来源', '服务会把请求发到公司外面，而服务或密钥所在的项目没有放行，所以没有发。需要的话，请管理员在“系统设置 → 外部来源”里放行。'],
+  external_limit: ['外部来源这个月的上限用完了', '等到下个月，或请管理员在“系统设置 → 外部来源”里调大。'],
+  external_refused: ['外部来源拒绝了请求', '多半是对方不认我们的密钥、欠费，或没有这个模型。请管理员核对外部来源的地址、凭据和模型名。'],
   replica_unreachable: ['连不上副本', '看副本的状态，和节点的连通性检查。'],
   replica_disconnected: ['副本中途断开', '看副本日志，引擎可能重启或崩溃了。'],
   replica_error: ['引擎返回了错误', '调用方收到的就是引擎的原话；也可以看副本日志。'],
@@ -58,8 +62,16 @@ const CODES: Record<string, readonly [string, string]> = {
   client_closed: ['调用方先断开', '调用方等不及，或自己的超时设得太短。'],
 }
 
+/** 由外部来源处理时，和副本不一样的说法。 */
+const OUTSIDE_CODES: typeof CODES = {
+  replica_unreachable: ['连不上外部来源', '看网关所在的机器能不能访问它的地址，要不要经过代理。'],
+  replica_disconnected: ['外部来源中途断开', '重试；常常这样时，联系对方。'],
+  replica_error: ['外部来源返回了错误', '调用方收到的就是对方的原话。'],
+}
+const explain = (r: RequestLog) => (externalOf(r.deployment) === undefined ? undefined : OUTSIDE_CODES[r.code ?? '']) ?? CODES[r.code ?? '']
+
 /** 一句话的原因。 */
-export const reason = (r: RequestLog): string => (r.code ? (CODES[r.code]?.[0] ?? r.code) : `慢在“${stageLabel(r.stage)}”`)
+export const reason = (r: RequestLog): string => (r.code ? (explain(r)?.[0] ?? r.code) : `慢在“${stageLabel(r.stage)}”`)
 
 const SLOW: Partial<Record<RequestStage, string>> = {
   limit: '限额快用完了。调大密钥或项目的限额。',
@@ -69,7 +81,7 @@ const SLOW: Partial<Record<RequestStage, string>> = {
   wait: '引擎忙不过来，或请求很长。看副本的排队数，考虑增加副本。',
 }
 /** 下一步做什么。 */
-export const advice = (r: RequestLog): string => (r.code ? CODES[r.code]?.[1] : SLOW[r.stage]) ?? ''
+export const advice = (r: RequestLog): string => (r.code ? explain(r)?.[1] : SLOW[r.stage]) ?? ''
 
 /** 毫秒，写成合适的单位。 */
 export const span = (ms: number | undefined): string =>

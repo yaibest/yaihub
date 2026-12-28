@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -480,7 +481,7 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, name string) 
 	if err == nil {
 		what := "创建了凭据"
 		if out.Version > 1 {
-			what = "轮换了凭据，之后启动的副本使用新值"
+			what = "轮换了凭据，之后启动的副本使用新值；外部来源马上使用新值"
 		}
 		s.emit(r.Context(), api.LevelInfo, "secret/"+name, "SecretUpdated", what)
 		s.wake()
@@ -534,6 +535,15 @@ func (s *Server) secretUsers(ctx context.Context, tx pgx.Tx, name string) ([]str
 	for _, n := range catalog.SortedKeys(w.Nodes) {
 		if slices.Contains(secretRefs(w.Nodes[n].Settings), name) {
 			out = append(out, "节点 "+n)
+		}
+	}
+	es, err := getExternals(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range slices.Sorted(maps.Keys(es)) {
+		if es[k].Spec.Secret == name {
+			out = append(out, "外部来源 "+k)
 		}
 	}
 	for _, d := range w.Deployments {

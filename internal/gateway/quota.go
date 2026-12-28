@@ -36,7 +36,7 @@ func (s spending) add(r *pb.RequestRecord, zone *time.Location) {
 		return
 	}
 	day := time.UnixMilli(r.UnixMs).In(zone).Format(time.DateOnly)
-	for _, k := range wire.QuotaSubjects(r.Project, r.Person, r.KeyId) {
+	for _, k := range wire.QuotaSubjects(r) {
 		s.put(k, day, n, 1)
 	}
 }

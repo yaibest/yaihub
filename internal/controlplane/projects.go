@@ -175,7 +175,7 @@ const objectProject = `SELECT CASE split_part($1::text,'/',1)
 	WHEN 'voice' THEN coalesce((SELECT project FROM voices WHERE lower(name)=lower(substr($1, 7))), last.project, '-')
 	WHEN 'preset' THEN coalesce((SELECT project FROM presets WHERE name=substr($1, 8)), last.project, '-')
 	WHEN 'project' THEN split_part($1,'/',2)
-	WHEN 'user' THEN '-' WHEN 'directory' THEN '-'
+	WHEN 'user' THEN '-' WHEN 'directory' THEN '-' WHEN 'external' THEN '-'
 	ELSE '' END
 	FROM (SELECT (SELECT project FROM events WHERE object=$1 ORDER BY time DESC LIMIT 1) AS project) last`
 
@@ -755,6 +755,9 @@ func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, name stri
 			if err == nil && tag.RowsAffected() == 0 {
 				return notFound("项目", name)
 			}
+			if err == nil {
+				err = dropApproval(ctx, tx, name)
+			}
 			if err == nil { // 以后建同名的项目，额度从头算
 				_, err = tx.Exec(ctx, `DELETE FROM quota_usage WHERE subject=$1 OR starts_with(subject, $2)`, wire.ProjectSubject(name), wire.PersonSubject(name, ""))
 			}
@@ -847,8 +850,15 @@ func checkSameProject(ctx context.Context, tx pgx.Tx) error {
 	if err := loadDeployments(ctx, tx, w, ""); err != nil {
 		return err
 	}
+	outside, err := getExternals(ctx, tx)
+	if err != nil {
+		return err
+	}
 	for _, v := range svcs {
 		for _, t := range targetsOf(&v.Spec) {
+			if p := outside[t.External]; p != nil && !slices.Contains(p.Spec.Projects, v.Project) {
+				return conflict("服务 %s 用了外部来源 %s，项目 %s 没有放行。请先放行，或先从服务里去掉它", v.Name, t.External, v.Project)
+			}
 			if d := w.deployment(t.Deployment); d != nil && d.Project != v.Project {
 				return conflict("服务 %s 在项目 %s，它指向的部署 %s 在项目 %s。请把它们一起移动", v.Name, v.Project, d.Name, d.Project)
 			}
@@ -864,9 +874,30 @@ func checkSameProject(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// checkTargetsProject 要求服务指向的部署和服务在同一个项目里。known 是同一次提交里还没写库的部署和它的项目。
-func checkTargetsProject(ctx context.Context, q store.Querier, project string, sp *api.ServiceSpec, known map[string]string) error {
+// checkTargetsProject 要求服务指向的部署和服务在同一个项目里，外部来源放行了这个项目。
+// known 是同一次提交里还没写库的部署和它的项目，externals 是还没写库的外部来源。
+// old 是服务原来的样子：里面已经用着的外部来源，收回放行以后还能留着，不然改别的也改不了。请求反正由网关挡住。
+func checkTargetsProject(ctx context.Context, q store.Querier, project string, sp, old *api.ServiceSpec, known map[string]string, externals map[string]*externalProvider) error {
+	var outside map[string]*externalProvider
+	had := targetsOf(old)
 	for _, t := range targetsOf(sp) {
+		if err := checkTarget(t); err != nil {
+			return err
+		}
+		if t.External != "" {
+			if outside == nil {
+				var err error
+				if outside, err = getExternals(ctx, q); err != nil {
+					return err
+				}
+				maps.Copy(outside, externals)
+			}
+			kept := slices.ContainsFunc(had, func(x api.ServiceTarget) bool { return x.External == t.External })
+			if err := checkOutside(t, project, outside, kept); err != nil {
+				return err
+			}
+			continue
+		}
 		have, ok := known[t.Deployment]
 		if !ok {
 			err := q.QueryRow(ctx, `SELECT project FROM deployments WHERE name=$1`, t.Deployment).Scan(&have)

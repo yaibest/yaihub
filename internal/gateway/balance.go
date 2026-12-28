@@ -13,6 +13,7 @@ import (
 
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/pb"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
 const (
@@ -156,6 +157,8 @@ type target struct {
 	deployment string
 	weight     int32
 	adapter    string
+	external   bool // 外部来源，adapter 是模型名
+	overload   bool // 自己的部署只是忙不过来时，也可以去这个外部来源
 }
 
 // lease 是一次转发占用的副本。model 是请求里要填的模型名。
@@ -257,6 +260,15 @@ func (b *balancer) choose(c *choice) (*lease, error) {
 			options = append(options, option{t, lightest(able, b.measure(c, able, now))})
 			total += w
 		}
+	}
+	if busy { // 自己的部署只是忙不过来，等一等就有空位；这时去外部要花钱，写明了才去
+		options = slices.DeleteFunc(options, func(o option) bool {
+			if o.external && !o.overload {
+				total -= o.weight
+				return true
+			}
+			return false
+		})
 	}
 	if len(options) == 0 {
 		switch {
@@ -370,7 +382,20 @@ func (b *balancer) find(id string) (deployment string, benchmark bool) {
 }
 
 // title 用于响应头，告诉控制台请求由谁处理。
-func (l *lease) title() string { return fmt.Sprintf("%s/%d", l.deployment, l.index) }
+func (l *lease) title() string {
+	if l.recorded() == "" {
+		return l.deployment
+	}
+	return fmt.Sprintf("%s/%d", l.deployment, l.index)
+}
+
+// recorded 是记在用量和请求记录里的副本标识。外部来源没有副本，为空。
+func (l *lease) recorded() string {
+	if _, ok := wire.External(l.deployment); ok {
+		return ""
+	}
+	return l.replicaID
+}
 
 // fail 摘除副本。
 func (l *lease) fail() {

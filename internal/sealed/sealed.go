@@ -41,12 +41,21 @@ func LoadOrCreate(dir string, mayCreate bool) (*Box, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("凭据主密钥 %s 长度不对", path)
 	}
+	return newBox(key)
+}
+
+func newBox(key []byte) (*Box, error) {
 	b, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
 	a, err := cipher.NewGCM(b)
 	return &Box{a, key}, err
+}
+
+// From 用别处的一段随机秘密推出密钥，例如网关令牌。没有那段秘密就解不开。
+func From(secret []byte, label string) (*Box, error) {
+	return newBox((&Box{key: secret}).Derive(label))
 }
 
 // Derive 推出一把别的用途的密钥。主密钥不变，它就不变。

@@ -62,12 +62,11 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 容量 | `/deployments/{name}/capacity`、`/capacity-profiles` | 余量、扩容建议、容量档案（第 2 阶段） |
 | 模型配方 | `/recipes` | 按模型推荐的启动参数，只用来预填（第 2 阶段）。解析器的名字只对照过引擎源码 |
 | 官方配方 | `/recipes/upstream` | 有多少份、什么时候更新的；`/refresh` 马上更新，`/import` 用文件整份换掉 |
+| 外部来源 | `/external-providers` | 增删改查，只有管理员能写；放行哪些项目、月上限、单价（第 2 阶段）。见 [17](17-distribution.md#外部来源) |
 | 网关 | `/gateways` | 连着的和断开的；移除不会再回来的（第 2 阶段）。见 [限流](05-gateway.md#限流) |
 | 事件 | `/events` | 按对象和时间查询，支持订阅 |
 | 用量 | `/usage` | 按密钥、服务、项目、使用人、部署、最终用户和时间汇总与导出；`groupBy` 选按什么分，总行数在响应头 `X-Total-Count` 里。导出一次最多 20 万行，超过时返回 400，不会悄悄少给 |
 | 请求记录 | `/requests` | 失败的和慢的请求，按编号、服务、部署、密钥、使用人、时间查；没记下来的条数在 `omittedFailed`、`omittedSlow` 里。见 [19](19-observability.md#3-请求记录访问日志追踪)（第 2 阶段） |
-
-还要增加的接口，实现时并入上表：[官方配方](15-easy-deploy.md#接口)、[外部来源](17-distribution.md#8-接口和页面)。
 
 角色能做什么：
 

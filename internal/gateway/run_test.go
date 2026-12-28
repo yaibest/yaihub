@@ -3,16 +3,19 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +28,7 @@ import (
 
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/pki"
+	"github.com/yaibest/yaihub/internal/wire"
 	"github.com/yaibest/yaihub/test/fake-engine/engine"
 )
 
@@ -232,6 +236,78 @@ func TestRunWithControlPlane(t *testing.T) {
 	wait(t, "吊销生效", func() bool { return ask(t, http.DefaultClient, url, userKey) == 401 })
 	wait(t, "补发用量", c2.get(func() bool { return len(c2.batches) >= 2 && c2.batches[0] == first && c2.records >= 3 }))
 	wait(t, "确认后删除", func() bool { es, _ := os.ReadDir(filepath.Join(cfg.DataDir, "usage")); return len(es) == 0 })
+}
+
+// 快照里有引擎密钥和外部来源的凭据，网关把它整个加密后存盘。
+func TestSnapshotSealed(t *testing.T) { // 2-L7
+	dir := t.TempDir()
+	cfg := Config{TokenFile: filepath.Join(dir, "token"), DataDir: filepath.Join(dir, "data")}
+	path := filepath.Join(cfg.DataDir, SnapshotFile)
+	if err := errors.Join(os.Mkdir(cfg.DataDir, 0o700), os.WriteFile(cfg.TokenFile, []byte("gt-1\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	snap := newRig(t).snap
+	snap.Deployments = []*pb.GwDeployment{{Name: "dep", Replicas: []*pb.GwReplica{{Id: "r1", Endpoints: []string{"10.0.0.7:30001"}, EngineKey: "engine-secret", State: "ready"}}}}
+	snap.Externals = []*pb.GwExternal{{Name: "ali", BaseUrl: "https://vendor.example/v1", Key: "vendor-secret", Projects: []string{"p"}}}
+	load := func() *config {
+		l := &link{cfg: cfg, proxy: NewProxy(dir, nil)}
+		l.load()
+		return l.proxy.cfg.Load()
+	}
+	secret := func() bool {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !slices.ContainsFunc([]string{"engine-secret", "vendor-secret", "vendor.example", "10.0.0.7", "svc", wire.HashKey(userKey)}, func(s string) bool { return bytes.Contains(b, []byte(s)) })
+	}
+	whole := func(c *config) bool {
+		return c.services["svc"] != nil && c.externals["ali"] != nil && c.externals["ali"].Key == "vendor-secret"
+	}
+
+	(&link{cfg: cfg}).save(snap)
+	if !secret() || !whole(load()) {
+		t.Fatal("应当加密，有令牌时读得出来")
+	}
+	// 只拿到数据目录：没有令牌，或令牌不对，都读不出来，也不会用坏的配置。
+	for _, token := range []string{"", "\n", "gt-2"} {
+		_ = os.Remove(cfg.TokenFile)
+		if token != "" {
+			_ = os.WriteFile(cfg.TokenFile, []byte(token), 0o600)
+		}
+		if c := load(); len(c.services)+len(c.externals) != 0 {
+			t.Errorf("令牌 %q 不该读得出来", token)
+		}
+	}
+	_ = os.WriteFile(cfg.TokenFile, []byte("gt-1"), 0o600)
+	if !whole(load()) {
+		t.Error("令牌换回来应当还能读")
+	}
+
+	// 升级前留下的是明文：照样能用，并且马上换成加密的。没有令牌时不换，免得重启后没有配置。
+	plain, err := proto.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []bool{false, true} {
+		_ = os.WriteFile(path, plain, 0o600)
+		if _ = os.Remove(cfg.TokenFile); token {
+			_ = os.WriteFile(cfg.TokenFile, []byte("gt-1"), 0o600)
+		}
+		if !whole(load()) || secret() != token {
+			t.Errorf("有没有令牌：%v，换成加密的：%v", token, secret())
+		}
+	}
+	if i, err := os.Stat(path); err != nil || i.Mode().Perm() != 0o600 {
+		t.Error(i, err)
+	}
+	// 写坏了的文件不会让网关起不来。
+	b, _ := os.ReadFile(path)
+	b[len(b)-1] ^= 1
+	_ = os.WriteFile(path, b, 0o600)
+	if c := load(); len(c.services) != 0 {
+		t.Error("改过的文件不该读得出来")
+	}
 }
 
 func writeCert(t *testing.T, ca *pki.CA, dir string) string {

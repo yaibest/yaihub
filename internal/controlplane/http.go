@@ -205,6 +205,7 @@ var permissions = map[string]api.Role{
 	"GET /me/api-keys": api.RoleUser, "POST /me/api-keys": api.RoleUser, "DELETE /me/api-keys/{id}": api.RoleUser, "POST /me/api-keys/{id}/renew": api.RoleUser, "PUT /me/api-keys/{id}/quota": api.RoleUser, "GET /me/usage": api.RoleUser,
 	"GET /api-keys": api.RoleUser, "POST /api-keys": api.RoleAdmin, "PUT /api-keys/{id}": api.RoleAdmin, "DELETE /api-keys/{id}": api.RoleAdmin,
 	"GET /secrets": api.RoleViewer, "PUT /secrets/{name}": api.RoleAdmin, "DELETE /secrets/{name}": api.RoleAdmin,
+	"GET /external-providers": api.RoleViewer, "POST /external-providers": api.RoleAdmin, "GET /external-providers/{name}": api.RoleViewer, "PUT /external-providers/{name}": api.RoleAdmin, "DELETE /external-providers/{name}": api.RoleAdmin,
 	"GET /gateways": api.RoleViewer, "DELETE /gateways/{id}": api.RoleAdmin,
 	"GET /settings": api.RoleUser, "PUT /settings": api.RoleAdmin,
 	"GET /events": api.RoleViewer, "GET /usage": api.RoleUser, "GET /requests": api.RoleUser, "POST /apply": api.RoleOperator, "GET /prometheus/targets": api.RoleViewer,

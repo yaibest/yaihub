@@ -120,6 +120,8 @@ export function objectHref(object: string): string | undefined {
       return href('nodes', name)
     case 'gateway':
       return href('settings', 'platform')
+    case 'external':
+      return href('settings', 'external')
     case 'model':
       return href('models', name)
     case 'service':

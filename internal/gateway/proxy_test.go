@@ -378,7 +378,7 @@ func TestWeights(t *testing.T) {
 	b.update([]*pb.GwDeployment{mk("a", "ready"), mk("b", "ready"), mk("c", "ready"), mk("d", "draining")}, fleet{all: 1})
 	got := map[string]int{}
 	for range 10000 {
-		l, err := b.pick(choice{targets: []target{{"a", 90, ""}, {"b", 10, ""}, {"c", 0, ""}, {"d", 500, ""}, {"没有", 9, ""}}, path: "/p"})
+		l, err := b.pick(choice{targets: []target{{deployment: "a", weight: 90}, {deployment: "b", weight: 10}, {deployment: "c", weight: 0}, {deployment: "d", weight: 500}, {deployment: "没有", weight: 9}}, path: "/p"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -452,7 +452,7 @@ func TestEjectAndRetry(t *testing.T) {
 			if kind != "503" {
 				return
 			}
-			targets := []target{{"dep", 1, ""}}
+			targets := []target{{deployment: "dep", weight: 1}}
 			g.clock.Store(int64(ejectFor + time.Second))
 			probe, err := g.p.bal.pick(choice{targets: targets, path: "/v1/completions", only: "dep-1"})
 			if err != nil || !probe.probe {

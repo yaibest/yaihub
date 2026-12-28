@@ -10,6 +10,7 @@ import { href } from '../lib/router.ts'
 import { curlFor, pythonFor, useGatewayUrl, type SnippetInput } from '../lib/snippets.ts'
 import { Btn, Code, Empty, Load, PageHead, Panel, Segmented, Spinner } from '../ui/basic.tsx'
 import { AddImages, Attached, By, Failure, useCall, useImages } from '../ui/call.tsx'
+import { OutsideNote } from '../ui/external.tsx'
 import { Field, Input, Select, Textarea } from '../ui/form.tsx'
 import { SERVICE_STATUS } from '../ui/status.tsx'
 import { ImageGeneration } from './PlaygroundImage.tsx'
@@ -52,6 +53,7 @@ function Playground({ services, initial }: { services: readonly Service[]; initi
                   {list.map((s) => <option key={s.name} value={s.name}>{s.name}{s.state === 'available' ? '' : `（${SERVICE_STATUS[s.state].text}）`}</option>)}
                 </Select>
               </div>
+              <OutsideNote service={service} />
               {mode === 'chat' && <Chat key={service.name} model={service.name} vision={service.vision !== false} onInput={setInput} />}
               {mode === 'asr' && <Asr key={service.name} model={service.name} />}
               {mode === 'tts' && <Tts key={service.name} model={service.name} project={service.project} onInput={setInput} />}
