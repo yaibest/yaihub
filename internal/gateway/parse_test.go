@@ -259,8 +259,8 @@ func TestRecorder(t *testing.T) {
 	if c := r2.next(); !proto.Equal(a, c) {
 		t.Fatal("重发的内容应相同")
 	}
-	r2.ack(a.BatchId)
-	r2.ack(b.BatchId)
+	r2.ack(&pb.UsageAck{BatchId: a.BatchId})
+	r2.ack(&pb.UsageAck{BatchId: b.BatchId})
 	if r3, _ := newRecorder(dir); r3.next() != nil {
 		t.Fatal("确认后应删除")
 	}
@@ -295,7 +295,7 @@ func TestUnackedUsageIsResent(t *testing.T) {
 		if b := r.next(); b == nil || !sent[b.BatchId] {
 			t.Fatalf("没有重发没确认的批次：%v", b)
 		} else {
-			r.ack(b.BatchId)
+			r.ack(&pb.UsageAck{BatchId: b.BatchId})
 		}
 	}
 	if b := r.next(); b == nil || sent[b.BatchId] {

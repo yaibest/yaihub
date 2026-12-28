@@ -138,7 +138,7 @@ func TestLeaderFailover(t *testing.T) { // 2-E1
 }
 
 // dropLeader 断开主实例持有锁的那条数据库连接，效果和重启数据库一样：主实例会退下。
-func dropLeader(t *testing.T, s *Server) {
+func dropLeader(t testing.TB, s *Server) {
 	t.Helper()
 	if _, err := s.db.Exec(t.Context(), `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`, leaderLock); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func dropLeader(t *testing.T, s *Server) {
 }
 
 // listModels 用一个密钥问网关有哪些模型，返回状态码；网关还不认识这个密钥时是 401。
-func listModels(t *testing.T, gw, key string) int {
+func listModels(t testing.TB, gw, key string) int {
 	t.Helper()
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, gw+"/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+key)

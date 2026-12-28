@@ -45,7 +45,7 @@ const (
 	nextServer     = 200 * time.Millisecond
 	maxServerPause = 700 * time.Millisecond // 加上抖动，不超过 1 秒就试下一个地址
 	statsEvery     = time.Second
-	statsAtLeast   = 5 * time.Second
+	statsAtLeast   = 2 * time.Second // 控制面 5 秒没听到就替这个网关留出限流和额度
 	reconnectMin   = 500 * time.Millisecond
 	reconnectMax   = 10 * time.Second
 	stableAfter    = 30 * time.Second
@@ -67,9 +67,12 @@ type link struct {
 	port  func() int32 // 指标端点的端口
 	token atomic.Value // 抓取指标用的令牌，控制面下发
 
+	leaving atomic.Bool // 正在退出，断开后不再重连
+
 	mu      sync.Mutex
-	conn    *grpc.ClientConn // 当前连着的主控制面
-	servers []string         // 快照里给出的全部控制面实例
+	conn    *grpc.ClientConn          // 当前连着的主控制面
+	out     chan<- *pb.GatewayMessage // 发往它的消息
+	servers []string                  // 快照里给出的全部控制面实例
 }
 
 var (
@@ -150,10 +153,32 @@ func (l *link) connected() bool {
 	return l.conn != nil
 }
 
-func (l *link) attach(c *grpc.ClientConn) {
+func (l *link) attach(c *grpc.ClientConn, out chan<- *pb.GatewayMessage) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.conn = c
+	l.conn, l.out = c, out
+}
+
+// leave 在退出前交上全部用量，再和控制面告别，它就不再替这个网关留着限流和额度的那一份。
+// 交不上时不告别：用量还在磁盘上，这个网关下次启动时再交。
+func (l *link) leave(wait time.Duration) {
+	l.leaving.Store(true)
+	for end := time.Now().Add(wait); l.connected() && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if l.usage.flush(true); !l.usage.empty() {
+			continue
+		}
+		l.mu.Lock()
+		out := l.out
+		l.mu.Unlock()
+		select {
+		case out <- &pb.GatewayMessage{Kind: &pb.GatewayMessage_Bye{Bye: &pb.Goodbye{}}}:
+		default:
+			continue
+		}
+		for end = time.Now().Add(time.Second); l.connected() && time.Now().Before(end); time.Sleep(5 * time.Millisecond) { // 控制面记下之后会断开
+		}
+		return
+	}
 }
 
 func (l *link) snapshotPath() string { return filepath.Join(l.cfg.DataDir, SnapshotFile) }
@@ -201,11 +226,12 @@ func (l *link) run(ctx context.Context) {
 		all := l.addresses()
 		server := following(all, last, failed > 0)
 		err := l.session(ctx, server, len(all) > 1)
-		l.attach(nil)
+		l.attach(nil, nil)
 		l.usage.connected(false)
 		l.proxy.limits.disconnected()
+		l.proxy.quotas.disconnected()
 		last = server
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || l.leaving.Load() {
 			return
 		}
 		if time.Since(began) > stableAfter {
@@ -295,7 +321,7 @@ func (l *link) session(ctx context.Context, server string, others bool) error {
 			}
 		}
 	}()
-	out <- &pb.GatewayMessage{Kind: &pb.GatewayMessage_Hello{Hello: &pb.GatewayHello{Id: l.cfg.ID, Version: version.Version, Protocol: wire.Protocol, Addresses: localAddresses(), Pool: l.cfg.Pool, MetricsPort: l.port()}}}
+	out <- &pb.GatewayMessage{Kind: &pb.GatewayMessage_Hello{Hello: &pb.GatewayHello{Id: l.cfg.ID, Version: version.Version, Protocol: wire.Protocol, Addresses: localAddresses(), Pool: l.cfg.Pool, MetricsPort: l.port(), Quotas: true}}}
 	started := false
 	var applied, announced int64 // 这次连接里收到的快照版本，和控制面上一次说的版本
 	heard := false               // 旧版控制面不报状态，听到第一次之后才计时
@@ -345,7 +371,7 @@ func (l *link) session(ctx context.Context, server string, others bool) error {
 				if first != nil {
 					first.Stop()
 				}
-				l.attach(conn)
+				l.attach(conn, out)
 				slog.Info("已连接控制面", "server", server)
 				l.usage.connected(true)
 				go l.report(ctx, out)
@@ -363,7 +389,9 @@ func (l *link) session(ctx context.Context, server string, others bool) error {
 		case *pb.GatewayUpdate_Limits:
 			l.proxy.limits.receive(k.Limits)
 		case *pb.GatewayUpdate_Ack:
-			l.usage.ack(k.Ack.BatchId)
+			l.usage.ack(k.Ack)
+		case *pb.GatewayUpdate_Quotas:
+			l.proxy.quotas.receive(k.Quotas)
 		case *pb.GatewayUpdate_Probe:
 			go func() {
 				r := probe(ctx, k.Probe)
@@ -402,9 +430,9 @@ func (l *link) report(ctx context.Context, out chan<- *pb.GatewayMessage) {
 	var lastAt time.Time
 	for {
 		inflight, ejected := l.proxy.bal.stats()
-		s := &pb.GatewayStats{SnapshotVersion: l.proxy.cfg.Load().version, Inflight: inflight, Ejected: ejected}
+		s := &pb.GatewayStats{SnapshotVersion: l.proxy.cfg.Load().version, Inflight: inflight, Ejected: ejected, Backlog: l.usage.backlog()}
 		s.Sessions, s.ServiceSessions = l.proxy.sessions.counts()
-		if l.proxy.limits.report(s) || last == nil || !maps.Equal(s.Sessions, last.Sessions) || !maps.Equal(s.ServiceSessions, last.ServiceSessions) || time.Since(lastAt) >= statsAtLeast || s.SnapshotVersion != last.SnapshotVersion || !maps.Equal(s.Inflight, last.Inflight) || !slices.Equal(s.Ejected, last.Ejected) {
+		if l.proxy.limits.report(s) || last == nil || !maps.Equal(s.Sessions, last.Sessions) || !maps.Equal(s.ServiceSessions, last.ServiceSessions) || time.Since(lastAt) >= statsAtLeast || s.SnapshotVersion != last.SnapshotVersion || s.Backlog != last.Backlog || !maps.Equal(s.Inflight, last.Inflight) || !slices.Equal(s.Ejected, last.Ejected) {
 			if !put(&pb.GatewayMessage{Kind: &pb.GatewayMessage_Stats{Stats: s}}) {
 				return
 			}

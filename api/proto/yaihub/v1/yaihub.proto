@@ -254,9 +254,20 @@ message GatewayMessage {
     UsageBatch usage = 2;
     GatewayStats stats = 3;
     ProbeResult probe = 4;
+    Goodbye bye = 5;
   }
 }
-message GatewayHello { string id = 1; string version = 2; int32 protocol = 3; repeated string addresses = 4; string pool = 5; int32 metrics_port = 6; } // pool 为空是共用网关；metrics_port 为 0 表示没有指标端点
+message GatewayHello {
+  string id = 1;
+  string version = 2;
+  int32 protocol = 3;
+  repeated string addresses = 4;
+  string pool = 5;                // 空是共用网关
+  int32 metrics_port = 6;         // 0 表示没有指标端点
+  bool quotas = 7;                // 认得额度：退出前会告别，会报 backlog，认得 UsageAck.retry
+}
+// 网关正常退出，用量都已经交上。控制面不再替它留着限流和额度的那一份。
+message Goodbye {}
 message UsageBatch {
   string batch_id = 1;
   repeated RequestRecord records = 2;
@@ -303,6 +314,8 @@ message RequestRecord {
   string endpoint = 12;
   string voice = 13;              // 用到的平台音色标识，用于记录谁使用过
   int64 images = 14;              // 生成的图片张数
+  string project = 15;            // 请求开始时，密钥（体验页是服务）所在的项目
+  string person = 16;             // 个人密钥的主人，或体验页的使用人
 }
 message GatewayStats {
   int64 snapshot_version = 1;
@@ -313,6 +326,7 @@ message GatewayStats {
   repeated LimitCount limits = 6;          // 本网关的计数，只含变化的对象
   int64 limits_seq = 7;                    // 大于 0 时控制面要用 LimitShare 应答
   bool limits_full = 8;                    // limits 是全部计数，替换之前上报的
+  bool backlog = 9;                        // 上次断开期间攒下的用量还没有交完
 }
 // 一个限流对象的计数。请求数和 token 数只在 minute 这一分钟内有效。
 message LimitCount {
@@ -337,11 +351,43 @@ message GatewayUpdate {
     UsageAck ack = 3;
     LimitShare limits = 4;
     SnapshotStatus status = 5;
+    QuotaUpdate quotas = 6;
   }
   uint64 fencing_token = 10;      // 含义同 ControlMessage
   uint64 epoch = 11;
 }
-message UsageAck { string batch_id = 1; }
+message UsageAck {
+  string batch_id = 1;
+  bool retry = 2;                 // 没有保存成，请马上重发。只发给认得额度的网关：旧网关会当成已经保存
+  repeated QuotaUsed used = 3;    // 这一批涉及的对象，已用量里已经含了这一批
+}
+// 额度的数量。
+message QuotaAmount {
+  int64 tokens = 1;
+  int64 requests = 2;
+  int64 images = 3;
+}
+// 一个额度对象用了多少。规则见设计 17“只有一本账”。
+message QuotaUsed {
+  string subject = 1;             // project/<名字>、person/<项目>/<名字>、key/<标识>
+  string day = 2;                 // 哪一天的数，YYYY-MM-DD，按快照里的时区
+  QuotaAmount today = 3;
+  QuotaAmount month = 4;
+  QuotaAmount held = 5;           // 替断开的网关留着的，只针对现在的额度
+  QuotaAmount share = 6;          // 收到的网关断开以后还能用多少，包括它还没报上来的
+}
+// 控制面每秒发一次。没有变化时是空的，网关据此知道手上的数还是新的。
+message QuotaUpdate {
+  repeated QuotaUsed used = 1;    // 只含有变化的
+  bool full = 2;                  // 是全部，替换之前收到的
+}
+// 一天或一个月一共能用多少，0 表示不限。
+message GwQuota {
+  bool monthly = 1;
+  int64 tokens = 2;
+  int64 requests = 3;
+  int64 images = 4;
+}
 // 控制面每 10 秒告诉网关一次。网关据此发现自己“连着但收不到新配置”，断开重连。
 message SnapshotStatus {
   int64 version = 1;              // 应该已经收到的快照版本；0 表示控制面还没有生成
@@ -353,7 +399,7 @@ message GatewaySnapshot {
   repeated GwService services = 2;
   repeated GwDeployment deployments = 3;
   repeated GwKey keys = 4;
-  int32 gateway_count = 5;
+  int32 gateway_count = 5;        // 包括断开的
   string internal_key_hash = 6;   // 不再使用：体验页改用控制面签的身份证明，见 internal/wire 的 Person
   repeated GwProject projects = 7;
   bytes token_key = 8;            // 签发和校验短期令牌、体验页身份证明的密钥，所有网关相同
@@ -364,6 +410,8 @@ message GatewaySnapshot {
   int64 slow_request_ms = 13;     // 非流式请求的总时间超过它就记为慢
   int64 built_unix_ms = 14;       // 生成的时间
   string metrics_token = 15;      // 抓取网关 /metrics 用的令牌，全集群相同
+  string time_zone = 16;          // 额度的一天从哪里的 0 点开始，IANA 名字
+  int32 gateways_away = 17;       // 断开了、又没有正常退出的网关，限流和额度要替它们留一份
 }
 // 项目的上限，0 表示不限。
 message GwProject {
@@ -373,6 +421,9 @@ message GwProject {
   int32 max_sessions = 4;
   int32 max_inflight = 5;
   int64 ipm = 6;                  // 每分钟图片张数
+  GwQuota quota = 7;
+  GwQuota person_quota = 8;       // 每个人的默认额度
+  map<string, GwQuota> people = 9; // 单独给某个人定的
 }
 message GwVoice {
   string id = 1;                  // 重新上传后改变
@@ -439,6 +490,8 @@ message GwKey {
   int32 max_sessions = 9;         // 同时进行的实时会话数
   int64 ipm = 10;                 // 每分钟图片张数
   string paused = 11;             // 个人密钥暂停的原因，原样告诉调用方；空表示没有暂停。暂停时 expires_unix 是 1，旧版网关会当成过期
+  GwQuota quota = 12;
+  string person = 13;             // 个人密钥的主人
   bool benchmark = 20;            // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
   string benchmark_replica = 21;  // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 }

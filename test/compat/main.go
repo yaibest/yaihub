@@ -33,14 +33,14 @@ const (
 )
 
 // stack 是一套只在本机运行的假引擎和网关。
-type stack struct{ url, key, dir string }
+type stack struct{ url, key, small, dir string }
 
 func start(ctx context.Context, listen string) (*stack, error) {
 	dir, err := os.MkdirTemp("", "yaihub-compat-")
 	if err != nil {
 		return nil, err
 	}
-	s := &stack{key: wire.NewSecret("yk-"), dir: dir}
+	s := &stack{key: wire.NewSecret("yk-"), small: wire.NewSecret("yk-"), dir: dir}
 	d := &pb.GwDeployment{Name: "demo"}
 	for i := range replica {
 		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
@@ -54,7 +54,7 @@ func start(ctx context.Context, listen string) (*stack, error) {
 		d.Replicas = append(d.Replicas, &pb.GwReplica{Id: fmt.Sprintf("r%d", i+1), Index: int32(i + 1), State: "ready", Endpoints: []string{ln.Addr().String()}, EngineKey: key,
 			Paths: []string{"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses", "/v1/messages", "/v1/messages/count_tokens"}})
 	}
-	snap := &pb.GatewaySnapshot{GatewayCount: 1, Deployments: []*pb.GwDeployment{d}, Keys: []*pb.GwKey{{Id: "compat", Hash: wire.HashKey(s.key)}},
+	snap := &pb.GatewaySnapshot{GatewayCount: 1, Deployments: []*pb.GwDeployment{d}, Keys: []*pb.GwKey{{Id: "compat", Hash: wire.HashKey(s.key)}, {Id: "small", Hash: wire.HashKey(s.small), Quota: &pb.GwQuota{Monthly: true, Requests: 1}}},
 		Services: []*pb.GwService{{Name: service, CreatedUnix: time.Now().Unix(), Targets: []*pb.GwTarget{{Deployment: "demo", Weight: 1}}}}}
 	b, err := proto.Marshal(snap)
 	if err != nil {
@@ -91,7 +91,7 @@ func (s *stack) run(ctx context.Context, env []string, name string, args ...stri
 	}
 	c := exec.CommandContext(ctx, name, args...)
 	c.Dir = s.dir
-	c.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + os.TempDir(), "LANG=en_US.UTF-8", "YAIHUB_URL=" + s.url, "YAIHUB_KEY=" + s.key, "YAIHUB_MODEL=" + service}, env...)
+	c.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + os.TempDir(), "LANG=en_US.UTF-8", "YAIHUB_URL=" + s.url, "YAIHUB_KEY=" + s.key, "YAIHUB_MODEL=" + service, "YAIHUB_QUOTA_KEY=" + s.small}, env...)
 	c.WaitDelay = 5 * time.Second
 	b, err := c.CombinedOutput()
 	return string(b), err
@@ -134,7 +134,7 @@ func claude(ctx context.Context, s *stack) error {
 }
 
 func main() {
-	usage := "用法：go run ./test/compat agents|claude|dify|serve [监听地址]"
+	usage := "用法：go run ./test/compat agents|quota|claude|dify|serve [监听地址]"
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -169,6 +169,8 @@ func do(args []string, usage string) error {
 	switch args[0] {
 	case "agents":
 		return python(ctx, s, "openai_agents.py")
+	case "quota":
+		return python(ctx, s, "openai_quota.py")
 	case "dify":
 		return python(ctx, s, "dify_plugin_check.py")
 	case "claude":

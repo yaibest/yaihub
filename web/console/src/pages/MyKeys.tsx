@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { api } from '../api/client.ts'
 import { useProjects, useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
-import type { ApiKey, Service } from '../api/types.ts'
+import type { ApiKey, MyQuota, Service } from '../api/types.ts'
 import { useNow } from '../lib/clock.ts'
 import { expiry, VALIDITY } from '../lib/expiry.ts'
 import { axis, kindLabel, num } from '../lib/format.ts'
@@ -18,8 +18,9 @@ import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { Check, Choices, Field, Input, Select } from '../ui/form.tsx'
 import { Metric, Metrics } from '../ui/metric.tsx'
 import { useDefaultProject } from '../ui/project.tsx'
+import { fromQuotaForm, QuotaFields, QuotaUse, toQuotaForm } from '../ui/quota.tsx'
 import { SERVICE_STATUS, Status, WARN } from '../ui/status.tsx'
-import { KeyStatus, keyLimits, servicesText } from './Keys.tsx'
+import { KeyLimits, KeyStatus, servicesText } from './Keys.tsx'
 
 /** 到期前几天开始提醒。 */
 const SOON = 7
@@ -59,6 +60,7 @@ export function MyKeysPage() {
   const open = projects.filter((p) => p.selfService)
   const [creating, setCreating] = useState(false)
   const [renewing, setRenewing] = useState<ApiKey>()
+  const [limiting, setLimiting] = useState<ApiKey>()
   const many = projects.length > 1
   const closed = projects.length > 0 && open.length === 0
   const revoke = async (k: ApiKey) => {
@@ -93,11 +95,11 @@ export function MyKeysPage() {
                         <td className="mono small nowrap">{k.prefix}…</td>
                         <td><KeyStatus of={k} now={now} /></td>
                         <td className="small">{servicesText(k, many)}</td>
-                        <td className="wrap">{keyLimits(k)}</td>
+                        <td className="wrap"><KeyLimits of={k} /></td>
                         <td className="small nowrap">{until.state === 'soon' ? <Status info={{ ...WARN, text: until.text }} /> : until.text}</td>
                         <td className="small nowrap">{k.lastUsedAt ? <Ago at={k.lastUsedAt} /> : <span className="muted">从未使用</span>}</td>
                         <td className="num">{num(k.requestsToday ?? 0)}</td>
-                        <td className="actions"><RowMenu name={k.name}><MenuItem onClick={() => setRenewing(k)}>续期</MenuItem><MenuItem danger onClick={() => revoke(k)}>吊销</MenuItem></RowMenu></td>
+                        <td className="actions"><RowMenu name={k.name}><MenuItem onClick={() => setRenewing(k)}>续期</MenuItem><MenuItem onClick={() => setLimiting(k)}>改额度</MenuItem><MenuItem danger onClick={() => revoke(k)}>吊销</MenuItem></RowMenu></td>
                       </tr>
                     )
                   })}
@@ -107,11 +109,33 @@ export function MyKeysPage() {
           </Panel>
         )}
       </Load>
+      <Left />
       <Used person={user.name} />
       <Load query={services}>{(items) => <Callable services={items} />}</Load>
       {creating && <CreateKey keys={keys.data ?? []} services={services.data ?? []} onClose={() => setCreating(false)} />}
+      {limiting && <LimitKey of={limiting} onClose={() => setLimiting(undefined)} />}
       {renewing && <RenewKey of={renewing} onClose={() => setRenewing(undefined)} />}
     </>
+  )
+}
+
+const LAYER: Record<MyQuota['layer'], (q: MyQuota) => [string, string]> = {
+  person: (q) => [`我在 ${q.project} 里`, '体验页和个人密钥合在一起算'],
+  project: (q) => [`整个 ${q.project} 项目`, '大家合用'],
+  key: (q) => [`密钥 ${q.keyName}`, '只管这一把'],
+}
+
+/** 剩余额度。先用完的那一个先停，所以都列出来。没有设额度就不显示。 */
+function Left() {
+  const items = useQuery('my-quotas', () => api('get', '/me/usage'), 10_000).data ?? []
+  if (items.length === 0) return null
+  return (
+    <Panel title="我的额度" note="哪一个先用完，就停在哪一个，到时间自动恢复。急用时，密钥的自己改，别的找项目管理员。">
+      {items.map((q) => {
+        const [title, note] = LAYER[q.layer](q)
+        return <div className="item" key={`${q.layer}/${q.project}/${q.key ?? ''}`}><span className="min-w-0 flex-1"><b>{title}</b> <span className="small muted">{note}</span></span><QuotaUse quota={q.quota} used={q.used} label={title} column /></div>
+      })}
+    </Panel>
   )
 }
 
@@ -175,10 +199,12 @@ function CreateKey({ keys, services, onClose }: { keys: readonly ApiKey[]; servi
   const [days, setDays] = useState(DEFAULT_DAYS)
   const [some, setSome] = useState(false)
   const [chosen, setChosen] = useState<string[]>([])
+  const [limited, setLimited] = useState(false)
+  const [quota, setQuota] = useState(() => toQuotaForm(undefined))
   const [created, setCreated] = useState('')
   const inside = services.filter((s) => !s.project || s.project === project)
   const full = keys.filter((k) => k.project === project && alive(k, now)).length >= MAX_KEYS
-  const save = () => act(async () => setCreated((await api('post', '/me/api-keys', { body: { name: name.trim(), project, services: some ? chosen : [], days } })).key))
+  const save = () => act(async () => setCreated((await api('post', '/me/api-keys', { body: { name: name.trim(), project, services: some ? chosen : [], days, quota: limited ? fromQuotaForm(quota) : undefined } })).key))
   if (created) return <Created secret={created} services={some ? inside.filter((s) => chosen.includes(s.name)) : inside} onClose={onClose} />
   return (
     <Modal title="新建密钥" onClose={onClose}>
@@ -193,6 +219,8 @@ function CreateKey({ keys, services, onClose }: { keys: readonly ApiKey[]; servi
       </div>
       <Check checked={some} onChange={setSome}>只允许访问指定的服务</Check>
       {some && <div className="inset">{inside.map((s) => <Check key={s.name} checked={chosen.includes(s.name)} onChange={(on) => setChosen(on ? [...chosen, s.name] : chosen.filter((x) => x !== s.name))}>{s.name}</Check>)}{inside.length === 0 && '还没有服务'}</div>}
+      <Check checked={limited} onChange={setLimited}>给这把密钥定额度 <span className="muted">免得程序写错了，一下子用光</span></Check>
+      {limited && <div className="inset"><QuotaFields form={quota} onChange={setQuota} /></div>}
       {full && <Note status={WARN}>你在 {project} 里已经有 {MAX_KEYS} 把密钥，不能再多。请先吊销不用的。</Note>}
       <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" disabled={!name.trim() || !project || full || (some && chosen.length === 0)} onClick={save}>创建</Btn></ModalFoot>
     </Modal>
@@ -214,6 +242,20 @@ function Created({ secret, services, onClose }: { secret: string; services: read
         </>
       )}
       <ModalFoot><Btn kind="primary" onClick={onClose}>已保存，关闭</Btn></ModalFoot>
+    </Modal>
+  )
+}
+
+function LimitKey({ of: k, onClose }: { of: ApiKey; onClose: () => void }) {
+  const [form, setForm] = useState(() => toQuotaForm(k.quota))
+  const save = async () => {
+    if (await act(() => api('put', '/me/api-keys/{id}/quota', { path: { id: k.id }, body: fromQuotaForm(form) }), '额度已保存，几秒内生效')) onClose()
+  }
+  return (
+    <Modal title={`${k.name} 的额度`} onClose={onClose}>
+      <QuotaFields form={form} onChange={setForm} />
+      <p className="hint">0 为不限。项目和你自己的额度照样管着它。</p>
+      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" onClick={save}>保存</Btn></ModalFoot>
     </Modal>
   )
 }

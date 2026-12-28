@@ -91,10 +91,10 @@ func TestImageLimitShared(t *testing.T) { // 2-I4
 	l := newLimiter()
 	q := []quota{{subject: "key/a", ipm: 10}}
 	take := counts{images: 3}
-	if _, _, e := l.enter(t.Context(), q, take, 2); e != nil {
+	if _, _, e := l.enter(t.Context(), q, take, fleet{all: 2}); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e := l.enter(t.Context(), q, take, 2); e == nil {
+	if _, _, e := l.enter(t.Context(), q, take, fleet{all: 2}); e == nil {
 		t.Fatal("联系不上控制面时每个网关只有 5 张")
 	}
 	s := &pb.GatewayStats{}
@@ -102,10 +102,10 @@ func TestImageLimitShared(t *testing.T) { // 2-I4
 		t.Fatal(s)
 	}
 	l.receive(&pb.LimitShare{Seq: s.LimitsSeq, Others: []*pb.LimitCount{{Subject: "key/a", Minute: time.Now().Unix() / 60, Images: 5}}})
-	if v, _, e := l.check(q, take, 2, true, time.Now()); v != deny || e == nil {
+	if v, _, e := l.check(q, q, take, fleet{all: 2}, true, time.Now()); v != deny || e == nil {
 		t.Fatal("3+5+3 超过 10")
 	}
-	if v, _, _ := l.check(q, counts{images: 2}, 2, true, time.Now()); v == deny {
+	if v, _, _ := l.check(q, q, counts{images: 2}, fleet{all: 2}, true, time.Now()); v == deny {
 		t.Fatal("3+5+2 没有超过")
 	}
 }

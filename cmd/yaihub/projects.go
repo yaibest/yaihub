@@ -25,6 +25,7 @@ type projectFlags struct {
 	desc, pools, members     string
 	quota, sessions, waiting int
 	rpm, tpm, ipm            int64
+	usage, person            quotaFlag
 }
 
 func (x *projectFlags) register(f *flag.FlagSet) {
@@ -38,6 +39,24 @@ func (x *projectFlags) register(f *flag.FlagSet) {
 	f.Int64Var(&x.ipm, "ipm", 0, "每分钟图片张数，0 表示不限")
 	f.IntVar(&x.sessions, "max-sessions", 0, "实时会话数，0 表示不限")
 	f.IntVar(&x.waiting, "max-inflight", 0, "在途请求数，0 表示不限")
+	f.Var(&x.usage, "usage-quota", "整个项目的"+quotaUsage)
+	f.Var(&x.person, "person-quota", "每个人默认的"+quotaUsage)
+}
+
+// submit 新建或修改项目。每个人的默认额度由项目管理员定，是另一个接口。
+func (x *projectFlags) submit(ctx context.Context, s *session, method, path string, p api.Project) error {
+	in := x.body(p)
+	person := false
+	x.fs.Visit(func(f *flag.Flag) { person = person || f.Name == "person-quota" })
+	if !person || x.fs.NFlag() > 1 || method == "POST" {
+		if err := s.call(ctx, method, path, in, nil); err != nil {
+			return err
+		}
+	}
+	if !person {
+		return nil
+	}
+	return s.call(ctx, "PUT", "/projects/"+esc(p.Name)+"/person-quota", x.person.Quota, nil)
 }
 
 // body 在已有的项目上改掉写了的选项。用 map 提交，才能把名单清空。
@@ -63,9 +82,11 @@ func (x *projectFlags) body(p api.Project) map[string]any {
 			p.Limits.MaxSessions = x.sessions
 		case "max-inflight":
 			p.Limits.MaxInflight = x.waiting
+		case "usage-quota":
+			p.Quota = x.usage.Quota
 		}
 	})
-	in["limits"] = p.Limits
+	in["limits"], in["quota"] = p.Limits, p.Quota
 	return in
 }
 
@@ -82,27 +103,27 @@ func init() {
 		if err := s.call(ctx, "GET", "/projects", nil, &ps); err != nil {
 			return err
 		}
-		table("名称\t已用卡 / 配额\t资源池\t部署\t服务\t密钥\t成员\t说明", func(add func(...any)) {
+		table("名称\t已用卡 / 配额\t已用额度\t资源池\t部署\t服务\t密钥\t成员\t说明", func(add func(...any)) {
 			for _, p := range ps {
 				pools := strings.Join(p.Pools, ",")
 				if pools == "" {
 					pools = "全部"
 				}
-				add(p.Name, quota(p.DevicesUsed, p.DeviceQuota), pools, p.Deployments, p.Services, p.ApiKeys, len(p.Members), p.Description)
+				add(p.Name, quota(p.DevicesUsed, p.DeviceQuota), quotaCell(p.Quota, p.QuotaUsed), pools, p.Deployments, p.Services, p.ApiKeys, len(p.Members), p.Description)
 			}
 		})
 		return nil
 	})})
 	var made, changed projectFlags
-	register(command{"project create", "名称 [--quota 卡数] [--pools 池,池] [--members 用户,用户]", "新建项目", remote(1, 1, made.register, func(ctx context.Context, s *session, p []string) error {
-		return s.call(ctx, "POST", "/projects", made.body(api.Project{Name: p[0]}), nil)
+	register(command{"project create", "名称 [--quota 卡数] [--usage-quota 额度] [--pools 池,池] [--members 用户,用户]", "新建项目", remote(1, 1, made.register, func(ctx context.Context, s *session, p []string) error {
+		return made.submit(ctx, s, "POST", "/projects", api.Project{Name: p[0]})
 	})})
-	register(command{"project set", "名称 [--quota 卡数] [--pools 池,池] [--members 用户,用户]", "修改项目；没写的选项保持不变", remote(1, 1, changed.register, func(ctx context.Context, s *session, p []string) error {
+	register(command{"project set", "名称 [--quota 卡数] [--usage-quota 额度] [--pools 池,池] [--members 用户,用户]", "修改项目；没写的选项保持不变", remote(1, 1, changed.register, func(ctx context.Context, s *session, p []string) error {
 		var old api.Project
 		if err := s.call(ctx, "GET", "/projects/"+esc(p[0]), nil, &old); err != nil {
 			return err
 		}
-		return s.call(ctx, "PUT", "/projects/"+esc(p[0]), changed.body(old), nil)
+		return changed.submit(ctx, s, "PUT", "/projects/"+esc(p[0]), old)
 	})})
 	register(command{"project rm", "名称", "删除空项目", remote(1, 1, nil, func(ctx context.Context, s *session, p []string) error {
 		return s.call(ctx, "DELETE", "/projects/"+esc(p[0]), nil, nil)

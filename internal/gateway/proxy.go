@@ -49,6 +49,7 @@ type apiError struct {
 	status          int
 	typ, code, text string
 	retryAfter      string
+	final           bool   // 等一会儿再试也没有用，告诉 SDK 不要自动重试
 	request         string // 请求编号
 }
 
@@ -121,6 +122,9 @@ func writeError(w http.ResponseWriter, r *http.Request, e *apiError) {
 	if e.retryAfter != "" {
 		w.Header().Set("Retry-After", e.retryAfter)
 	}
+	if e.final {
+		w.Header().Set("X-Should-Retry", "false") // OpenAI 和 Anthropic 的 SDK 都认
+	}
 	if e.status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
@@ -134,7 +138,7 @@ type config struct {
 	keys     map[string]*pb.GwKey // 按哈希
 	services map[string]*pb.GwService
 	ordered  []*pb.GwService
-	gateways int32
+	fleet    fleet
 	projects map[string]*pb.GwProject
 	voices   map[string]*pb.GwVoice // 按小写的名字
 	keysByID map[string]*pb.GwKey
@@ -146,9 +150,10 @@ type config struct {
 }
 
 func newConfig(s *pb.GatewaySnapshot) *config {
-	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, gateways: max(1, s.GatewayCount),
+	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, fleet: fleet{all: int64(max(1, s.GatewayCount))},
 		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, byLoad: map[string]bool{}, media: s.MediaDomains,
 		slowFirstToken: defaultSlowFirstToken, slowRequest: defaultSlowRequest}
+	c.fleet.away = max(0, min(int64(s.GatewaysAway), c.fleet.all-1))
 	if s.SlowFirstTokenMs > 0 {
 		c.slowFirstToken = time.Duration(s.SlowFirstTokenMs) * time.Millisecond
 	}
@@ -188,6 +193,7 @@ type Proxy struct {
 	meters    *meters
 
 	limits   *limiter
+	quotas   *quotaBook
 	sessions *sessionBook
 	voices   *voiceBook
 }
@@ -196,7 +202,7 @@ const routingLeastLoad = "least_load"
 
 // NewProxy 新建处理器。spoolDir 存放上传中的大文件，record 接收用量记录。
 func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
-	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), sessions: newSessionBook(), meters: newMeters()}
+	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), quotas: newQuotaBook(""), sessions: newSessionBook(), meters: newMeters()}
 	// 副本所在的机器突然断网时，对端不会关闭连接。空闲 5 秒后每 3 秒探测一次，3 次没有回应就断开，
 	// 调用方在 15 秒左右收到错误，而不是一直等到超时。
 	d := &net.Dialer{Timeout: dialTimeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 3 * time.Second, Count: 3}, Control: limitUnacked}
@@ -216,6 +222,7 @@ func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
 func (p *Proxy) Apply(s *pb.GatewaySnapshot) {
 	p.bal.update(s.Deployments)
 	p.sessions.update(s.Deployments)
+	p.quotas.setZone(s.TimeZone)
 	c, deployments := newConfig(s), map[string]bool{}
 	for _, d := range s.Deployments {
 		deployments[d.Name] = true
@@ -384,8 +391,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	x.serve()
 }
 
-// limit 按调用方的上限占用一个请求或会话的名额，请求结束时放掉。
+// limit 先看额度还够不够，再按调用方的上限占用一个请求或会话的名额，请求结束时放掉。
 func (x *exchange) limit() *apiError {
+	if e := x.checkQuota(amounts{wire.InTokens: 1, wire.InRequests: 1}); e != nil {
+		return e
+	}
 	qs := x.quotas()
 	if len(qs) == 0 {
 		return nil
@@ -395,7 +405,7 @@ func (x *exchange) limit() *apiError {
 	if isUpgrade(x.r) {
 		take = takeSession
 	}
-	t, b, e := x.p.limits.enter(x.r.Context(), qs, take, x.cfg.gateways)
+	t, b, e := x.p.limits.enter(x.r.Context(), qs, take, x.cfg.fleet)
 	b.header(x.w.Header())
 	x.ticket = t
 	return e
@@ -487,6 +497,8 @@ type exchange struct {
 	lease     *lease
 	used      tokens
 	images    int64
+	sent      bool  // 请求到过副本
+	returned  int64 // 已经返回给调用方的，估算成多少 token
 
 	benchmark string // 压测的副本
 	byLoad    bool
@@ -528,6 +540,7 @@ func (x *exchange) serve() {
 		return
 	}
 	status, tk := x.forward(pl)
+	tk = x.settle(status, tk, pl)
 	if status < 200 || status >= 300 {
 		images.undo()
 		x.images = 0
@@ -542,12 +555,15 @@ func (x *exchange) takeImages(pl *payload) (*ticket, *apiError) {
 		return t, nil
 	}
 	x.images = pl.images
+	if e := x.checkQuota(amounts{wire.InImages: pl.images}); e != nil {
+		return t, e
+	}
 	qs := slices.DeleteFunc(x.quotas(), func(q quota) bool { return q.ipm <= 0 })
 	if len(qs) == 0 {
 		return t, nil
 	}
 	x.enter(stageLimit)
-	t, _, e := x.p.limits.enter(x.r.Context(), qs, counts{images: pl.images}, x.cfg.gateways)
+	t, _, e := x.p.limits.enter(x.r.Context(), qs, counts{images: pl.images}, x.cfg.fleet)
 	return t, e
 }
 
@@ -560,6 +576,9 @@ func (x *exchange) prepare(pl *payload) *apiError {
 			}
 			x.voice = v
 		}
+	}
+	if pl.background && x.r.URL.Path == pathResponses {
+		return &apiError{status: http.StatusBadRequest, typ: "invalid_request_error", code: "background_not_supported", text: "不支持 background: true：结果要另外去取，平台不提供取结果的接口。请去掉它，需要边生成边返回时用 stream: true"}
 	}
 	if pl.previous != "" && x.r.URL.Path == pathResponses {
 		x.previous, x.sticky = splitResponse(pl.previous)
@@ -808,6 +827,7 @@ func (x *exchange) send(ctx context.Context, l *lease, pl *payload) (resp *http.
 	resp, err = x.p.transport.RoundTrip(req)
 	at := connected.Load()
 	if at != nil {
+		x.sent = true
 		x.steps.enter(stageWait, *at)
 	}
 	return resp, at != nil, err
@@ -1030,8 +1050,11 @@ func (x *exchange) relay(resp *http.Response, pl *payload, dog *watchdog) (token
 			chunk := (*bp)[:n]
 			if events {
 				chunk = filter.feed(chunk)
+				x.returned = filter.chunks
 			} else {
-				whole.write(chunk)
+				if whole.write(chunk); isJSON { // 音频和图片的字节数和 token 没有关系
+					x.returned = whole.size / bytesPerToken
+				}
 				if tag != nil {
 					held = append(held, chunk...)
 					if chunk = nil; len(held) > maxResponseBody {
@@ -1075,7 +1098,12 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 	if status >= 400 && x.code == "" {
 		x.code = codeReplica
 	}
+	project, person := x.owner()
+	if wire.Failed(int32(status)) { //nolint:gosec // HTTP 状态码
+		tk = tokens{} // 没有成功的不算用量
+	}
 	rec := &pb.RequestRecord{
+		Project: project, Person: person,
 		UnixMs: x.start.UnixMilli(), KeyId: x.who.id, Service: x.service, InputTokens: tk.in, OutputTokens: tk.out, Images: x.images,
 		Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码
 	}

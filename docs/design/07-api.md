@@ -48,13 +48,13 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 副本 | `/deployments/{name}/replicas` | 列表（含成员）、重启、日志（WebSocket）、诊断 |
 | 服务 | `/services` | 增删改查、调整分流权重 |
 | 音色 | `/voices` | 上传（表单）、列表、详情（含谁用过）、删除、下载音频（运维和管理员） |
-| API 密钥 | `/api-keys` | 应用密钥：创建（指定归属人、有效期、可访问的服务）、修改、吊销、用量；个人密钥也列在里面。`/me/api-keys`：自己的个人密钥，新建、续期、吊销，什么角色都能用（第 2 阶段）。见 [17](17-distribution.md#3-自助密钥) |
+| API 密钥 | `/api-keys` | 应用密钥：创建（指定归属人、有效期、可访问的服务）、修改、吊销、用量；个人密钥也列在里面。`/me/api-keys`：自己的个人密钥，新建、续期、吊销、定额度，什么角色都能用；`/me/usage`：自己还剩多少额度（第 2 阶段）。见 [17](17-distribution.md#3-自助密钥) |
 | 凭据 | `/secrets` | 创建、更新、删除；值只写不读（1a 基本功能，1b 增加轮换） |
 | 企业账号登录 | `/auth/methods`、`/auth/oidc/login`、`/auth/oidc/callback`、`/auth/oidc/exchange` | OIDC 授权码加 PKCE；LDAP 账号直接用 `/login`。见 [登录](#企业账号登录第-2-阶段) |
 | 登录 | `/login`、`/me` | 安装时生成 `admin` 的初始密码，在日志里只打印一次，首次登录必须修改；登录后得到 24 小时有效的会话令牌，控制台和命令行通用；连续输错 5 次锁 1 分钟；忘记密码时在控制节点上运行 `yaihub reset-password` |
 | 用户与角色 | `/users` | 管理员、运维、只读（1b）、使用者（第 2 阶段），见下表 |
 | 服务账号 | `/service-accounts` | 增删改查；`/service-accounts/{name}/tokens` 建令牌（明文只返回一次）、吊销。只有管理员能用（第 2 阶段）。见 [19](19-observability.md#5-服务账号) |
-| 项目 | `/projects` | 增删改查、成员、卡数配额、限额、可用的资源池；`/projects/{name}/members/{user}` 加人、减人、停用、设为项目管理员，`/projects/{name}/self-service` 打开或关掉密钥自助，这两个项目管理员也能用；`/projects/{name}/move` 把对象移进来（第 2 阶段）。见 [项目](#项目第-2-阶段) |
+| 项目 | `/projects` | 增删改查、成员、卡数配额、限额、额度、可用的资源池；`/projects/{name}/members/{user}` 加人、减人、停用、设为项目管理员，`/projects/{name}/self-service` 打开或关掉密钥自助，`/projects/{name}/person-quota` 定每个人的额度，这三个项目管理员也能用；`/projects/{name}/move` 把对象移进来（第 2 阶段）。见 [项目](#项目第-2-阶段) |
 | 审计日志 | `/audit-logs` | 查询、导出（1b）。用 `limit` 和 `offset` 分页，符合条件的总数在响应头 `X-Total-Count` 里 |
 | 资源池 | `/pools` | 增删改查、节点归属、池级配置（第 2 阶段） |
 | 压测 | `/benchmarks` | 创建、查看报告、停止（第 2 阶段） |
@@ -62,11 +62,12 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 容量 | `/deployments/{name}/capacity`、`/capacity-profiles` | 余量、扩容建议、容量档案（第 2 阶段） |
 | 模型配方 | `/recipes` | 按模型推荐的启动参数，只用来预填（第 2 阶段）。解析器的名字只对照过引擎源码 |
 | 官方配方 | `/recipes/upstream` | 有多少份、什么时候更新的；`/refresh` 马上更新，`/import` 用文件整份换掉 |
+| 网关 | `/gateways` | 连着的和断开的；移除不会再回来的（第 2 阶段）。见 [限流](05-gateway.md#限流) |
 | 事件 | `/events` | 按对象和时间查询，支持订阅 |
 | 用量 | `/usage` | 按密钥、使用人、服务、时间汇总与导出 |
 | 请求记录 | `/requests` | 失败的和慢的请求，按编号、服务、部署、密钥、使用人、时间查；没记下来的条数在 `omittedFailed`、`omittedSlow` 里。见 [19](19-observability.md#3-请求记录访问日志追踪)（第 2 阶段） |
 
-还要增加的接口，实现时并入上表：[官方配方](15-easy-deploy.md#接口)、[额度和外部来源](17-distribution.md#8-接口和页面)。
+还要增加的接口，实现时并入上表：[官方配方](15-easy-deploy.md#接口)、[外部来源](17-distribution.md#8-接口和页面)。
 
 角色能做什么：
 

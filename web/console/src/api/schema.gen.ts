@@ -337,6 +337,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{name}/person-quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** 定这个项目里每个人的默认额度。项目管理员也能用 */
+        put: operations["setPersonQuota"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{name}/move": {
         parameters: {
             query?: never;
@@ -1437,6 +1456,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/api-keys/{id}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** 改自己这把密钥的额度 */
+        put: operations["setMyApiKeyQuota"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 自己还剩多少额度：所在的项目、个人、每把个人密钥，没有设额度的不列 */
+        get: operations["getMyUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/secrets": {
         parameters: {
             query?: never;
@@ -1467,6 +1522,42 @@ export interface paths {
         put: operations["putSecret"];
         post?: never;
         delete: operations["deleteSecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/gateways": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 连着的网关，和断开了但还替它留着限流和额度的网关 */
+        get: operations["listGateways"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/gateways/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 移除不会再回来的网关，不再替它留着限流和额度 */
+        delete: operations["removeGateway"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1730,6 +1821,9 @@ export interface components {
             admin?: boolean;
             /** @description 在这个项目里停用了，和移出一样；别的项目不受影响 */
             disabled?: boolean;
+            /** @description 单独给他定的额度；没有就是用项目里的默认值 */
+            quota?: components["schemas"]["Quota"];
+            quotaUsed?: components["schemas"]["QuotaUsed"];
         };
         SelfService: {
             /** @description 成员能不能自己建个人密钥。关掉以后，已有的不受影响 */
@@ -1761,6 +1855,68 @@ export interface components {
         ProjectMemberInput: {
             admin?: boolean;
             disabled?: boolean;
+            /** @description 单独给他定的额度；不写就用项目里的默认值 */
+            quota?: components["schemas"]["Quota"];
+        };
+        /**
+         * @description 自然日或自然月，时区见设置里的 timeZone
+         * @enum {string}
+         */
+        QuotaPeriod: "day" | "month";
+        /** @description 一天或一个月一共能用多少；0 表示不限 */
+        Quota: {
+            period?: components["schemas"]["QuotaPeriod"];
+            /**
+             * Format: int64
+             * @description 输入加输出
+             */
+            tokens?: number;
+            /** Format: int64 */
+            requests?: number;
+            /**
+             * Format: int64
+             * @description 图片张数
+             */
+            images?: number;
+        };
+        /** @description 这个周期里已经用了多少 */
+        QuotaUsed: {
+            /** Format: int64 */
+            tokens: number;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            images: number;
+            /**
+             * Format: date-time
+             * @description 什么时候重新开始算
+             */
+            resetsAt: string;
+        };
+        /** @enum {string} */
+        QuotaLayer: "project" | "person" | "key";
+        /** @description 三层都要够，哪一层先用完就停在哪一层 */
+        MyQuota: {
+            layer: components["schemas"]["QuotaLayer"];
+            project: string;
+            /** @description 密钥编号，只有 key 这一层有 */
+            key?: string;
+            keyName?: string;
+            quota: components["schemas"]["Quota"];
+            used: components["schemas"]["QuotaUsed"];
+        };
+        Gateway: {
+            id: string;
+            version: string;
+            /** @description 只服务这个资源池；空表示共用 */
+            pool?: string;
+            addresses?: string[];
+            online: boolean;
+            /**
+             * Format: date-time
+             * @description 什么时候断开的。没有正常退出，所以限流和额度一直替它留着一份
+             */
+            awaySince?: string | null;
         };
         /** @description 0 表示不限 */
         Limits: {
@@ -1796,6 +1952,10 @@ export interface components {
             /** @description 允许使用的资源池，空表示全部 */
             pools?: string[];
             limits?: components["schemas"]["Limits"];
+            quota?: components["schemas"]["Quota"];
+            /** @description 设了额度才有 */
+            quotaUsed?: components["schemas"]["QuotaUsed"];
+            personQuota?: components["schemas"]["Quota"];
             members: components["schemas"]["ProjectMember"][];
             /** @description 成员能不能自己建个人密钥 */
             selfService?: boolean;
@@ -1816,6 +1976,7 @@ export interface components {
             deviceQuota?: number;
             pools?: string[];
             limits?: components["schemas"]["Limits"];
+            quota?: components["schemas"]["Quota"];
             /** @description 由管理员指定的成员；不填时保持不变 */
             members?: string[];
         };
@@ -3072,6 +3233,7 @@ export interface components {
             ipm?: number;
             /** @description 实时会话数上限，0 表示不限 */
             maxSessions?: number;
+            quota?: components["schemas"]["Quota"];
         };
         ApiKey: {
             /** @description 所属项目 */
@@ -3097,6 +3259,9 @@ export interface components {
             /** Format: int64 */
             ipm?: number;
             maxSessions?: number;
+            quota?: components["schemas"]["Quota"];
+            /** @description 设了额度才有 */
+            quotaUsed?: components["schemas"]["QuotaUsed"];
             revoked?: boolean;
             /** Format: date-time */
             createdAt?: string;
@@ -3113,6 +3278,7 @@ export interface components {
             services?: string[];
             /** @description 多少天有效，1–365，不写是 90 */
             days?: number;
+            quota?: components["schemas"]["Quota"];
         };
         ApiKeyRenew: {
             /** @description 从现在起多少天有效，1–365，不写是 90 */
@@ -3264,6 +3430,8 @@ export interface components {
             gatewaySources?: string[];
             /** @description 允许请求里的图片、视频、音频网址指向的域名；空表示只接受直接放在请求里的内容 */
             mediaDomains?: string[];
+            /** @description 额度的一天从哪里的 0 点开始，例如 Asia/Shanghai（默认） */
+            timeZone?: string;
             /** @description 默认 200 */
             auditRetentionDays?: number;
             /** @description 默认 7 */
@@ -4657,6 +4825,33 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SelfService"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setPersonQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Quota"];
             };
         };
         responses: {
@@ -6832,6 +7027,54 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    setMyApiKeyQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Quota"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyQuota"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSecrets: {
         parameters: {
             query?: never;
@@ -6886,6 +7129,48 @@ export interface operations {
             header?: never;
             path: {
                 name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listGateways: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Gateway"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
             };
             cookie?: never;
         };

@@ -32,6 +32,7 @@ type payload struct {
 	addedUsage bool
 	voice      string // 语音合成的音色名
 	previous   string // Responses 接口的 previous_response_id
+	background bool   // Responses 接口的 background，平台不支持
 	estimate   int64  // 大致的输入 token 数，用于按负载选副本
 	images     int64  // 要生成几张图片，只对图片接口有意义
 	// open 按 names 改写后生成请求体。
@@ -158,6 +159,8 @@ func parseJSON(b []byte, wantUsage bool) (*payload, error) {
 			if p.stream && string(v) != "true" {
 				edits = append(edits, edit{at: m.value, text: "true"})
 			}
+		case "background":
+			p.background, _ = looseBool(string(v)) // 写错了由引擎报错
 		case "n":
 			p.images = count(strings.Trim(string(v), `"`))
 		case "voice", "previous_response_id":

@@ -90,6 +90,7 @@ type Server struct {
 
 	nodes    *nodeHub
 	gateways *gatewayHub
+	accounts sync.RWMutex // 记用量时读锁，换时区重算时写锁
 	metrics  *metricStore
 	feed     *feed
 	logins   *loginGuard
@@ -329,7 +330,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tc *tls.Config) err
 		BaseContext: func(net.Listener) context.Context { return ctx }, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug)}
 	var wg sync.WaitGroup
 	// 调和、清理、告警、指标都由主实例做。
-	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.directoryLoop, s.catalogLoop, s.watchSnapshots}
+	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.directoryLoop, s.catalogLoop, s.watchSnapshots, s.quotaLoop}
 	wg.Go(func() { s.leaderLoop(ctx, jobs) })
 	if m := s.listenMetrics(ctx); m != nil {
 		wg.Go(func() {

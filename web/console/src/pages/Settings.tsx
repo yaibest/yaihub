@@ -13,7 +13,7 @@ import { Check, Field, Input, Select, Textarea, Toolbar } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { EnvSettingsForm, fromEnvForm, toEnvForm } from '../ui/EnvSettingsForm.tsx'
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
-import { NOTE, WARN } from '../ui/status.tsx'
+import { ENABLED, NOTE, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 import { DeliveryTab } from './SettingsDelivery.tsx'
 import { GlobalSettingsForm, saveSettings as save, type TabProps } from './settingsTab.tsx'
@@ -47,6 +47,7 @@ function Platform({ current, reload }: TabProps) {
     gatewayAddress: base.gatewayAddress ?? '',
     gatewaySources: fromLines(base.gatewaySources),
     mediaDomains: fromLines(base.mediaDomains),
+    timeZone: base.timeZone ?? '',
     migrateAfterSeconds: String(base.migrateAfterSeconds ?? ''),
     maxParallelDownloads: String(base.maxParallelDownloads ?? ''),
     auditRetentionDays: String(base.auditRetentionDays ?? ''),
@@ -71,6 +72,7 @@ function Platform({ current, reload }: TabProps) {
     gatewayAddress: f.gatewayAddress.trim() || undefined,
     gatewaySources: toLines(f.gatewaySources),
     mediaDomains: toLines(f.mediaDomains),
+    timeZone: f.timeZone.trim() || undefined,
     migrateAfterSeconds: int(f.migrateAfterSeconds),
     maxParallelDownloads: int(f.maxParallelDownloads),
     auditRetentionDays: int(f.auditRetentionDays),
@@ -91,6 +93,13 @@ function Platform({ current, reload }: TabProps) {
         {input('调用方访问网关的地址', 'gatewayAddress', 'https://ai.example.corp:8000', 'text', '用在示例代码里。')}
         <Field label="额外允许访问副本端口的来源（每行一个）" hint="节点防火墙默认只放行网关。"><Textarea disabled={!allowed} value={f.gatewaySources} placeholder="10.0.9.0/24" onChange={(e) => setF({ ...f, gatewaySources: e.target.value })} /></Field>
         <Field label="允许请求里的图片、视频、音频来自哪些域名（每行一个）" hint="留空时，调用方要把文件转成 base64 放进请求。填了以后，引擎会去这些域名下载，请只填信任的。"><Textarea disabled={!allowed} value={f.mediaDomains} placeholder="img.example.com" onChange={(e) => setF({ ...f, mediaDomains: e.target.value })} /></Field>
+        <Gateways />
+      </FormSection>
+      <FormSection title="额度与用量" note="额度在项目、成员和密钥上分别定，这里只定一天从几点开始。">
+        <Field label="时区" hint="额度的一天和一个月、用量按天汇总，都从这个时区的零点开始。改了以后，这个月已经用掉的会按新的重新算。">
+          <Input list="time-zones" autoComplete="off" disabled={!allowed} placeholder="Asia/Shanghai" value={f.timeZone} onChange={(e) => setF({ ...f, timeZone: e.target.value })} />
+        </Field>
+        <datalist id="time-zones">{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z} />)}</datalist>
       </FormSection>
       <FormSection title="故障与下载" note="留空时使用输入框里灰色的默认值，下同。">
         <div className="grid2">
@@ -127,6 +136,31 @@ function Platform({ current, reload }: TabProps) {
         <RecipeStatus />
       </FormSection>
     </FormPage>
+  )
+}
+
+/** 连着的网关，和断开了但还替它留着一份的。只有断开的能移除。 */
+function Gateways() {
+  const items = useQuery('gateways', () => api('get', '/gateways'), 10_000).data ?? []
+  const remove = async (id: string) => {
+    const ok = await confirmDialog({
+      title: `移除网关 ${id}？`,
+      body: <p>确定它不会再回来，才移除。移除后，替它留着的限流和额度都归别的网关用；它要是其实还在服务，加起来就会超。</p>,
+      confirm: '移除',
+      danger: true,
+    })
+    if (ok) await act(() => api('delete', '/gateways/{id}', { path: { id } }), '已移除')
+  }
+  if (items.length === 0) return null
+  return (
+    <div className="mt" role="group" aria-label="网关列表">
+      {items.map((g) => (
+        <div className="item" key={g.id}>
+          <span className="row min-w-0 flex-1"><b className="mono small">{g.id}</b><Status info={g.online ? { ...ENABLED, text: '在线' } : { ...WARN, text: '断开了' }} />{g.pool && <span className="tag">资源池 {g.pool}</span>}<span className="small muted">{g.online ? g.version : <><Ago at={g.awaySince} />断开。它可能还在服务，限流和额度都替它留着一份</>}</span></span>
+          {!g.online && <Btn small need="settings.write" onClick={() => remove(g.id)}>移除</Btn>}
+        </div>
+      ))}
+    </div>
   )
 }
 

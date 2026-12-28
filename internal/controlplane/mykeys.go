@@ -30,8 +30,8 @@ func (s *Server) idle() int { return cmp.Or(s.globalSettings().Identity.IdleDays
 
 // keyQuery 读出密钥、今天的请求数，和个人密钥暂停的原因。每次都现算，所以人恢复之后密钥马上接着能用，不用另外记状态。
 func (s *Server) keyQuery() string {
-	return fmt.Sprintf(`SELECT k.*, coalesce((SELECT sum(requests) FROM usage_minutes m WHERE m.key_id=k.id AND m.minute>=date_trunc('day', now())),0)::bigint AS today, `+pausedWhen+` AS paused
-		FROM api_keys k LEFT JOIN users u ON u.name=k.person`, s.idle())
+	return fmt.Sprintf(`SELECT k.*, coalesce((SELECT sum(requests) FROM usage_minutes m WHERE m.key_id=k.id AND m.minute>=date_trunc('day', now(), '%s')),0)::bigint AS today, `+pausedWhen+` AS paused
+		FROM api_keys k LEFT JOIN users u ON u.name=k.person`, s.zone(), s.idle()) // 时区名来自时区数据，不会带引号
 }
 
 const pausedWhen = `CASE WHEN k.person='' OR k.revoked THEN ''
@@ -95,15 +95,32 @@ func roomForKey(ctx context.Context, tx pgx.Tx, person, project string) error {
 // ListMyApiKeys 列出自己的个人密钥。
 func (s *Server) ListMyApiKeys(w http.ResponseWriter, r *http.Request) { //nolint:revive // 名字由规范生成
 	ks, err := store.Many[apiKey](r.Context(), s.db, s.keyQuery()+` WHERE k.person=$1 AND NOT k.revoked ORDER BY k.created_at DESC`, actor(r.Context()))
-	reply(w, r, http.StatusOK, s.keyViews(ks), err)
+	s.replyKeys(w, r, ks, err)
 }
 
-func (s *Server) keyViews(ks []apiKey) []api.ApiKey {
+func (s *Server) replyKeys(w http.ResponseWriter, r *http.Request, ks []apiKey, err error) {
+	var out []api.ApiKey
+	if err == nil {
+		out, err = s.keyViews(r.Context(), ks)
+	}
+	reply(w, r, http.StatusOK, out, err)
+}
+
+// keyViews 补上每把密钥的已用额度。
+func (s *Server) keyViews(ctx context.Context, ks []apiKey) ([]api.ApiKey, error) {
 	out, idle := make([]api.ApiKey, len(ks)), s.idle()
+	var subjects []string
+	for i := range ks {
+		if ks[i].Quota != (api.Quota{}) {
+			subjects = append(subjects, wire.KeySubject(ks[i].ID))
+		}
+	}
+	used, err := s.spent(ctx, subjects)
 	for i := range ks {
 		out[i] = ks[i].view(idle)
+		out[i].QuotaUsed = s.quotaView(ks[i].Quota, used[wire.KeySubject(ks[i].ID)])
 	}
-	return out
+	return out, err
 }
 
 // CreateMyApiKey 给自己建一把个人密钥，明文只返回这一次。
@@ -124,6 +141,9 @@ func (s *Server) CreateMyApiKey(w http.ResponseWriter, r *http.Request) { //noli
 		if err != nil {
 			return api.ApiKeyCreated{}, err
 		}
+		if err := checkQuota(&in.Quota); err != nil {
+			return api.ApiKeyCreated{}, err
+		}
 		until, err := personalExpiry(in.Days)
 		if err != nil {
 			return api.ApiKeyCreated{}, err
@@ -141,8 +161,8 @@ func (s *Server) CreateMyApiKey(w http.ResponseWriter, r *http.Request) { //noli
 			if err := roomForKey(ctx, tx, me, project); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, person, expires_at, project) VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8)`,
-				id, strings.TrimSpace(in.Name), wire.HashKey(key), key[:9], nonNil(in.Services), me, until, project)
+			_, err := tx.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, person, expires_at, project, quota) VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9)`,
+				id, strings.TrimSpace(in.Name), wire.HashKey(key), key[:9], nonNil(in.Services), me, until, project, store.JSON(in.Quota))
 			return err
 		})
 		if err != nil {

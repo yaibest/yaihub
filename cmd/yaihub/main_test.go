@@ -169,10 +169,28 @@ targets: [{ deployment: demo, weight: 100 }]
 	if !strings.HasPrefix(key, "sk-") && len(key) < 20 {
 		t.Fatalf("没有返回密钥：%q", key)
 	}
+	must(t, "", "key", "create", "small", "--usage-quota", "day:requests=20")
+	if out := must(t, "", "key", "ls"); !strings.Contains(out, "今天 请求 0/20") {
+		t.Fatalf("看不到额度：\n%s", out)
+	}
+	if out := must(t, "", "quota"); !strings.Contains(out, "没有设额度") {
+		t.Fatalf("应用密钥的额度不算在自己头上：\n%s", out)
+	}
+	must(t, "", "key", "create", "me", "--mine", "--usage-quota", "month:requests=30")
+	if out := must(t, "", "quota"); !strings.Contains(out, "这个月 请求 0/30") {
+		t.Fatalf("看不到自己的额度：\n%s", out)
+	}
+	if _, err := cli(t, "", "gateway", "rm", "none"); err == nil || !strings.Contains(err.Error(), "none") {
+		t.Fatalf("没有这个网关时应说明：%v", err)
+	}
 	must(t, "", "project", "create", "asr", "--quota", "2", "--rpm", "60", "--ipm", "30")
+	if _, err := cli(t, "", "project", "set", "asr", "--usage-quota", "tokens=5"); err == nil || !strings.Contains(err.Error(), "month:") {
+		t.Fatalf("应说明额度怎么写：%v", err)
+	}
+	must(t, "", "project", "set", "asr", "--usage-quota", "month:tokens=5000,images=9", "--person-quota", "day:requests=7")
 	must(t, "", "project", "set", "asr", "--description", "语音组")
 	wait("0 / 2", "project", "ls")
-	if out := must(t, "", "project", "ls"); !strings.Contains(out, "语音组") {
+	if out := must(t, "", "project", "ls"); !strings.Contains(out, "语音组") || !strings.Contains(out, "这个月 token 0/5000 图片 0/9") {
 		t.Fatalf("没写的选项应保持不变：\n%s", out)
 	}
 	must(t, "v\n", "secret", "set", "tok2", "--project", "asr")
@@ -339,6 +357,9 @@ func failedRequest(t *testing.T, addr, dir string) { // 2-K2
 	}
 	eventually(t, func() bool { return ask("cli-1", key) == 404 }, "网关认得新密钥")
 	ask("cli-2", "wrong")
+	if out := must(t, "", "gateway", "ls"); !strings.Contains(out, "gw-cli") || !strings.Contains(out, "在线") {
+		t.Fatalf("网关列表不对：\n%s", out)
+	}
 	eventually(t, func() bool {
 		out, err := cli(t, "", "requests", "cli-1")
 		return err == nil && strings.Contains(out, "404 model_not_found") && strings.Contains(out, "cli-key") && strings.Contains(out, "gw-cli") && strings.Contains(out, "停在这一步")

@@ -22,6 +22,7 @@ import (
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/store"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
 // layer 是一层环境配置。
@@ -275,6 +276,28 @@ func (s *Server) GetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// checkZone 确认控制面和数据库都认得这个时区。和默认的一样就不存。
+func (s *Server) checkZone(ctx context.Context, in *api.GlobalSettings) error {
+	if in.TimeZone == wire.DefaultZone {
+		in.TimeZone = ""
+	}
+	if in.TimeZone == "" {
+		return nil
+	}
+	bad := invalid("不认得时区 %q。应写成 IANA 的名字，例如 Asia/Shanghai、UTC", in.TimeZone)
+	if wire.Zone(in.TimeZone).String() != in.TimeZone {
+		return bad
+	}
+	var ok bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name=$1)`, in.TimeZone).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return bad
+	}
+	return nil
+}
+
 // UpdateSettings 修改全局设置。
 func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	out, err := func() (api.GlobalSettings, error) {
@@ -323,9 +346,14 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if err := checkEnv(ctx, s.db, in.Env); err != nil {
 			return in, err
 		}
+		if err := s.checkZone(ctx, &in); err != nil {
+			return in, err
+		}
 		if in.GatewayAddress == s.cfg.GatewayPublicURL {
 			in.GatewayAddress = "" // 和默认值相同就不存，以后改安装配置才会跟着变
 		}
+		s.accounts.Lock() // 换时区要重新算已用量，等手上的用量都写完
+		defer s.accounts.Unlock()
 		s.settingsMu.Lock()
 		defer s.settingsMu.Unlock()
 		old := s.settings
@@ -333,12 +361,21 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return in, staleVersion("设置", "")
 		}
 		in.Version++
-		tag, err := s.db.Exec(ctx, `UPDATE cluster SET settings=$1 WHERE (settings->>'version')::bigint=$2`, store.JSON(in), old.Version)
-		if err != nil {
+		moved := wire.Zone(in.TimeZone).String() != wire.Zone(old.TimeZone).String()
+		if err := s.db.Tx(ctx, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, `UPDATE cluster SET settings=$1 WHERE (settings->>'version')::bigint=$2`, store.JSON(in), old.Version)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return staleVersion("设置", "")
+			}
+			if moved {
+				return rebuildLedger(ctx, tx, wire.Zone(in.TimeZone).String())
+			}
+			return nil
+		}); err != nil {
 			return in, err
-		}
-		if tag.RowsAffected() == 0 {
-			return in, staleVersion("设置", "")
 		}
 		s.settings = in
 		old.Version = in.Version

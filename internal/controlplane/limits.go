@@ -11,7 +11,7 @@ import (
 	"github.com/yaibest/yaihub/internal/pb"
 )
 
-// staleGauge 是网关断开之后，它的会话数和在途请求数还算多久。
+// staleGauge 是旧版网关断开之后，它的会话数和在途请求数还算多久。新版的见 fleet。
 // 网关可能只是和控制面断开，会话仍在进行；也可能已经退出。
 const staleGauge = time.Minute
 
@@ -64,11 +64,17 @@ func (b *limitBook) join(id string) *limitConn {
 	return c
 }
 
-func (b *limitBook) leave(c *limitConn) {
+// leave 记下一个网关断开了。reserved 为真时，它的那一份另外留着，或者它已经正常退出，不用再算它的计数。
+func (b *limitBook) leave(c *limitConn, reserved bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if g := b.gateways[c.id]; g != nil && g.conn == c {
-		g.conn, g.left = nil, time.Now()
+	g := b.gateways[c.id]
+	if g == nil || g.conn != c {
+		return
+	}
+	if g.conn, g.left = nil, time.Now(); reserved {
+		delete(b.gateways, c.id)
+		b.changed(c.id, slices.Collect(maps.Keys(g.counts)))
 	}
 }
 

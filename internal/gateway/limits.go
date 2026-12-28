@@ -130,13 +130,13 @@ const (
 	deny
 )
 
-// judge 判断一项计数还能不能再加 by。
+// judge 判断一项计数还能不能再加 by。gateways 是还连着的网关数。
 func judge(limit, own, acked, others, by, gateways int64, shared bool) verdict {
 	switch {
 	case limit <= 0:
 		return allow
 	case !shared:
-		if own+by > max(1, limit/gateways) {
+		if own+by > limit {
 			return deny
 		}
 		return allow
@@ -178,16 +178,41 @@ type ticket struct {
 	once   sync.Once
 }
 
-// enter 对全部对象一起判断，都通过才占用 take。gateways 是网关总数。
-func (l *limiter) enter(ctx context.Context, qs []quota, take counts, gateways int32) (*ticket, budgets, *apiError) {
-	n, end := int64(max(1, gateways)), time.Time{}
+// share 换算成这次判断能用的上限。连不上控制面时只用“上限 ÷ 网关数”；
+// 连着的时候，替断开的网关留着它们那一份。
+func (f fleet) share(qs []quota, shared bool) []quota {
+	parts := int64(1)
+	switch {
+	case shared && f.away == 0:
+		return qs
+	case shared:
+		parts = f.all - f.away
+	}
+	of := func(limit int64) int64 {
+		if limit <= 0 {
+			return limit
+		}
+		return max(1, limit*parts/f.all)
+	}
+	out := slices.Clone(qs)
+	for i := range out {
+		q := &out[i]
+		q.rpm, q.tpm, q.sessions, q.inflight, q.ipm = of(q.rpm), of(q.tpm), of(q.sessions), of(q.inflight), of(q.ipm)
+	}
+	return out
+}
+
+// enter 对全部对象一起判断，都通过才占用 take。
+func (l *limiter) enter(ctx context.Context, qs []quota, take counts, f fleet) (*ticket, budgets, *apiError) {
+	n, end := f.all-f.away, time.Time{}
 	var clash time.Time // 最近一次和其他网关同时抢到最后的名额
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for {
 		now := l.now()
 		shared := l.online && (end.IsZero() || time.Now().Before(end))
-		result, b, e := l.check(qs, take, n, shared, now)
+		use := f.share(qs, shared)
+		result, b, e := l.check(qs, use, take, f, shared, now)
 		wake := end
 		switch {
 		case result == deny && (!shared || time.Since(clash) > clashWait):
@@ -197,12 +222,12 @@ func (l *limiter) enter(ctx context.Context, qs []quota, take counts, gateways i
 		case result == allow:
 			minute := now.Unix() / 60
 			l.charge(qs, take, minute, 1)
-			for _, q := range qs {
+			for _, q := range use {
 				if n > 1 && (take.sessions > 0 || l.half(&q, l.get(q.subject, minute), n)) {
 					l.hurry() // 提前上报，尽量不让后面的请求等
 				}
 			}
-			if !shared || n == 1 || !tight(qs, take, n) || l.confirm(ctx, qs, take) {
+			if !shared || n == 1 || !tight(use, take, n) || l.confirm(ctx, use, take) {
 				return &ticket{l: l, qs: qs, take: take, minute: minute}, b, nil
 			}
 			l.charge(qs, take, minute, -1)
@@ -296,49 +321,47 @@ func (l *limiter) half(q *quota, c *counter, n int64) bool {
 	return over(q.rpm, c.own.requests, c.acked.requests) || over(q.tpm, c.own.tokens, c.acked.tokens) || over(q.inflight, c.own.inflight, c.acked.inflight) || over(q.ipm, c.own.images, c.acked.images)
 }
 
-func (l *limiter) check(qs []quota, take counts, n int64, shared bool, now time.Time) (verdict, budgets, *apiError) {
+// check 按 use 里的上限判断；qs 是原来的上限，用在提示里。
+func (l *limiter) check(qs, use []quota, take counts, f fleet, shared bool, now time.Time) (verdict, budgets, *apiError) {
 	minute, reset := now.Unix()/60, 60-now.Unix()%60
 	worst, b := allow, budgets{}
 	var e *apiError
-	for _, q := range qs {
-		c := l.get(q.subject, minute)
+	for i, q := range use {
+		c, full := l.get(q.subject, minute), qs[i]
 		o := c.elsewhere()
 		if !shared {
 			o = counts{}
 		}
-		share := func(limit int64) int64 {
-			if shared || limit <= 0 {
-				return limit
-			}
-			return max(1, limit/n)
-		}
-		b.requests.tighten(share(q.rpm), c.own.requests+o.requests+1, reset)
-		b.tokens.tighten(share(q.tpm), c.own.tokens+o.tokens, reset)
+		b.requests.tighten(q.rpm, c.own.requests+o.requests+1, reset)
+		b.tokens.tighten(q.tpm, c.own.tokens+o.tokens, reset)
 		type item struct {
-			limit, own, acked, others, by int64
-			code, what                    string
-			retry                         int64
+			full, limit, own, acked, others, by int64
+			code, what                          string
+			retry                               int64
 		}
 		for _, x := range []item{
-			{q.rpm, c.own.requests, c.acked.requests, o.requests, take.requests, "rate_limit_exceeded", "每分钟请求数", reset},
-			{q.tpm, c.own.tokens, c.acked.tokens, o.tokens, take.requests, "rate_limit_exceeded", "每分钟 token 数", reset}, // 结束时才计数，这里只看满了没有
-			{q.inflight, c.own.inflight, c.acked.inflight, o.inflight, take.inflight, "max_inflight_exceeded", "在途请求数", 1},
-			{q.sessions, c.own.sessions, c.acked.sessions, o.sessions, take.sessions, "max_sessions_exceeded", "实时会话数", 5},
-			{q.ipm, c.own.images, c.acked.images, o.images, take.images, "rate_limit_exceeded", "每分钟图片张数", reset},
+			{full.rpm, q.rpm, c.own.requests, c.acked.requests, o.requests, take.requests, "rate_limit_exceeded", "每分钟请求数", reset},
+			{full.tpm, q.tpm, c.own.tokens, c.acked.tokens, o.tokens, take.requests, "rate_limit_exceeded", "每分钟 token 数", reset}, // 结束时才计数，这里只看满了没有
+			{full.inflight, q.inflight, c.own.inflight, c.acked.inflight, o.inflight, take.inflight, "max_inflight_exceeded", "在途请求数", 1},
+			{full.sessions, q.sessions, c.own.sessions, c.acked.sessions, o.sessions, take.sessions, "max_sessions_exceeded", "实时会话数", 5},
+			{full.ipm, q.ipm, c.own.images, c.acked.images, o.images, take.images, "rate_limit_exceeded", "每分钟图片张数", reset},
 		} {
 			if x.by == 0 {
 				continue
 			}
-			v := judge(x.limit, x.own, x.acked, x.others, x.by, n, shared)
+			v := judge(x.limit, x.own, x.acked, x.others, x.by, f.all-f.away, shared)
 			if v == deny && e == nil {
 				note := ""
-				if !shared && n > 1 {
-					note = fmt.Sprintf("（暂时联系不上控制面，%d 个网关平分）", n)
+				switch {
+				case !shared && f.all > 1:
+					note = fmt.Sprintf("（暂时联系不上控制面，%d 个网关平分）", f.all)
+				case shared && f.away > 0:
+					note = fmt.Sprintf("（%d 个网关里有 %d 个断开了，替它们留着各自的一份）", f.all, f.away)
 				}
 				e = &apiError{status: http.StatusTooManyRequests, typ: "rate_limit_error", code: x.code, retryAfter: strconv.FormatInt(x.retry, 10),
-					text: fmt.Sprintf("%s的%s已达上限 %d%s。请 %d 秒后重试，或让管理员调大上限", q.title, x.what, x.limit, note, x.retry)}
-				if x.by > x.limit { // 等多久都不会通过
-					e.retryAfter, e.text = "", fmt.Sprintf("一次要生成 %d 张图片，超过了%s%s的上限 %d。请减少张数，或让管理员调大上限", x.by, q.title, x.what, x.limit)
+					text: fmt.Sprintf("%s的%s已达上限 %d%s。请 %d 秒后重试，或让管理员调大上限", q.title, x.what, x.full, note, x.retry)}
+				if x.by > x.full { // 等多久都不会通过
+					e.retryAfter, e.text = "", fmt.Sprintf("一次要生成 %d 张图片，超过了%s%s的上限 %d。请减少张数，或让管理员调大上限", x.by, q.title, x.what, x.full)
 				}
 			}
 			worst = max(worst, v)

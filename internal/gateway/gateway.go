@@ -22,6 +22,7 @@ import (
 const (
 	shutdownGrace  = 30 * time.Second
 	certCheckEvery = 10 * time.Second
+	farewellWait   = 5 * time.Second // 退出前交上用量的最长时间
 )
 
 // Config 是网关的启动参数。
@@ -71,6 +72,9 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("创建网关数据目录失败：%w", err)
 	}
 	proxy := NewProxy(spoolDir, usage.add)
+	proxy.quotas = newQuotaBook(filepath.Join(cfg.DataDir, quotaFile))
+	proxy.quotas.load()
+	usage.quotas = proxy.quotas
 	proxy.log = usage.log
 	defer proxy.transport.CloseIdleConnections()
 	if cfg.QuietFor <= 0 {
@@ -94,6 +98,7 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.VoiceSweep = voiceSweep
 	}
 	l.load()
+	usage.recount()
 
 	srv := &http.Server{
 		Handler: proxy, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
@@ -123,7 +128,7 @@ func Run(ctx context.Context, cfg Config) error {
 	wg.Go(func() { proxy.watchLoad(background) })
 	wg.Go(func() { proxy.watchVoices(background, cfg.VoiceSweep, l.connected) })
 	wg.Go(func() {
-		t := time.NewTicker(time.Second)
+		t := time.NewTicker(flushEvery)
 		defer t.Stop()
 		for {
 			select {
@@ -159,5 +164,6 @@ func Run(ctx context.Context, cfg Config) error {
 		_ = srv.Close()
 	}
 	proxy.sessions.closeAll("网关正在停止，请重新连接")
+	l.leave(farewellWait)
 	return nil
 }

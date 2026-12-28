@@ -17,6 +17,7 @@ import (
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/store"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
 const (
@@ -256,7 +257,7 @@ func (m *metricStore) record(r *pb.RequestRecord) {
 }
 
 // failed 判断请求是否算平台或引擎的错误；调用方主动断开（499）不算。
-func failed(status int32) bool { return status >= 400 && status != 499 }
+func failed(status int32) bool { return wire.Failed(status) }
 
 // trafficSeries 返回每分钟的请求速率、首字延迟和错误数。没有请求的分钟，请求和错误补 0；没有流式请求的分钟没有首字延迟。
 func (m *metricStore) trafficSeries(object string, minutes int) (reqs, p50, p95, errs [][]float64) {

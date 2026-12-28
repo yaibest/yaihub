@@ -26,7 +26,7 @@ func TestUsageFromManyGateways(t *testing.T) {
 				for _, k := range rand.Perm(keys) {
 					in.Records = append(in.Records, &pb.RequestRecord{UnixMs: at, KeyId: fmt.Sprintf("k%d", k), Service: "svc", InputTokens: 1, Status: 200, LatencyMs: 1, Voice: fmt.Sprintf("v%d", k)})
 				}
-				if err := c.s.saveUsage(t.Context(), "gw", in); err != nil {
+				if _, err := c.s.saveUsage(t.Context(), "gw", in); err != nil {
 					t.Errorf("网关 %d 的第 %d 批：%v", g, n, err)
 				}
 			}
