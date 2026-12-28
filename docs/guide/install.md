@@ -66,18 +66,19 @@
 
 ## 核对下载的东西
 
-每个版本都签了名，能确认镜像和文件是这个仓库的发布流程做出来的，中途没有被换过。需要 [cosign](https://github.com/sigstore/cosign/releases) 3，不用注册账号；这台机器要能上外网。`v0.1.0-rc.1` 还没有签名。
+每个版本都签了名，能确认镜像和文件是这个仓库的发布流程做出来的，中途没有被换过。需要 [cosign](https://github.com/sigstore/cosign/releases) 3，2 不认这种签名；不用注册账号；这台机器要能上外网。`v0.1.0-rc.1` 还没有签名。
 
 ```bash
 V=<版本>     # 例如 0.1.0
-WHO="--certificate-identity https://github.com/yaibest/yaihub/.github/workflows/release.yml@refs/tags/v$V --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+WHO=https://github.com/yaibest/yaihub/.github/workflows/release.yml@refs/tags/v$V
+FROM=https://token.actions.githubusercontent.com
 
 # 镜像
-cosign verify $WHO ghcr.io/yaibest/yaihub-server:$V
-cosign verify $WHO ghcr.io/yaibest/yaihub-node:$V
+cosign verify --certificate-identity $WHO --certificate-oidc-issuer $FROM ghcr.io/yaibest/yaihub-server:$V
+cosign verify --certificate-identity $WHO --certificate-oidc-issuer $FROM ghcr.io/yaibest/yaihub-node:$V
 
 # 离线安装包、命令行程序、compose 文件：先核对 SHA256SUMS 的签名，再核对文件。都在 Release 的附件里
-cosign verify-blob $WHO --bundle SHA256SUMS.sigstore.json SHA256SUMS
+cosign verify-blob --certificate-identity $WHO --certificate-oidc-issuer $FROM --bundle SHA256SUMS.sigstore.json SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
@@ -85,7 +86,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 
 ```bash
 D=$(docker image inspect -f '{{index .RepoDigests 0}}' ghcr.nju.edu.cn/yaibest/yaihub-server:$V)
-cosign verify $WHO ghcr.io/yaibest/yaihub-server@${D##*@}
+cosign verify --certificate-identity $WHO --certificate-oidc-issuer $FROM ghcr.io/yaibest/yaihub-server@${D##*@}
 ```
 
 **物料清单**也在附件里，文件名以 `.cdx.json` 结尾，是 CycloneDX 格式。能导入 Dependency-Track 一类的工具，查平台用了哪些开源软件、有没有漏洞。

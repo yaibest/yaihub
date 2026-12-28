@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package smoke
+package runner
 
 import (
 	"maps"
@@ -71,7 +71,7 @@ func TestRunnerAllows(t *testing.T) { // 2-K8
 
 // 用到真机的只有 nightly.yml，它只定时和手动运行。改了别的工作流去用真机，这里会失败。
 func TestWorkflowsKeepOffRealMachine(t *testing.T) { // 2-K8
-	files, err := filepath.Glob("../../.github/workflows/*.yml")
+	files, err := filepath.Glob("../../../.github/workflows/*.yml")
 	if err != nil || len(files) < 4 {
 		t.Fatal(files, err)
 	}

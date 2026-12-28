@@ -1,2 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
 # actionlint 认得的自己的运行器，见 docs/dev/nightly.md
 self-hosted-runner: { labels: [yaihub-smoke] }

@@ -22,7 +22,7 @@
 ```bash
 sudo useradd -m -G docker runner
 # 检查用的脚本归 root，运行器自己改不了
-sudo install -D -m 755 test/smoke/allow.sh /opt/yaihub-runner/allow.sh
+sudo install -D -m 755 test/smoke/runner/allow.sh /opt/yaihub-runner/allow.sh
 
 # 按 Settings → Actions → Runners → New self-hosted runner 给出的命令，用 runner 用户下载、解开，然后：
 ./config.sh --url https://github.com/yaibest/yaihub --token <页面上的令牌> --name smoke --labels yaihub-smoke --unattended
@@ -32,7 +32,9 @@ sudo ./svc.sh install runner && sudo ./svc.sh start
 
 `docker` 组等于这台机器的管理员权限，所以上面的检查不能省。运行记录是公开的，里面会有这台机器的主机名，不想让人看到就先改掉。
 
-**确认检查有用**：开一个分支，把 `nightly.yml` 改一行，在 Actions 里选这个分支手动运行。`smoke` 要在第一步就失败，写着“只跑主干上的每晚测试”。
+**确认检查有用**：开一个分支，在 `nightly.yml` 的 `smoke` 里加一步 `if: always()`、`run: touch /tmp/pwned`，在 Actions 里选这个分支手动运行。作业要失败，机器上没有 `/tmp/pwned`，`~runner/refused.log` 里多一行。
+
+检查不通过时，它直接结束执行作业的进程，不只是返回失败：那样 `if: always()` 的步骤还会跑。2026-12-29 用真的运行器（v2.339.1）两种都试过。运行器升级大版本以后，再确认一次。
 
 ## 手动跑一次
 
