@@ -35,6 +35,7 @@ var fronts = map[string]front{
       model: openai/qwen
       api_base: %[1]s/v1
       api_key: os.environ/YAIHUB_KEY
+      allowed_openai_params: [user]
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   forward_client_headers_to_llm_api: true
@@ -67,7 +68,7 @@ func between(ctx context.Context, s *stack, kind string, f front) error {
 	defer func() { _, _ = docker(context.WithoutCancel(ctx), "rm", "-f", id) }()
 	if f.file != "" {
 		path := filepath.Join(s.dir, filepath.Base(f.file))
-		if err := os.WriteFile(path, fmt.Appendf(nil, f.config, upstream), 0o644); err != nil { //nolint:gosec // 容器里的用户要能读，里面没有密钥
+		if err := os.WriteFile(path, fmt.Appendf(nil, f.config, upstream), 0o644); err != nil { // 容器里的用户要能读，里面没有密钥
 			return err
 		}
 		if _, err := docker(ctx, "cp", path, id+":"+f.file); err != nil {

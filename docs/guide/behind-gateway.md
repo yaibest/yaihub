@@ -25,6 +25,7 @@ model_list:
       model: openai/qwen                  # openai/ 后面写 yaihub 的服务名
       api_base: http://<网关地址>:8000/v1
       api_key: os.environ/YAIHUB_KEY
+      allowed_openai_params: [user]       # 不写的话，LiteLLM 会把 user 去掉，也不提示
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   forward_client_headers_to_llm_api: true # 把 x- 开头的请求头带过来，包括最终用户和请求编号
@@ -48,7 +49,7 @@ LiteLLM 和 new-api **不会自己告诉 yaihub 是哪个客户**，要由调用
 
 | 写法 | LiteLLM | new-api |
 |---|---|---|
-| 请求体的 `user` | 会带过来 | 会带过来 |
+| 请求体的 `user` | 要写上面的 `allowed_openai_params` | 会带过来 |
 | 请求头 `X-Yaihub-End-User` | 要打开上面的 `forward_client_headers_to_llm_api` | 要填上面的“请求头覆盖” |
 
 用 OpenAI 的 SDK，加一个参数就行：
@@ -58,7 +59,7 @@ client.chat.completions.create(model="qwen", messages=messages, user="customer-4
 ```
 
 - new-api 默认去掉 `safety_identifier`，所以别用它，用 `user`。
-- 怕调用方忘了写，LiteLLM 可以打开 `litellm_settings.enforce_user_param: true`，不写就报错。
+- 怕调用方忘了写，LiteLLM 可以打开 `general_settings.enforce_user_param: true`，不写就报错。
 - 然后在 yaihub 的“用量”里选“最终用户”。请求里没写的合成一行。
 
 ## 4. 出错时
