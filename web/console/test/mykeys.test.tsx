@@ -5,11 +5,14 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { choose, confirmBox, openApp, panel, row, rowAction, useMockServer, type Call } from './helpers.tsx'
 import type { Mock } from '../mock/server.ts'
+import type { ApiKey } from '../src/api/types.ts'
 
 let mock: Mock
 let calls: Call[]
 beforeEach(() => ({ mock, calls } = useMockServer()))
 const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.path, c.body])
+/** 照着林的那把再放一把。 */
+const copyKey = (patch: Partial<ApiKey>) => mock.state.keys.push(...mock.state.keys.filter((k) => k.id === 'k5').map((k) => ({ ...k, ...patch })))
 const SECRET = 'yk_5d1c9b0e4f7a2c8d6e3b1f0a9c8d7e6f'
 
 describe('我的密钥', () => {
@@ -86,8 +89,7 @@ describe('我的密钥', () => {
     expect(screen.getByRole('button', { name: '续期 90 天' })).toBeTruthy()
   })
   it('满 5 把就不能再建', async () => {
-    const [k] = mock.state.keys.filter((x) => x.person === 'lin')
-    for (let i = 0; i < 4; i++) mock.state.keys.push({ ...k!, id: `m${i}`, name: `第 ${i} 把` })
+    for (let i = 0; i < 4; i++) copyKey({ id: `m${i}`, name: `第 ${i} 把` })
     const user = userEvent.setup()
     openApp('lin', '#/my-keys')
     await screen.findByText('第 3 把', { selector: 'td' })
@@ -102,7 +104,7 @@ describe('我的密钥', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '还没有加入任何项目' })).toBeTruthy()
   })
   it('有总览的人在总览里也看得到快到期的提醒', async () => {
-    mock.state.keys.push({ ...mock.state.keys.find((k) => k.id === 'k5')!, id: 'k9', name: '脚本', person: 'zhang' })
+    copyKey({ id: 'k9', name: '脚本', person: 'zhang' })
     openApp('zhang', '#/')
     expect(await screen.findByText('你有 1 把个人密钥快到期了')).toBeTruthy()
   })
@@ -141,7 +143,7 @@ describe('管理', () => {
     expect(screen.getByText('林的笔记本', { selector: 'td' })).toBeTruthy()
   })
   it('用户页写出密钥暂停的原因', async () => {
-    mock.state.users.find((u) => u.name === 'zhang')!.paused = '超过 30 天没有登录'
+    for (const u of mock.state.users) if (u.name === 'zhang') u.paused = '超过 30 天没有登录'
     openApp('admin', '#/users')
     expect(await screen.findByText('个人密钥已暂停：超过 30 天没有登录')).toBeTruthy()
   })

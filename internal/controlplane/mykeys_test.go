@@ -187,14 +187,14 @@ func TestMyKeys(t *testing.T) { // 2-L2
 		uma.ok("DELETE", "/me/api-keys/"+uma.myKey(api.MyApiKeyInput{Name: "又能建了"}).ApiKey.Id, nil, nil)
 	})
 
-	t.Run("服务账号没有个人密钥", func(t *testing.T) {
+	t.Run("服务账号没有个人密钥", func(*testing.T) {
 		a.ok("POST", "/service-accounts", api.ServiceAccountInput{Name: "ci", Role: api.RoleOperator, Projects: []string{"red"}}, nil)
 		p := c.program("ci")
 		p.fails(http.StatusForbidden, "GET", "/me/api-keys", nil)
 		p.fails(http.StatusForbidden, "POST", "/me/api-keys", api.MyApiKeyInput{Name: "x"})
 	})
 
-	t.Run("明文只给一次", func(t *testing.T) { c.noLeaks(first.Key) })
+	t.Run("明文只给一次", func(*testing.T) { c.noLeaks(first.Key) })
 }
 
 func TestPersonalKeysFollowPeople(t *testing.T) { // 2-L2
