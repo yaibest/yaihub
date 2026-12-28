@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 )
 
-// tokens 是一个请求的输入和输出 token 数。
-type tokens struct{ in, out int64 }
+// tokens 是一个请求的 token 数。cached 是输入里命中缓存的，reasoning 是输出里用于推理的，引擎给了才有。
+type tokens struct{ in, out, cached, reasoning int64 }
 
 // usageJSON 兼容 OpenAI 和 Anthropic 两种写法。
 type usageJSON struct {
@@ -20,6 +20,16 @@ type usageJSON struct {
 	// Anthropic 的 input_tokens 不含缓存命中和写入的部分。
 	CacheWrite int64 `json:"cache_creation_input_tokens"`
 	CacheRead  int64 `json:"cache_read_input_tokens"`
+	// 对话接口和 Responses 接口的字段名不同。
+	PromptDetails     tokenDetails `json:"prompt_tokens_details"`
+	InputDetails      tokenDetails `json:"input_tokens_details"`
+	CompletionDetails tokenDetails `json:"completion_tokens_details"`
+	OutputDetails     tokenDetails `json:"output_tokens_details"`
+}
+
+type tokenDetails struct {
+	Cached    int64 `json:"cached_tokens"`
+	Reasoning int64 `json:"reasoning_tokens"`
 }
 
 func (u *usageJSON) empty() bool { return *u == usageJSON{} }
@@ -34,6 +44,8 @@ func (t *tokens) add(u *usageJSON) {
 	}
 	// 流式响应可能多次给出累计值，取最大的。
 	t.in, t.out = max(t.in, in), max(t.out, out)
+	t.cached = min(t.in, max(t.cached, u.CacheRead, u.PromptDetails.Cached, u.InputDetails.Cached))
+	t.reasoning = min(t.out, max(t.reasoning, u.CompletionDetails.Reasoning, u.OutputDetails.Reasoning))
 }
 
 var (

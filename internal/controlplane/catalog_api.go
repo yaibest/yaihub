@@ -3,6 +3,7 @@
 package controlplane
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -443,32 +444,33 @@ func (s *Server) GetService(w http.ResponseWriter, r *http.Request, name string)
 // ---------- API 密钥 ----------
 
 type apiKey struct {
-	ID          string     `db:"id"`
-	Name        string     `db:"name"`
-	Version     int64      `db:"version"`
-	Hash        string     `db:"hash"`
-	Prefix      string     `db:"prefix"`
-	Services    []string   `db:"services"`
-	Owner       string     `db:"owner"`
-	ExpiresAt   *time.Time `db:"expires_at"`
-	MaxInflight int        `db:"max_inflight"`
-	Revoked     bool       `db:"revoked"`
-	CreatedAt   time.Time  `db:"created_at"`
-	LastUsedAt  *time.Time `db:"last_used_at"`
-	Today       int64      `db:"today"`
-	Project     string     `db:"project"`
-	Person      string     `db:"person"` // 个人密钥是谁的
-	Paused      string     `db:"paused"` // 见 pausedWhen
-	RPM         int64      `db:"rpm"`
-	TPM         int64      `db:"tpm"`
-	IPM         int64      `db:"ipm"`
-	MaxSessions int        `db:"max_sessions"`
-	Quota       api.Quota  `db:"quota"`
+	ID          string       `db:"id"`
+	Name        string       `db:"name"`
+	Version     int64        `db:"version"`
+	Hash        string       `db:"hash"`
+	Prefix      string       `db:"prefix"`
+	Services    []string     `db:"services"`
+	Owner       string       `db:"owner"`
+	ExpiresAt   *time.Time   `db:"expires_at"`
+	MaxInflight int          `db:"max_inflight"`
+	Revoked     bool         `db:"revoked"`
+	CreatedAt   time.Time    `db:"created_at"`
+	LastUsedAt  *time.Time   `db:"last_used_at"`
+	Today       int64        `db:"today"`
+	Project     string       `db:"project"`
+	Person      string       `db:"person"` // 个人密钥是谁的
+	Paused      string       `db:"paused"` // 见 pausedWhen
+	RPM         int64        `db:"rpm"`
+	TPM         int64        `db:"tpm"`
+	IPM         int64        `db:"ipm"`
+	MaxSessions int          `db:"max_sessions"`
+	Quota       api.Quota    `db:"quota"`
+	EndUsers    api.EndUsers `db:"end_users"`
 }
 
 func (k *apiKey) view(idle int) api.ApiKey {
 	return api.ApiKey{Person: k.Person, Paused: k.pausedText(idle), Id: k.ID, Name: k.Name, Project: k.Project, Version: k.Version, Prefix: k.Prefix, Services: k.Services, Owner: k.Owner, ExpiresAt: k.ExpiresAt,
-		MaxInflight: k.MaxInflight, Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: k.MaxSessions, Quota: k.Quota, Revoked: k.Revoked, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, RequestsToday: k.Today}
+		MaxInflight: k.MaxInflight, Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: k.MaxSessions, Quota: k.Quota, EndUsers: k.EndUsers, Revoked: k.Revoked, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, RequestsToday: k.Today}
 }
 
 func checkKey(ctx context.Context, q store.Querier, in *api.ApiKeyInput) error {
@@ -483,6 +485,9 @@ func checkKey(ctx context.Context, q store.Querier, in *api.ApiKeyInput) error {
 	}
 	if err := checkQuota(&in.Quota); err != nil {
 		return err
+	}
+	if in.EndUsers = cmp.Or(in.EndUsers, api.EndUsersOff); !in.EndUsers.Valid() {
+		return invalid("endUsers 应为 off、plain 或 hash")
 	}
 	for _, n := range in.Services {
 		var ok bool
@@ -587,8 +592,8 @@ func (s *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) { //nolint
 		}
 		id, key := wire.ReplicaID(), wire.NewSecret("yk-")
 		auditOf(ctx).object, auditOf(ctx).detail = "api-key/"+id, "名称 "+in.Name
-		if _, err := s.db.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, expires_at, max_inflight, project, rpm, tpm, max_sessions, ipm, quota) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-			id, in.Name, wire.HashKey(key), key[:9], nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, project, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm, store.JSON(in.Quota)); err != nil {
+		if _, err := s.db.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, expires_at, max_inflight, project, rpm, tpm, max_sessions, ipm, quota, end_users) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+			id, in.Name, wire.HashKey(key), key[:9], nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, project, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm, store.JSON(in.Quota), in.EndUsers); err != nil {
 			return api.ApiKeyCreated{}, err
 		}
 		s.emit(ctx, api.LevelInfo, "api-key/"+id, "ApiKeyCreated", "创建了 API 密钥 "+in.Name)
@@ -639,8 +644,8 @@ func (s *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, id string)
 		if err != nil {
 			return api.ApiKey{}, err
 		}
-		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, ipm=$11, quota=$12, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,
-			id, in.Version, in.Name, nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm, store.JSON(in.Quota))
+		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, ipm=$11, quota=$12, end_users=$13, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,
+			id, in.Version, in.Name, nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm, store.JSON(in.Quota), in.EndUsers)
 		if err != nil {
 			return api.ApiKey{}, err
 		}

@@ -189,7 +189,7 @@ func TestSSEFilter(t *testing.T) {
 				if out.String() != want {
 					t.Fatalf("strip=%v size=%d：\n%q\n应为\n%q", strip, size, out.String(), want)
 				}
-				if f.tokens != (tokens{31, 3}) {
+				if f.tokens != (tokens{in: 31, out: 3}) {
 					t.Fatalf("size=%d：%+v", size, f.tokens)
 				}
 			}
@@ -199,8 +199,8 @@ func TestSSEFilter(t *testing.T) {
 
 func TestSSEFilterFormats(t *testing.T) {
 	for in, want := range map[string]tokens{
-		`{"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":7}}}`: {5, 7},
-		`{"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":1}}}`:       {9, 1},
+		`{"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":7}}}`: {in: 5, out: 7},
+		`{"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":1}}}`:       {in: 9, out: 1},
 	} {
 		f := sseFilter{}
 		f.feed([]byte("event: x\ndata: " + in + "\n\n"))
@@ -222,7 +222,7 @@ func TestEdges(t *testing.T) {
 		e.write(bytes.Repeat([]byte("0.123,"), 5000))
 	}
 	e.write([]byte(`","usage": {"prompt_tokens":12,"total_tokens":12}, "x":{}}`))
-	if got := e.tokens(); got != (tokens{12, 0}) {
+	if got := e.tokens(); got != (tokens{in: 12}) {
 		t.Fatalf("%+v", got)
 	}
 	var small edges

@@ -494,12 +494,14 @@ func TestQuotaPeopleAndProjects(t *testing.T) { // 2-L3
 			t.Errorf("别的项目不受影响：%d %s", code, b)
 		}
 		c.reelect()
-		time.Sleep(2 * time.Second)
+		// 网关重新连上以后，才把最后几个请求报上来。
+		eventually(t, 15*time.Second, "最后几个请求也记上", func() bool { p := project(); return p.QuotaUsed != nil && p.QuotaUsed.Requests >= limit })
+		if p := project(); p.QuotaUsed.ResetsAt.Before(time.Now()) {
+			t.Errorf("%+v", p.QuotaUsed)
+		}
+		time.Sleep(1500 * time.Millisecond)
 		if again := near("project/red"); len(again) != len(before)+1 {
 			t.Errorf("同一个月只报一次，重新当选以后也一样：%v", again)
-		}
-		if p := project(); p.QuotaUsed == nil || p.QuotaUsed.Requests < limit || p.QuotaUsed.ResetsAt.Before(time.Now()) {
-			t.Errorf("%+v", p.QuotaUsed)
 		}
 	})
 

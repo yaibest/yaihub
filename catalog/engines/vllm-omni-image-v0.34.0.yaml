@@ -50,8 +50,9 @@ params:
     suggest: ["1048576", "4194304", "33177600"]
     portable: false
 remote_code_args: [--trust-remote-code]
-import:                 # 带着上面两个固定参数时才认成这一份，否则认成 vllm-omni
+import:                 # 多了后两个参数时才认成这一份，否则认成 vllm-omni
   commands: [vllm serve, vllm-omni serve]
+  needs: [--omni, --vae-use-slicing, --vae-use-tiling]
   model: [--model]
   revision: [--revision]
   modelscope_env: [VLLM_USE_MODELSCOPE]

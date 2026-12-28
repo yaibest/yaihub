@@ -165,7 +165,7 @@ targets: [{ deployment: demo, weight: 100 }]
 	must(t, "", "service", "split", "qwen", "demo=50")
 	wait("demo=50", "service", "ls")
 	must(t, "secret-value\n", "secret", "set", "tok")
-	key := must(t, "", "key", "create", "app", "--services", "qwen")
+	key := must(t, "", "key", "create", "app", "--services", "qwen", "--end-users", "hash")
 	if !strings.HasPrefix(key, "sk-") && len(key) < 20 {
 		t.Fatalf("没有返回密钥：%q", key)
 	}

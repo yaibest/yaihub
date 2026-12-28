@@ -754,12 +754,12 @@ func TestMessages(t *testing.T) {
 func TestCacheUsageAndSchemaUsage(t *testing.T) {
 	f := sseFilter{}
 	f.feed([]byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"cache_read_input_tokens\":100,\"cache_creation_input_tokens\":10,\"output_tokens\":1}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":9}}\n\n"))
-	if f.tokens != (tokens{113, 9}) {
+	if f.tokens != (tokens{in: 113, out: 9, cached: 100}) {
 		t.Fatal(f.tokens)
 	}
 	var e edges
 	e.write([]byte(`{"usage":{"input_tokens":5,"output_tokens":6},"tools":[{"parameters":{"properties":{"usage":{"type":"string"}}}}]}`))
-	if e.tokens() != (tokens{5, 6}) {
+	if e.tokens() != (tokens{in: 5, out: 6}) {
 		t.Fatal(e.tokens())
 	}
 }

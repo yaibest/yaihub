@@ -29,6 +29,7 @@ args:                              # 每个成员都有的参数
   - --host={{bind_addr}}
   - --port={{port}}
   - --api-key={{api_key}}
+  - --enable-prompt-tokens-details # 用量里写上命中缓存的 token 数
 
 layout_args:                       # 并行布局到参数的映射，只写布局里大于 1 或为真的项
   tp: --tensor-parallel-size={{tp}}
@@ -58,6 +59,7 @@ params:                            # 控制台参数表单的字段（可选）�
 
 import:                            # 怎样认出这个引擎的启动命令（可选）
   commands: [vllm serve]
+  needs: []                      # 命令里有这些参数才像它；vllm-omni 的启动命令也是 vllm serve，靠 --omni 区分
   model: [--model]
   code_args: [--tool-parser-plugin, --middleware, --worker-cls]   # 会加载别的代码，要用户勾选信任；示例没有列全
   ignore_args: [--allowed-local-media-path]   # 官方命令里要去掉的参数

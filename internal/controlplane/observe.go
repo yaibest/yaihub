@@ -262,16 +262,16 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 		id, service, project, target string
 	}
 	type agg struct {
-		req, in, out, errs int64
-		images             int64
-		ttft, latency      hist
-		last               time.Time
-		person             string
+		tally
+		ttft, latency hist
+		last          time.Time
+		person        string
 	}
 	if err := s.fillOwners(ctx, in.Records); err != nil {
 		return nil, err
 	}
-	sums := map[key]*agg{}
+	sums, zone := map[key]*agg{}, s.zone()
+	var users endUserBatch
 	var shapes [][]any
 	days := map[string]time.Time{}
 	fresh := true
@@ -286,21 +286,17 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 	for _, r := range in.Records {
 		at := when(r)
 		if failed(r.Status) { // 没有成功的不算 token 和图片，和额度一致
-			r.InputTokens, r.OutputTokens, r.Images = 0, 0, 0
+			r.InputTokens, r.OutputTokens, r.CachedTokens, r.ReasoningTokens, r.Images = 0, 0, 0, 0, 0
 		}
+		users.add(at.In(zone), r)
 		k := key{at.Unix() / 60, r.KeyId, r.Service, r.Project, r.Deployment}
 		a := sums[k]
 		if a == nil {
 			a = &agg{person: r.Person}
 			sums[k] = a
 		}
-		a.req++
-		a.in += r.InputTokens
-		a.out += r.OutputTokens
-		a.images += r.Images
-		if failed(r.Status) {
-			a.errs++
-		} else {
+		a.add(r)
+		if !failed(r.Status) {
 			if r.TtftMs > 0 {
 				a.ttft.add(r.TtftMs)
 			}
@@ -317,12 +313,15 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 	for _, d := range more {
 		days[d.Format("20060102")] = d
 	}
+	for _, k := range users.order {
+		days[k.day.Format("20060102")] = k.day
+	}
 	for _, d := range days {
 		if err := s.ensurePartition(ctx, d); err != nil {
 			return nil, err
 		}
 	}
-	bill := charges(in.Records, when, s.zone())
+	bill := charges(in.Records, when, zone)
 	var spent []quotaRow
 	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO usage_batches (id) VALUES ($1) ON CONFLICT DO NOTHING`, in.BatchId)
@@ -332,6 +331,9 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 		if fresh = tag.RowsAffected() == 1; !fresh {
 			return nil
 		}
+		if err := users.save(ctx, tx); err != nil {
+			return err
+		}
 		b := &pgx.Batch{}
 		used := map[string]time.Time{}
 		// 按固定的顺序更新：几个网关同时上报时，顺序不同会互相等对方的行锁，形成死锁。
@@ -340,11 +342,12 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 		})
 		for _, k := range order {
 			a := sums[k]
-			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images, project, person, target) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images, project, person, target, cached_tokens, reasoning_tokens) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 				ON CONFLICT (minute, key_id, service, project, target) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, output_tokens=t.output_tokens+excluded.output_tokens, errors=t.errors+excluded.errors, images=t.images+excluded.images,
+				cached_tokens=t.cached_tokens+excluded.cached_tokens, reasoning_tokens=t.reasoning_tokens+excluded.reasoning_tokens,
 				ttft_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.ttft_hist, excluded.ttft_hist) WITH ORDINALITY AS u(a,b,i)),
 				latency_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.latency_hist, excluded.latency_hist) WITH ORDINALITY AS u(a,b,i))`,
-				time.Unix(k.minute*60, 0), k.id, k.service, a.req, a.in, a.out, a.errs, a.ttft[:], a.latency[:], a.images, k.project, a.person, k.target)
+				time.Unix(k.minute*60, 0), k.id, k.service, a.requests, a.in, a.out, a.errors, a.ttft[:], a.latency[:], a.images, k.project, a.person, k.target, a.cached, a.reasoning)
 			if a.last.After(used[k.id]) {
 				used[k.id] = a.last
 			}
@@ -411,7 +414,7 @@ func (s *Server) fillOwners(ctx context.Context, rs []*pb.RequestRecord) error {
 }
 
 // partitioned 是按天分区的表。
-var partitioned = []string{"traffic_shapes", "request_logs"}
+var partitioned = []string{"traffic_shapes", "request_logs", "end_user_days"}
 
 // ensurePartition 创建某一天的分区。
 func (s *Server) ensurePartition(ctx context.Context, day time.Time) error {
@@ -437,80 +440,6 @@ func CreatePartition(ctx context.Context, db *store.DB, day time.Time) error {
 		}
 	}
 	return nil
-}
-
-// GetUsage 按密钥、服务、时间汇总用量。
-func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsageParams) {
-	type row struct {
-		Time    time.Time `db:"t"`
-		Key     string    `db:"key_id"`
-		KeyName string    `db:"key_name"`
-		Service string    `db:"service"`
-		Project string    `db:"project"`
-		Req     int64     `db:"requests"`
-		In      int64     `db:"input_tokens"`
-		Person  string    `db:"person"`
-		Out     int64     `db:"output_tokens"`
-		Images  int64     `db:"images"`
-		Errs    int64     `db:"errors"`
-		Ttft    []int64   `db:"ttft"`
-		Latency []int64   `db:"latency"`
-	}
-	st := "hour"
-	if p.Step != "" {
-		if !p.Step.Valid() {
-			writeError(w, r, invalid("step 应为 minute、hour 或 day"))
-			return
-		}
-		st = string(p.Step)
-	}
-	if p.Until.IsZero() {
-		p.Until = time.Now().Add(time.Minute)
-	}
-	if p.Since.IsZero() {
-		p.Since = p.Until.Add(-24 * time.Hour)
-	}
-	own, err := s.keysOf(r.Context(), actor(r.Context()))
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	of, err := s.keysOf(r.Context(), p.User)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	// 直方图逐桶相加：把每一行拆成 (桶号, 计数) 再汇总。
-	rows, err := store.Many[row](r.Context(), s.db, `WITH u AS (
-			SELECT date_trunc($1, minute, $10) AS t, * FROM usage_minutes WHERE minute>=$2 AND minute<$3 AND ($4='' OR key_id=$4) AND ($5='' OR service=$5)
-				-- 项目是请求当时的：密钥后来换了项目，历史还在原来的项目里。自己的总看得到
-				AND ($6::text[] IS NULL OR project=ANY($6) OR key_id=ANY($8)) AND ($9::text[] IS NULL OR key_id=ANY($9)) AND ($7='' OR project=$7)),
-		h AS (SELECT t, key_id, service, project, i, sum(a) AS a, sum(b) AS b FROM u, unnest(ttft_hist, latency_hist) WITH ORDINALITY AS x(a,b,i) GROUP BY t, key_id, service, project, i),
-		hh AS (SELECT t, key_id, service, project, array_agg(a::bigint ORDER BY i) AS ttft, array_agg(b::bigint ORDER BY i) AS latency FROM h GROUP BY t, key_id, service, project),
-		g AS (SELECT t, key_id, service, project, max(person) AS person, sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens, sum(images)::bigint AS images, sum(errors)::bigint AS errors FROM u GROUP BY t, key_id, service, project)
-		SELECT g.*, hh.ttft, hh.latency, coalesce(k.name,'') AS key_name FROM g JOIN hh USING (t, key_id, service, project) LEFT JOIN api_keys k ON k.id=g.key_id ORDER BY t DESC, service, key_id, project LIMIT 10000`,
-		st, p.Since, p.Until, p.Key, p.Service, managedScope(r.Context()), p.Project, own, of, s.zone().String())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	out := make([]api.UsageRow, len(rows))
-	for i, x := range rows {
-		name, person := keyTitle(cmp.Or(x.Key, oldPlaygroundID), x.KeyName, x.Person)
-		out[i] = api.UsageRow{Time: x.Time, Key: x.Key, KeyName: name, User: person, Service: x.Service, Project: x.Project, Requests: x.Req, InputTokens: x.In, OutputTokens: x.Out, Images: x.Images, Errors: x.Errs,
-			TtftP50: quantile(x.Ttft, .5), TtftP95: quantile(x.Ttft, .95), LatencyP50: quantile(x.Latency, .5), LatencyP95: quantile(x.Latency, .95)}
-	}
-	if p.Format == "csv" {
-		lines := [][]string{{"时间", "项目", "密钥", "密钥名称", "使用人", "服务", "请求数", "输入 token", "输出 token", "图片张数", "错误数", "首字延迟 P50(ms)", "首字延迟 P95(ms)", "总延迟 P50(ms)", "总延迟 P95(ms)"}}
-		for _, x := range out {
-			f := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
-			d := func(v int64) string { return strconv.FormatInt(v, 10) }
-			lines = append(lines, []string{x.Time.Format(time.RFC3339), x.Project, x.Key, x.KeyName, x.User, x.Service, d(x.Requests), d(x.InputTokens), d(x.OutputTokens), d(x.Images), d(x.Errors), f(x.TtftP50), f(x.TtftP95), f(x.LatencyP50), f(x.LatencyP95)})
-		}
-		writeCSV(w, "usage.csv", lines)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 // GetOverview 返回首页数据。
@@ -788,7 +717,7 @@ func (s *Server) cleanup(ctx context.Context) error {
 		}
 	}
 	g := s.globalSettings()
-	keep := map[string]int{"traffic_shapes": orDefault(g.ShapeRetentionDays, 7), "request_logs": requestDays}
+	keep := map[string]int{"traffic_shapes": orDefault(g.ShapeRetentionDays, 7), "request_logs": requestDays, "end_user_days": endUserDays}
 	for _, table := range partitioned {
 		cut := time.Now().UTC().AddDate(0, 0, -keep[table]).Format("20060102")
 		rows, err := s.db.Query(ctx, `SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent=$1::text::regclass`, table)
@@ -821,6 +750,7 @@ func (s *Server) cleanup(ctx context.Context) error {
 		`DELETE FROM usage_minutes WHERE minute<now()-interval '400 days'`,
 		`DELETE FROM quota_usage WHERE start<now()-interval '62 days'`,
 		`DELETE FROM quota_alerts WHERE time<now()-interval '62 days'`,
+		`DELETE FROM end_user_counts WHERE day<now()-interval '40 days'`,
 		`DELETE FROM gateways WHERE NOT farewell AND last_seen<now()-interval '30 days'`, // 没有正常退出的，由管理员移除
 	} {
 		if _, err := s.db.Exec(ctx, q); err != nil {

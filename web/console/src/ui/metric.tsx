@@ -10,7 +10,7 @@ export const Metrics = ({ children }: { children: ReactNode }) => <dl className=
 export function Metric({ label, value, unit, foot, children }: { label: string; value: ReactNode; unit?: string; foot?: ReactNode; children?: ReactNode }) {
   return (
     <div className="metric">
-      <div className="min-w-0">
+      <div className="min-w-0 self-start">
         <dt className="text-[13px] text-muted-foreground">{label}</dt>
         <dd className="value">{value}{unit && <small>{unit}</small>}</dd>
         {foot && <dd className="text-xs text-muted-foreground tabular-nums">{foot}</dd>}

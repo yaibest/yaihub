@@ -172,7 +172,7 @@ it('图片生成：用量里有张数，容量页说明不能压测，压测里�
   const user = userEvent.setup()
   const { unmount } = openApp('admin', '#/usage')
   expect((await screen.findAllByText('生成图片')).length).toBeGreaterThan(1)
-  expect((await screen.findAllByRole('columnheader', { name: '图片' })).length).toBe(3)
+  expect(await screen.findByRole('columnheader', { name: '图片' })).toBeTruthy()
   unmount()
   const next = openApp('admin', '#/deployments/flux.2-klein-4b/capacity')
   expect(await screen.findByText(/图片生成还不能压测/)).toBeTruthy()

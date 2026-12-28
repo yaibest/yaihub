@@ -12,7 +12,7 @@ import { axis, kindLabel, num } from '../lib/format.ts'
 import { useUser } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
 import { curlFor, pythonFor, useGatewayUrl, withKey } from '../lib/snippets.ts'
-import { totalsBy } from '../lib/usage.ts'
+import { sumUsage } from '../lib/usage.ts'
 import { Ago, Btn, Callout, Code, Empty, LinkBtn, Load, MenuItem, Note, PageHead, Panel, RowMenu, Segmented } from '../ui/basic.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { Check, Choices, Field, Input, Select } from '../ui/form.tsx'
@@ -141,16 +141,15 @@ function Left() {
 
 /** 近 30 天用了多少，体验页的也算。 */
 function Used({ person }: { person: string }) {
-  const query = useQuery('my-usage', () => api('get', '/usage', { query: { user: person, since: new Date(Date.now() - 30 * 86400_000).toISOString(), step: 'day' } }), 60_000)
+  const query = useQuery('my-usage', () => api('get', '/usage', { query: { user: person, since: new Date(Date.now() - 30 * 86400_000).toISOString(), groupBy: ['project'], step: 'total' } }), 60_000)
   if (!query.data) return null
-  const totals = totalsBy(query.data, 'project')
-  const sum = (key: 'requests' | 'errors' | 'inputTokens' | 'outputTokens') => axis(totals.reduce((n, t) => n + t[key], 0))
+  const total = sumUsage(query.data)
   return (
     <Metrics>
-      <Metric label="请求" value={sum('requests')} unit="次" foot="近 30 天，包括体验页" />
-      <Metric label="失败" value={sum('errors')} unit="次" foot={<a href={href('requests')}>看原因</a>} />
-      <Metric label="输入 token" value={sum('inputTokens')} unit="个" foot="近 30 天" />
-      <Metric label="输出 token" value={sum('outputTokens')} unit="个" foot="近 30 天" />
+      <Metric label="请求" value={axis(total.requests)} unit="次" foot="近 30 天，包括体验页" />
+      <Metric label="失败" value={axis(total.errors)} unit="次" foot={<a href={href('requests')}>看原因</a>} />
+      <Metric label="输入 token" value={axis(total.inputTokens)} unit="个" foot="近 30 天" />
+      <Metric label="输出 token" value={axis(total.outputTokens)} unit="个" foot="近 30 天" />
     </Metrics>
   )
 }

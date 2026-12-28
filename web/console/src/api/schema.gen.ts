@@ -2503,6 +2503,8 @@ export interface components {
             import?: {
                 /** @description 启动命令，例如 vllm serve；python -m 只写模块名 */
                 commands?: string[];
+                /** @description 命令里有这些参数才像它，用来和启动命令相同的引擎区分 */
+                needs?: string[];
                 /** @description 除了 args 里的，还有哪些参数能写模型 */
                 model?: string[];
                 /** @description 写模型版本的参数 */
@@ -3203,6 +3205,16 @@ export interface components {
             /** @description 当前的实时会话数 */
             sessions?: number;
         };
+        /**
+         * @description 要不要按最终用户统计：不统计（默认）、原样记下、只记哈希
+         * @enum {string}
+         */
+        EndUsers: "off" | "plain" | "hash";
+        /**
+         * @description 密钥、服务、项目、使用人、处理请求的部署、最终用户
+         * @enum {string}
+         */
+        UsageGroup: "key" | "service" | "project" | "user" | "target" | "endUser";
         ApiKeyInput: {
             /** @description 所属项目 */
             project?: string;
@@ -3234,6 +3246,7 @@ export interface components {
             /** @description 实时会话数上限，0 表示不限 */
             maxSessions?: number;
             quota?: components["schemas"]["Quota"];
+            endUsers?: components["schemas"]["EndUsers"];
         };
         ApiKey: {
             /** @description 所属项目 */
@@ -3260,6 +3273,7 @@ export interface components {
             ipm?: number;
             maxSessions?: number;
             quota?: components["schemas"]["Quota"];
+            endUsers?: components["schemas"]["EndUsers"];
             /** @description 设了额度才有 */
             quotaUsed?: components["schemas"]["QuotaUsed"];
             revoked?: boolean;
@@ -3617,12 +3631,28 @@ export interface components {
             /** @description 在体验页里、或用个人密钥调用的人 */
             user?: string;
             service?: string;
+            /** @description 处理请求的部署，按它汇总才有；空表示没有转给部署，或是升级前的记录 */
+            target?: string;
+            /** @description 最终用户，按它汇总才有；空表示请求里没有写 */
+            endUser?: string;
+            /** @description 这一行是一天里超过 1 万个以后、合在一起记的最终用户 */
+            others?: boolean;
             /** Format: int64 */
             requests: number;
             /** Format: int64 */
             inputTokens: number;
             /** Format: int64 */
             outputTokens: number;
+            /**
+             * Format: int64
+             * @description 输入里命中缓存的，引擎给了才有
+             */
+            cachedTokens?: number;
+            /**
+             * Format: int64
+             * @description 输出里用于推理的，引擎给了才有
+             */
+            reasoningTokens?: number;
             /**
              * Format: int64
              * @description 生成的图片张数
@@ -7317,8 +7347,14 @@ export interface operations {
                 project?: string;
                 since?: components["parameters"]["since"];
                 until?: components["parameters"]["until"];
-                /** @description 汇总粒度 */
-                step?: "minute" | "hour" | "day";
+                /** @description 只看这个最终用户的。只存哈希的密钥，也用原来的值查 */
+                endUser?: string;
+                /** @description 按什么汇总，用逗号隔开，默认 key,service,project。endUser 不能和 user、target 一起用 */
+                groupBy?: components["schemas"]["UsageGroup"][];
+                /** @description 汇总粒度；total 是整段时间合成一行，用得多的排前面。最终用户只按天记，只能用 day 和 total */
+                step?: "minute" | "hour" | "day" | "total";
+                /** @description 最多返回多少行，默认 10000；总行数在响应头 X-Total-Count 里 */
+                limit?: number;
                 format?: "json" | "csv";
             };
             header?: never;
@@ -7330,6 +7366,8 @@ export interface operations {
             /** @description ok */
             200: {
                 headers: {
+                    /** @description 一共多少行 */
+                    "X-Total-Count"?: number;
                     [name: string]: unknown;
                 };
                 content: {

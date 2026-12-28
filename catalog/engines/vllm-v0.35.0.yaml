@@ -16,6 +16,7 @@ args:
   - --host={{bind_addr}}
   - --port={{port}}
   - --api-key={{api_key}}
+  - --enable-prompt-tokens-details   # 用量里写上命中缓存的 token 数
 layout_args:
   tp: --tensor-parallel-size={{tp}}
   pp: --pipeline-parallel-size={{pp}}

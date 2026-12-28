@@ -316,6 +316,10 @@ message RequestRecord {
   int64 images = 14;              // 生成的图片张数
   string project = 15;            // 请求开始时，密钥（体验页是服务）所在的项目
   string person = 16;             // 个人密钥的主人，或体验页的使用人
+  int64 cached_tokens = 17;       // 输入里命中缓存的，引擎给了才有
+  int64 reasoning_tokens = 18;    // 输出里用于推理的，引擎给了才有
+  string end_user = 19;           // 最终用户，密钥打开了统计才有；空表示请求里没有写
+  bool by_end_user = 20;          // 密钥打开了最终用户统计
 }
 message GatewayStats {
   int64 snapshot_version = 1;
@@ -412,6 +416,7 @@ message GatewaySnapshot {
   string metrics_token = 15;      // 抓取网关 /metrics 用的令牌，全集群相同
   string time_zone = 16;          // 额度的一天从哪里的 0 点开始，IANA 名字
   int32 gateways_away = 17;       // 断开了、又没有正常退出的网关，限流和额度要替它们留一份
+  bytes end_user_key = 18;        // 算最终用户的哈希用的密钥，由主密钥推出，不会变
 }
 // 项目的上限，0 表示不限。
 message GwProject {
@@ -478,6 +483,12 @@ message GwVoiceApi {
   string consent_field = 5;
   string text_field = 6;
 }
+// 一把密钥要不要按最终用户统计。
+enum EndUsers {
+  END_USERS_UNSPECIFIED = 0;      // 不统计
+  END_USERS_PLAIN = 1;            // 原样记下
+  END_USERS_HASH = 2;             // 只记哈希
+}
 message GwKey {
   string id = 1;
   string hash = 2;
@@ -492,6 +503,7 @@ message GwKey {
   string paused = 11;             // 个人密钥暂停的原因，原样告诉调用方；空表示没有暂停。暂停时 expires_unix 是 1，旧版网关会当成过期
   GwQuota quota = 12;
   string person = 13;             // 个人密钥的主人
+  EndUsers end_users = 14;
   bool benchmark = 20;            // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
   string benchmark_replica = 21;  // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 }

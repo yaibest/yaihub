@@ -18,6 +18,7 @@ args:
   - --api-key={{api_key}}
   - --nccl-port={{dist_port}}
   - --enable-metrics
+  - --enable-cache-report            # 用量里写上命中缓存的 token 数
 layout_args:
   tp: --tp-size={{tp}}
   pp: --pp-size={{pp}}

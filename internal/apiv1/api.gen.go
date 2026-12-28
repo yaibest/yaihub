@@ -438,6 +438,27 @@ func (e DeviceLinkType) Valid() bool {
 	}
 }
 
+// Defines values for EndUsers.
+const (
+	EndUsersHash  EndUsers = "hash"
+	EndUsersOff   EndUsers = "off"
+	EndUsersPlain EndUsers = "plain"
+)
+
+// Valid indicates whether the value is a known member of the EndUsers enum.
+func (e EndUsers) Valid() bool {
+	switch e {
+	case EndUsersHash:
+		return true
+	case EndUsersOff:
+		return true
+	case EndUsersPlain:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EngineMembersServeFrom.
 const (
 	EngineMembersServeFromAll    EngineMembersServeFrom = "all"
@@ -1230,6 +1251,36 @@ func (e UpgradeNodeState) Valid() bool {
 	}
 }
 
+// Defines values for UsageGroup.
+const (
+	UsageByEndUser UsageGroup = "endUser"
+	UsageByKey     UsageGroup = "key"
+	UsageByProject UsageGroup = "project"
+	UsageByService UsageGroup = "service"
+	UsageByTarget  UsageGroup = "target"
+	UsageByUser    UsageGroup = "user"
+)
+
+// Valid indicates whether the value is a known member of the UsageGroup enum.
+func (e UsageGroup) Valid() bool {
+	switch e {
+	case UsageByEndUser:
+		return true
+	case UsageByKey:
+		return true
+	case UsageByProject:
+		return true
+	case UsageByService:
+		return true
+	case UsageByTarget:
+		return true
+	case UsageByUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UserSource.
 const (
 	UserLdap    UserSource = "ldap"
@@ -1295,6 +1346,7 @@ const (
 	Day    GetUsageParamsStep = "day"
 	Hour   GetUsageParamsStep = "hour"
 	Minute GetUsageParamsStep = "minute"
+	Total  GetUsageParamsStep = "total"
 )
 
 // Valid indicates whether the value is a known member of the GetUsageParamsStep enum.
@@ -1305,6 +1357,8 @@ func (e GetUsageParamsStep) Valid() bool {
 	case Hour:
 		return true
 	case Minute:
+		return true
+	case Total:
 		return true
 	default:
 		return false
@@ -1337,7 +1391,10 @@ type Adapter struct {
 
 // ApiKey defines model for ApiKey.
 type ApiKey struct {
-	CreatedAt   time.Time  `json:"createdAt,omitempty,omitzero"`
+	CreatedAt time.Time `json:"createdAt,omitempty,omitzero"`
+
+	// EndUsers 要不要按最终用户统计：不统计（默认）、原样记下、只记哈希
+	EndUsers    EndUsers   `json:"endUsers,omitempty,omitzero"`
 	ExpiresAt   *time.Time `json:"expiresAt,omitzero"`
 	Id          string     `json:"id"`
 	Ipm         int64      `json:"ipm,omitempty,omitzero"`
@@ -1378,6 +1435,8 @@ type ApiKeyCreated struct {
 
 // ApiKeyInput defines model for ApiKeyInput.
 type ApiKeyInput struct {
+	// EndUsers 要不要按最终用户统计：不统计（默认）、原样记下、只记哈希
+	EndUsers  EndUsers   `json:"endUsers,omitempty,omitzero"`
 	ExpiresAt *time.Time `json:"expiresAt,omitzero"`
 
 	// Ipm 每分钟图片张数上限，0 表示不限
@@ -2155,6 +2214,9 @@ type EmailSettings struct {
 	Username string   `json:"username,omitempty,omitzero"`
 }
 
+// EndUsers 要不要按最终用户统计：不统计（默认）、原样记下、只记哈希
+type EndUsers string
+
 // Engine defines model for Engine.
 type Engine struct {
 	Description string   `json:"description,omitempty,omitzero"`
@@ -2327,6 +2389,9 @@ type EngineImport struct {
 
 	// ModelscopeEnv 设为 true 时从 ModelScope 下载的环境变量
 	ModelscopeEnv []string `json:"modelscope_env,omitempty,omitzero"`
+
+	// Needs 命令里有这些参数才像它，用来和启动命令相同的引擎区分
+	Needs []string `json:"needs,omitempty,omitzero"`
 
 	// OtherModels 取值是另一个模型仓库的参数；取值是 JSON 时写成 参数名.字段名
 	OtherModels []string `json:"other_models,omitempty,omitzero"`
@@ -4085,26 +4150,43 @@ type UpstreamRecipes struct {
 	UpdatedAt time.Time `json:"updatedAt,omitempty,omitzero"`
 }
 
+// UsageGroup 密钥、服务、项目、使用人、处理请求的部署、最终用户
+type UsageGroup string
+
 // UsageRow defines model for UsageRow.
 type UsageRow struct {
-	Errors int64 `json:"errors"`
+	// CachedTokens 输入里命中缓存的，引擎给了才有
+	CachedTokens int64 `json:"cachedTokens,omitempty,omitzero"`
+
+	// EndUser 最终用户，按它汇总才有；空表示请求里没有写
+	EndUser string `json:"endUser,omitempty,omitzero"`
+	Errors  int64  `json:"errors"`
 
 	// Images 生成的图片张数
-	Images       int64   `json:"images,omitempty,omitzero"`
-	InputTokens  int64   `json:"inputTokens"`
-	Key          string  `json:"key,omitempty,omitzero"`
-	KeyName      string  `json:"keyName,omitempty,omitzero"`
-	LatencyP50   float64 `json:"latencyP50,omitempty,omitzero"`
-	LatencyP95   float64 `json:"latencyP95,omitempty,omitzero"`
-	OutputTokens int64   `json:"outputTokens"`
+	Images      int64   `json:"images,omitempty,omitzero"`
+	InputTokens int64   `json:"inputTokens"`
+	Key         string  `json:"key,omitempty,omitzero"`
+	KeyName     string  `json:"keyName,omitempty,omitzero"`
+	LatencyP50  float64 `json:"latencyP50,omitempty,omitzero"`
+	LatencyP95  float64 `json:"latencyP95,omitempty,omitzero"`
+
+	// Others 这一行是一天里超过 1 万个以后、合在一起记的最终用户
+	Others       bool  `json:"others,omitempty,omitzero"`
+	OutputTokens int64 `json:"outputTokens"`
 
 	// Project 所属项目
-	Project  string    `json:"project,omitempty,omitzero"`
-	Requests int64     `json:"requests"`
-	Service  string    `json:"service,omitempty,omitzero"`
-	Time     time.Time `json:"time"`
-	TtftP50  float64   `json:"ttftP50,omitempty,omitzero"`
-	TtftP95  float64   `json:"ttftP95,omitempty,omitzero"`
+	Project string `json:"project,omitempty,omitzero"`
+
+	// ReasoningTokens 输出里用于推理的，引擎给了才有
+	ReasoningTokens int64  `json:"reasoningTokens,omitempty,omitzero"`
+	Requests        int64  `json:"requests"`
+	Service         string `json:"service,omitempty,omitzero"`
+
+	// Target 处理请求的部署，按它汇总才有；空表示没有转给部署，或是升级前的记录
+	Target  string    `json:"target,omitempty,omitzero"`
+	Time    time.Time `json:"time"`
+	TtftP50 float64   `json:"ttftP50,omitempty,omitzero"`
+	TtftP95 float64   `json:"ttftP95,omitempty,omitzero"`
 
 	// User 在体验页里、或用个人密钥调用的人
 	User string `json:"user,omitempty,omitzero"`
@@ -4385,8 +4467,17 @@ type GetUsageParams struct {
 	Since   Since  `form:"since,omitempty" json:"since,omitempty,omitzero"`
 	Until   Until  `form:"until,omitempty" json:"until,omitempty,omitzero"`
 
-	// Step 汇总粒度
-	Step   GetUsageParamsStep   `form:"step,omitempty" json:"step,omitempty,omitzero"`
+	// EndUser 只看这个最终用户的。只存哈希的密钥，也用原来的值查
+	EndUser string `form:"endUser,omitempty" json:"endUser,omitempty,omitzero"`
+
+	// GroupBy 按什么汇总，用逗号隔开，默认 key,service,project。endUser 不能和 user、target 一起用
+	GroupBy []UsageGroup `form:"groupBy,omitempty" json:"groupBy,omitempty,omitzero"`
+
+	// Step 汇总粒度；total 是整段时间合成一行，用得多的排前面。最终用户只按天记，只能用 day 和 total
+	Step GetUsageParamsStep `form:"step,omitempty" json:"step,omitempty,omitzero"`
+
+	// Limit 最多返回多少行，默认 10000；总行数在响应头 X-Total-Count 里
+	Limit  int                  `form:"limit,omitempty" json:"limit,omitempty,omitzero"`
 	Format GetUsageParamsFormat `form:"format,omitempty" json:"format,omitempty,omitzero"`
 }
 
@@ -8350,6 +8441,32 @@ func (siw *ServerInterfaceWrapper) GetUsage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// ------------- Optional query parameter "endUser" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "endUser", r.URL.Query(), &params.EndUser, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "endUser"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "endUser", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "groupBy" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "groupBy", r.URL.Query(), &params.GroupBy, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "groupBy"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "groupBy", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "step" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "step", r.URL.Query(), &params.Step, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -8359,6 +8476,19 @@ func (siw *ServerInterfaceWrapper) GetUsage(w http.ResponseWriter, r *http.Reque
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "step"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "step", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
 		}
 		return
 	}

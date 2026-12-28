@@ -452,7 +452,7 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
 	set := s.globalSettings()
 	all, away := s.gateways.fleet()
-	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(all, 1)), GatewaysAway: int32(away), TimeZone: wire.Zone(set.TimeZone).String(), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(all, 1)), GatewaysAway: int32(away), TimeZone: wire.Zone(set.TimeZone).String(), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), EndUserKey: s.endUserKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
 		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000)}
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
@@ -518,7 +518,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		return nil, err
 	}
 	for _, k := range keys {
-		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions), Quota: quotaPB(k.Quota), Person: k.Person} //nolint:gosec // 已校验上限
+		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions), Quota: quotaPB(k.Quota), Person: k.Person, EndUsers: endUsersPB[k.EndUsers]} //nolint:gosec // 已校验上限
 		if k.ExpiresAt != nil {
 			g.ExpiresUnix = k.ExpiresAt.Unix()
 		}

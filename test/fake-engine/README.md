@@ -42,5 +42,6 @@
 
 - **LoRA**：`--enable-lora --lora-modules 名字=路径 …`。路径不存在时报错退出；加载后每个名字都能当 `model` 用。
 - **Responses 与 Messages**：`/v1/responses`、`/v1/messages`，流式和非流式都有用量。
+- **缓存命中**：带 `--enable-prompt-tokens-details` 时，和以前的请求开头相同的部分算命中，写进用量。只在内存里记，重启后清空。
 - **工具调用**：用户消息里写 `[[tool:名字 {"参数":1}]]`，引擎就调用这个工具；请求必须声明过它。
 - **音色**：`/v1/audio/voices` 上传、列出、删除。音色只在内存里，重启后丢失，与真实引擎一样。

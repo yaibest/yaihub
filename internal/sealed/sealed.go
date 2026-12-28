@@ -6,7 +6,9 @@ package sealed
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +16,10 @@ import (
 )
 
 // Box 用 AES-256-GCM 加解密。
-type Box struct{ aead cipher.AEAD }
+type Box struct {
+	aead cipher.AEAD
+	key  []byte
+}
 
 // LoadOrCreate 读取主密钥；mayCreate 为假且文件不存在时报错，避免丢失主密钥后悄悄换新的。
 func LoadOrCreate(dir string, mayCreate bool) (*Box, error) {
@@ -41,7 +46,14 @@ func LoadOrCreate(dir string, mayCreate bool) (*Box, error) {
 		return nil, err
 	}
 	a, err := cipher.NewGCM(b)
-	return &Box{a}, err
+	return &Box{a, key}, err
+}
+
+// Derive 推出一把别的用途的密钥。主密钥不变，它就不变。
+func (b *Box) Derive(label string) []byte {
+	m := hmac.New(sha256.New, b.key)
+	m.Write([]byte("yaihub derive " + label))
+	return m.Sum(nil)
 }
 
 // Seal 加密；label 绑定用途，密文挪作他用时解不开。
