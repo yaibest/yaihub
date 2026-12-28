@@ -1,6 +1,8 @@
 # 发布
 
-**推送 `v0.1.0` 这样的标签就会发布。** 流程在 `.github/workflows/release.yml`：两种架构各自构建，合并成一个镜像推到 ghcr，确认不登录也能拉，再建 GitHub Release。
+**推送 `v0.1.0` 这样的标签就会发布。** 流程在 `.github/workflows/release.yml`：两种架构各自构建，合并成一个镜像推到 ghcr，确认不登录也能拉，列出物料清单，打好离线安装包，签名并核对，再建 GitHub Release。
+
+**改了发布流程，先演练。** 在 GitHub 的 Actions 里手动运行 `release`，可以选分支。构建、物料清单、离线包、签名、核对都做一遍，镜像只推到作业里的临时仓库，不发布。
 
 ## 只做一次的设置
 
@@ -16,7 +18,7 @@
 
 ## 每次发布
 
-1. 确认 `main` 上的 CI 全部通过。
+1. 确认 `main` 上的 CI 全部通过，昨晚的 `nightly` 也通过。
 2. 运行 `make recipes-snapshot`，把官方配方的快照换成最新的；再运行 `make check-launch`，确认下载量前 20 的新模型至少 19 个有启动方式。没过先修再发。
 3. 有不兼容的改动时，先更新 [版本兼容](compatibility.md)。
 4. 把 `Makefile`、`deploy/compose/compose.yaml` 和 `docs/guide/quickstart.md` 里的版本号改成新版本；漏改时发布流程会报错。
@@ -43,7 +45,10 @@ git tag v0.1.0 && git push origin v0.1.0
 |---|---|
 | 控制面和网关 | `ghcr.io/yaibest/yaihub-server:<版本>` |
 | 节点代理 | `ghcr.io/yaibest/yaihub-node:<版本>` |
-| 命令行程序、compose 文件、校验值 | GitHub Release 的附件 |
+| 离线安装包，两种架构各一个，不含引擎镜像 | GitHub Release 的附件 |
+| 命令行程序、compose 文件 | 同上 |
+| 物料清单 `*.cdx.json` | 同上 |
+| `SHA256SUMS` 和它的签名 `SHA256SUMS.sigstore.json`，以上附件都在里面 | 同上 |
 | 签名过的目录 | `https://github.com/yaibest/yaihub/releases/download/catalog/catalog.json` |
 
-假引擎和带假设备插件的节点镜像只在本机构建，不发布。离线安装包体积大，按 [离线安装](../guide/install.md) 自己生成。
+镜像也签了名。怎么核对见 [安装指南](../guide/install.md#核对下载的东西)。假引擎和带假设备插件的节点镜像只在本机构建，不发布。

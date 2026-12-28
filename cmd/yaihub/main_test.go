@@ -414,7 +414,7 @@ func failedRequest(t *testing.T, addr, dir string) { // 2-K2
 	ctx, cancel := context.WithCancel(t.Context())
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() {
-		done <- gateway.Run(ctx, gateway.Config{ID: "gw-cli", Listen: "127.0.0.1:0", Server: "https://" + addr, CAFile: filepath.Join(dir, "gateway", "ca.crt"), TokenFile: filepath.Join(dir, "gateway", "token"),
+		done <- gateway.Run(ctx, gateway.Config{ID: "gw-cli", AccessLog: io.Discard, Listen: "127.0.0.1:0", Server: "https://" + addr, CAFile: filepath.Join(dir, "gateway", "ca.crt"), TokenFile: filepath.Join(dir, "gateway", "token"),
 			DataDir: t.TempDir(), OnListen: func(a net.Addr) { ready <- a.String() }})
 	}()
 	defer func() {

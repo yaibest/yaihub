@@ -28,12 +28,14 @@ for i in "ghcr.io/yaibest/yaihub-server:$version" "ghcr.io/yaibest/yaihub-node:$
 done
 docker save -o "$d/images/control.tar" "ghcr.io/yaibest/yaihub-server:$version" $postgres
 docker save -o "$d/images/node.tar" "ghcr.io/yaibest/yaihub-node:$version"
+gzip "$d/images/control.tar" "$d/images/node.tar" # docker load 直接认；引擎镜像太大，压缩要很久，不压
 # shellcheck disable=SC2086 # 每个引擎镜像是一个参数
 [ -z "$engines" ] || docker save -o "$d/images/engines.tar" $engines
 cp "$root/deploy/compose/compose.yaml" "$root/deploy/compose/install.sh" "$root/deploy/offline/README.md" "$d/"
 cp -R "$root/deploy/monitoring" "$d/"
 cp "$root/bin/linux-$arch/yaihub" "$d/yaihub"
 printf 'YAIHUB_IMAGE=ghcr.io/yaibest/yaihub-server:%s\nYAIHUB_NODE_IMAGE=ghcr.io/yaibest/yaihub-node:%s\n' "$version" "$version" > "$d/versions.env"
+# shellcheck disable=SC2094 # 找文件时已经排除了它自己
 (cd "$d" && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)
 tar -C "$work" -cf "$out/$name.tar" "$name"
 echo "$out/$name.tar"

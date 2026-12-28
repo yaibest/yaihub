@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-# 推送 v0.1.0 这样的标签时发布镜像和命令行程序，步骤见 docs/dev/release.md
+# 推送 v0.1.0 这样的标签时发布镜像、离线安装包和命令行程序，步骤见 docs/dev/release.md
+# 手动运行时只演练：构建、列清单、打离线包、签名、核对都做一遍，不发布
 name: release
 on:
   push: { tags: ["v[0-9]*"] }
+  workflow_dispatch:
 permissions: { contents: read }
 env: { REGISTRY: ghcr.io/yaibest/yaihub }
 jobs:
   images:
-    if: github.repository == 'yaibest/yaihub'
+    if: github.repository == 'yaibest/yaihub' && github.event_name == 'push'
     permissions: { contents: read, packages: write }
     strategy:
       matrix:
@@ -36,9 +38,19 @@ jobs:
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env: { TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
       - run: for i in server node; do docker push "$REGISTRY-$i:$VERSION-${{ matrix.arch }}"; done
+      - name: 物料清单和离线安装包
+        run: |
+          mkdir out
+          for i in server node; do
+            tools/release.sh sbom "$REGISTRY-$i:$VERSION-${{ matrix.arch }}" "out/yaihub-$i-$VERSION-${{ matrix.arch }}.cdx.json"
+            docker tag "$REGISTRY-$i:$VERSION-${{ matrix.arch }}" "$REGISTRY-$i:$VERSION"
+          done
+          deploy/offline/build.sh --version "$VERSION" --arch ${{ matrix.arch }} --out out
+      - uses: actions/upload-artifact@v7
+        with: { name: "release-${{ matrix.arch }}", path: out, retention-days: 3, compression-level: 0, if-no-files-found: error }
   publish:
     needs: images
-    permissions: { contents: write, packages: write }
+    permissions: { contents: write, packages: write, id-token: write } # id-token 是签名用的身份
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -48,6 +60,10 @@ jobs:
         with: { package_json_file: web/console/package.json }
       - uses: actions/setup-node@v5
         with: { node-version: 24 }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: { cosign-release: v3.1.7 }
+      - uses: actions/download-artifact@v8
+        with: { pattern: "release-*", merge-multiple: true, path: out }
       - run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env: { TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
@@ -66,13 +82,66 @@ jobs:
           done
       - name: 命令行程序和 compose 文件
         run: |
-          make console && mkdir out
+          make console
+          (cd web/console && pnpm sbom --sbom-format cyclonedx --prod) > "out/yaihub-console-$VERSION.cdx.json"
           for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "-s -w -X github.com/yaibest/yaihub/internal/version.Version=$VERSION" -o "out/yaihub-${t%/*}-${t#*/}" ./cmd/yaihub
           done
           tar -C deploy -czf "out/yaihub-compose-$VERSION.tar.gz" compose
-          cd out && sha256sum -- * > SHA256SUMS
+      - name: 签名，再按安装指南的命令核对
+        run: |
+          images=()
+          for i in server node; do images+=("$REGISTRY-$i@$(docker buildx imagetools inspect "$REGISTRY-$i:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)"); done
+          tools/release.sh sign-images "${images[@]}"
+          tools/release.sh sign-files out
+          tools/release.sh check "https://github.com/$GITHUB_WORKFLOW_REF" out "${images[@]}"
       - run: |
           pre=(); [[ $VERSION != *-* ]] || pre=(--prerelease)
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${pre[@]}" out/*
         env: { GH_TOKEN: "${{ github.token }}" }
+  drill:
+    if: github.repository == 'yaibest/yaihub' && github.event_name == 'workflow_dispatch'
+    permissions: { contents: read, id-token: write }
+    runs-on: ubuntu-24.04
+    services: { registry: { image: "registry:3", ports: ["5000:5000"] } } # 只在这个作业里，作业结束就没了
+    env: { REGISTRY: localhost:5000/yaihub, VERSION: drill }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: web/console/package.json }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: { cosign-release: v3.1.7 }
+      - run: make release-images REGISTRY=ghcr.io/yaibest/yaihub IMAGE_TAG=drill
+      - name: 物料清单和离线安装包
+        run: |
+          mkdir out
+          for i in server node; do tools/release.sh sbom "ghcr.io/yaibest/yaihub-$i:drill" "out/yaihub-$i-drill-amd64.cdx.json"; done
+          (cd web/console && pnpm sbom --sbom-format cyclonedx --prod) > out/yaihub-console-drill.cdx.json
+          deploy/offline/build.sh --version drill --arch amd64 --out out
+      - name: 签名，再核对
+        run: |
+          images=()
+          for i in server node; do
+            docker tag "ghcr.io/yaibest/yaihub-$i:drill" "$REGISTRY-$i:drill-amd64" && docker push -q "$REGISTRY-$i:drill-amd64"
+            docker buildx imagetools create -t "$REGISTRY-$i:drill" "$REGISTRY-$i:drill-amd64"
+            images+=("$REGISTRY-$i@$(docker buildx imagetools inspect "$REGISTRY-$i:drill" --format '{{json .Manifest}}' | jq -r .digest)")
+          done
+          tools/release.sh sign-images "${images[@]}"
+          tools/release.sh sign-files out
+          me=https://github.com/$GITHUB_WORKFLOW_REF
+          tools/release.sh check "$me" out "${images[@]}"
+          cosign verify --certificate-identity "$me" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$REGISTRY-server:drill-amd64" >/dev/null # 单独一种架构的也签了
+          # 别人签的、改过的都要认得出来
+          if tools/release.sh check "https://github.com/someone/yaihub/.github/workflows/release.yml@refs/tags/v1" out "${images[@]}"; then echo "::error::身份不对也通过了"; exit 1; fi
+          cp -R out bad && echo >> bad/yaihub-console-drill.cdx.json
+          if tools/release.sh check "$me" bad "${images[@]}"; then echo "::error::改过的文件也通过了"; exit 1; fi
+          ls -l out
+      - uses: actions/upload-artifact@v7 # 拿下来在别的机器上再核对一遍，不含离线包
+        with:
+          name: drill
+          retention-days: 1
+          path: |
+            out/SHA256SUMS*
+            out/*.cdx.json
