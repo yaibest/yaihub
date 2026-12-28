@@ -19,6 +19,7 @@ type sim struct {
 	broken map[int]bool // 会启动失败的修订
 	hold   bool         // 为真时启动中的副本不会就绪
 	events []PlanEvent
+	scaler *scaler
 	// 历史上同时在服务的最少副本数。
 	minServing int
 }
@@ -100,7 +101,7 @@ next:
 			}
 		}
 	}
-	p := &Planner{W: s.w}
+	p := &Planner{W: s.w, Scaler: s.scaler}
 	p.Run()
 	s.events = append(s.events, p.Events...)
 	var keep []*Replica

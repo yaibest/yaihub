@@ -16,6 +16,7 @@ func joinHostPort(h string, p int) string { return net.JoinHostPort(h, strconv.I
 
 // reconcileLoop 定时调和；有变化时立即再跑一次，但两次之间至少隔 200 毫秒。
 func (s *Server) reconcileLoop(ctx context.Context) {
+	s.scaler.reset()
 	t := time.NewTicker(s.cfg.Tick)
 	defer t.Stop()
 	expiry := time.NewTimer(time.Hour) // 某个节点的心跳快要到期时提前醒来，不等下一轮
@@ -61,7 +62,10 @@ func (s *Server) reconcile(ctx context.Context) error {
 		if w, err = s.loadWorld(ctx, tx); err != nil {
 			return err
 		}
-		p := &Planner{W: w, LostAfter: s.cfg.LostAfter, Grace: s.cfg.ReconnectGrace}
+		if err = s.loadDemand(ctx, tx, w); err != nil {
+			return err
+		}
+		p := &Planner{W: w, LostAfter: s.cfg.LostAfter, Grace: s.cfg.ReconnectGrace, Scaler: s.scaler}
 		p.Since, p.Events = s.watch.trust(w, s.cfg.LostAfter)
 		p.Run()
 		events = p.Events
@@ -78,6 +82,9 @@ func (s *Server) reconcile(ctx context.Context) error {
 	for _, d := range w.Deployments {
 		if d.Blocked != "" {
 			blocked[d.Name] = d.Blocked
+		}
+		if d.scaled {
+			s.wake() // 马上让温备顶上，或让多出来的排空
 		}
 	}
 	s.blockedMu.Lock()

@@ -36,6 +36,7 @@ type Planner struct {
 	Since     time.Time     // 控制面从这时起能正常收到消息：刚启动、停住过、断过网都会重新算
 	Grace     time.Duration // 从 Since 起还没有消息的节点，等这么久再判失联
 	Events    []PlanEvent
+	Scaler    *scaler // 为空时不自动加减
 }
 
 func (p *Planner) event(l api.Level, object, reason, format string, a ...any) {
@@ -70,6 +71,7 @@ func (p *Planner) Run() {
 	p.drains()
 	p.reserve() // 本轮又有副本开始退出
 	p.place()
+	p.autoscale()
 	p.reap()
 }
 
@@ -540,10 +542,20 @@ func (p *Planner) rollout(d *Deployment) {
 			oldServing++
 		}
 	}
+	// 打开了自动扩缩时，更新停住了也按旧修订照常加减，加出来还没就绪的旧副本要留着。
+	stuck, extra := false, []*Replica(nil)
+	if d.Autoscale != nil {
+		d.Blocked = p.stuck(d, cur, old)
+		stuck = d.Blocked != ""
+	}
 	// 旧修订里没在服务的副本没有保留价值，直接停。
 	old = slices.DeleteFunc(old, func(r *Replica) bool {
 		if r.State == api.ReplicaRunning || r.State == api.ReplicaLost {
 			return false
+		}
+		if stuck && (r.State == api.ReplicaWaiting || r.State == api.ReplicaStarting) {
+			extra = append(extra, r)
+			return true
 		}
 		p.drain(r, "更新到新修订")
 		return true
@@ -559,74 +571,115 @@ func (p *Planner) rollout(d *Deployment) {
 	}
 	// 缩容，或修订切换过程中多出来的。
 	for len(cur) > want {
-		v := victim(cur)
+		v := p.victim(d, cur)
 		p.drain(v, "副本数减少")
 		cur = slices.DeleteFunc(cur, func(r *Replica) bool { return r == v })
 	}
 	if len(old) == 0 {
+		if d.Autoscale != nil { // 超出下限的，只在放得下时才加，见 autoscale.go
+			want = min(want, d.Autoscale.Min+d.Warm)
+		}
 		for len(cur) < want {
 			cur = append(cur, p.create(d, d.Revision))
+		}
+		return
+	}
+	if stuck {
+		for rest := slices.Concat(extra, old); len(rest) > 0 && ready+len(rest) > want; {
+			v := p.victim(d, rest)
+			p.drain(v, "副本数减少")
+			rest = slices.DeleteFunc(rest, func(r *Replica) bool { return r == v })
 		}
 		return
 	}
 	// 滚动更新：先起后停，一次一个。
 	switch {
 	case ready+len(old) > want:
-		v := victim(old)
+		v := p.victim(d, old)
 		p.drain(v, "更新到新修订")
 		if ready >= want && len(old) == 1 {
 			p.event(api.LevelGood, depObj(d.Name), "RolloutDone", "已更新到修订 %d", d.Revision)
 		}
 	case pending > 0 || len(cur) > ready:
-		p.stopFirst(d, cur, old, oldServing+ready)
+		why, stop := p.hold(d, cur, old, oldServing+ready)
+		if d.Blocked = why; stop != nil {
+			p.event(api.LevelWarn, depObj(d.Name), "StopFirst", "资源不够多起一个副本，改为先停后起，期间会暂时少一个副本")
+			p.drain(stop, "更新到新修订")
+		}
 	case len(cur) < want:
 		p.create(d, d.Revision)
 	}
 }
 
-// stopFirst 在资源不够多起一个副本时，改成先停一个再起一个。
-func (p *Planner) stopFirst(d *Deployment, cur, old []*Replica, serving int) {
+// stuck 判断更新是不是停住了：假设没在服务的旧副本都让开，还是停着。
+func (p *Planner) stuck(d *Deployment, cur, old []*Replica) string {
+	serving := 0
+	var keep, aside []*Replica
+	for _, r := range old {
+		if r.State == api.ReplicaRunning || r.State == api.ReplicaLost {
+			keep = append(keep, r)
+		} else {
+			aside = append(aside, r)
+		}
+	}
+	for _, r := range cur {
+		if r.State == api.ReplicaRunning {
+			serving++
+		}
+	}
+	if len(keep) == 0 || serving == len(cur) {
+		return ""
+	}
+	states := make([]api.ReplicaState, len(aside))
+	for i, r := range aside {
+		states[i], r.State = r.State, api.ReplicaWaiting
+	}
+	why, _ := p.hold(d, cur, keep, len(keep)+serving)
+	for i, r := range aside {
+		r.State = states[i]
+	}
+	return why
+}
+
+// hold 看更新能不能往下走。资源不够多起一个副本时，改成先停一个再起一个：stop 是该停的旧副本；停不了时 why 说明原因。
+func (p *Planner) hold(d *Deployment, cur, old []*Replica, serving int) (why string, stop *Replica) {
 	var waiting *Replica
 	for _, r := range cur {
 		if r.State == api.ReplicaWaiting {
 			waiting = r
 		}
 		if r.State == api.ReplicaFailed {
-			d.Blocked = "新修订的副本启动失败，更新已停下，旧副本继续服务"
-			return
+			return "新修订的副本启动失败，更新已停下，旧副本继续服务", nil
 		}
 	}
 	if waiting == nil {
-		return
+		return "", nil
 	}
 	req, err := p.W.request(d, waiting)
 	if err != nil {
-		return
+		return "", nil
 	}
 	if pl, _ := Place(p.W, req); pl != nil {
-		return // 放得下，等本轮的 place
+		return "", nil // 放得下，等本轮的 place
 	}
 	for _, r := range p.W.Replicas {
 		if r.Deployment == d.Name && !r.gone && (r.State == api.ReplicaDraining || r.State == api.ReplicaStopping) {
-			return // 已经在腾位置
+			return "", nil // 已经在腾位置
 		}
 	}
 	// 停掉一个旧副本真的能腾出位置才停。
-	v := victim(old)
+	v := p.victim(d, old)
 	saved := v.State
 	v.State = api.ReplicaWaiting
 	pl, _ := Place(p.W, req)
 	v.State = saved
 	if pl == nil {
-		d.Blocked = "资源不够启动新修订的副本，停掉一个旧副本也腾不出位置；旧副本继续服务"
-		return
+		return "资源不够启动新修订的副本，停掉一个旧副本也腾不出位置；旧副本继续服务", nil
 	}
 	if serving <= 1 && !d.AllowDowntime {
-		d.Blocked = "只剩 1 个副本在服务，而资源不够先启动新的。继续更新会中断服务，需要确认"
-		return
+		return "只剩 1 个副本在服务，而资源不够先启动新的。继续更新会中断服务，需要确认", nil
 	}
-	p.event(api.LevelWarn, depObj(d.Name), "StopFirst", "资源不够多起一个副本，改为先停后起，期间会暂时少一个副本")
-	p.drain(v, "更新到新修订")
+	return "", v
 }
 
 func (p *Planner) find(id string) *Replica {
@@ -638,8 +691,12 @@ func (p *Planner) find(id string) *Replica {
 	return nil
 }
 
-// victim 选出最该停的副本：没在服务的优先，其次编号大的。
-func victim(rs []*Replica) *Replica {
+// victim 选出最该停的副本：没在服务的优先，其次编号大的。自动扩缩时先停正在处理的请求最少的。
+func (p *Planner) victim(d *Deployment, rs []*Replica) *Replica {
+	load := map[string]int{}
+	if d.Autoscale != nil {
+		load = p.W.Inflight
+	}
 	rank := func(r *Replica) int {
 		switch r.State {
 		case api.ReplicaFailed:
@@ -657,10 +714,7 @@ func victim(rs []*Replica) *Replica {
 		return 5
 	}
 	return slices.MinFunc(rs, func(a, b *Replica) int {
-		if x := rank(a) - rank(b); x != 0 {
-			return x
-		}
-		return b.Index - a.Index
+		return cmp.Or(rank(a)-rank(b), load[a.ID]-load[b.ID], b.Index-a.Index)
 	})
 }
 
@@ -852,24 +906,29 @@ func (p *Planner) place() {
 			p.set(r, api.ReplicaWaiting, wait)
 			continue
 		}
-		var where []string
-		r.Members, r.replaceMembers, r.PlaceReasons, r.Restarts = nil, true, pl.Reasons, 0
-		for i, x := range pl.Members {
-			m := &Member{ReplicaID: r.ID, Rank: i, Node: x.Node}
-			var idx []int
-			for _, dev := range x.Devices {
-				m.Devices = append(m.Devices, dev.UUID)
-				idx = append(idx, dev.Index)
-			}
-			r.Members = append(r.Members, m)
-			where = append(where, fmt.Sprintf("%s，加速卡 %v", x.Node, idx))
-		}
-		if len(r.Members) > 1 {
-			r.DistPort = p.distPort(r)
-		}
-		p.set(r, api.ReplicaStarting, "")
-		p.event(api.LevelInfo, depObj(r.Deployment), "Scheduled", "%s 放到 %s", r.title(), strings.Join(where, "；"))
+		p.settle(r, pl)
 	}
+}
+
+// settle 把副本放到选好的位置。
+func (p *Planner) settle(r *Replica, pl *Placement) {
+	var where []string
+	r.Members, r.replaceMembers, r.PlaceReasons, r.Restarts = nil, true, pl.Reasons, 0
+	for i, x := range pl.Members {
+		m := &Member{ReplicaID: r.ID, Rank: i, Node: x.Node}
+		var idx []int
+		for _, dev := range x.Devices {
+			m.Devices = append(m.Devices, dev.UUID)
+			idx = append(idx, dev.Index)
+		}
+		r.Members = append(r.Members, m)
+		where = append(where, fmt.Sprintf("%s，加速卡 %v", x.Node, idx))
+	}
+	if len(r.Members) > 1 {
+		r.DistPort = p.distPort(r)
+	}
+	p.set(r, api.ReplicaStarting, "")
+	p.event(api.LevelInfo, depObj(r.Deployment), "Scheduled", "%s 放到 %s", r.title(), strings.Join(where, "；"))
 }
 
 // reap 清理已经没有容器的副本。

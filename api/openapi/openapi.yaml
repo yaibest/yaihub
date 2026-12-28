@@ -1007,7 +1007,8 @@ components:
         project: { type: string, description: 所属项目。新建时不填：只在一个项目里就用它，否则用 default；修改时不填表示不变 }
         name: { type: string }
         version: { type: integer, format: int64 }
-        replicas: { type: integer, nullable: true, x-go-type: '*int' }
+        replicas: { type: integer, nullable: true, x-go-type: '*int', description: 副本数，默认 1。打开自动扩缩以后不能写 }
+        autoscale: { $ref: '#/components/schemas/Autoscale', nullable: true, x-go-type: '*Autoscale', description: 自动扩缩。不写表示不变，max 写 0 表示关掉。改它不产生新修订 }
         spec: { $ref: '#/components/schemas/DeploymentSpec' }
         allowDowntime: { type: boolean, description: 只有 1 个副本时允许先停后起 }
         priority: { type: integer, nullable: true, x-go-type: '*int', description: -100 到 100，默认 0；大的先得到加速卡。不会停掉已在运行的副本 }
@@ -1042,9 +1043,28 @@ components:
         priority: { type: integer }
         warmStandby: { type: integer }
         maxInflight: { type: integer, description: 每个副本同时处理几个请求，0 表示不限 }
+        autoscale: { $ref: '#/components/schemas/Autoscale', nullable: true, x-go-type: '*Autoscale', description: 自动扩缩；没有打开时不返回 }
+        autoscaling: { $ref: '#/components/schemas/Autoscaling', nullable: true, x-go-type: '*Autoscaling', description: 自动扩缩现在的情况；没有打开，或控制面刚启动时不返回 }
         warmReady: { type: integer, description: 已就绪的温备副本数 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    Autoscale: { type: object, required: [min, max], additionalProperties: false, description: 按正在处理和正在排队的请求数，在上下限之间增减副本, properties: { min: { type: integer, description: 最少几个，1 以上 }, max: { type: integer, description: 最多几个 }, perReplica: { type: integer, description: 每个副本适合同时处理几个请求。不写时用 maxInflight，再没有就用容量档案的安全并发 }, target: { type: number, format: double, description: 希望平时用到 perReplica 的几成，0 到 1，默认 0.7 }, schedules: { type: array, items: { $ref: '#/components/schemas/AutoscaleSchedule' }, description: 到点调整最少几个；一直用到下一条到点 } } }
+    AutoscaleSchedule: { type: object, required: [cron, min], additionalProperties: false, properties: { cron: { type: string, description: 分 时 日 月 星期，按系统设置里的时区 }, min: { type: integer, description: 最少几个，在 min 和 max 之间 } } }
+    Autoscaling:
+      type: object
+      required: [min, inflight, queued, needed]
+      properties:
+        min: { type: integer, description: 现在最少几个，算上时间表 }
+        inflight: { type: number, format: double, description: 最近 1 分钟平均正在处理几个请求 }
+        queued: { type: number, format: double, description: 最近 1 分钟平均有几个请求在排队 }
+        needed: { type: integer, description: 按最近 1 分钟算需要几个副本 }
+        perReplica: { type: number, format: double, description: 按每个副本处理几个来算，就是 perReplica 乘 target }
+        basis: { type: string, enum: [perReplica, maxInflight, profile], x-go-type: string, description: 每个副本处理几个是从哪里来的 }
+        paused: { type: string, description: 现在为什么不调整 }
+        short: { type: string, description: 想加但没加上，还差什么 }
+        note: { type: string, description: 其他要知道的，例如有网关断开，所以不减 }
+        nextAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time', description: 时间表下一次什么时候到 }
+        nextMin: { type: integer, description: 到时候最少几个 }
     Rollout: { type: object, required: [from, to, updated, total], properties: { from: { type: integer }, to: { type: integer }, updated: { type: integer }, total: { type: integer }, blocked: { type: string, description: 需要确认或等待的原因 } } }
     DeploymentAction: { type: object, required: [action], properties: { action: { type: string, enum: [scale, rollback, retry, allowDowntime] }, replicas: { type: integer }, revision: { type: integer }, allowDowntime: { type: boolean } } }
     DeploymentPreview:

@@ -54,6 +54,8 @@ type Config struct {
 	// 下面几项用于测试，零值表示默认。
 	Tick      time.Duration
 	LostAfter time.Duration
+	// ScaleMinute 是自动扩缩规则里的一分钟。
+	ScaleMinute time.Duration
 	// ReconnectGrace 是控制面刚启动或刚恢复时，给还没重连上的节点多久。
 	ReconnectGrace time.Duration
 	Hub            *http.Client // 访问模型源
@@ -84,6 +86,7 @@ type Server struct {
 	recipesFast float64
 	bench       benchManager
 	tune        tuneManager
+	scaler      *scaler
 	started     time.Time
 	reconciled  prometheus.Histogram
 	metricsPort func() int32
@@ -135,7 +138,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1), recipesKick: make(chan struct{}, 1), recipesFast: recipesFast, blocked: map[string]string{}, hub: cfg.Hub, reconciled: prometheus.NewHistogram(reconcileDuration), metricsPort: func() int32 { return 0 }}
+	s := &Server{cfg: cfg, db: db, started: time.Now(), scaler: newScaler(cfg.ScaleMinute), kick: make(chan struct{}, 1), recipesKick: make(chan struct{}, 1), recipesFast: recipesFast, blocked: map[string]string{}, hub: cfg.Hub, reconciled: prometheus.NewHistogram(reconcileDuration), metricsPort: func() int32 { return 0 }}
 	if err := s.init(ctx); err != nil {
 		db.Close()
 		return nil, err

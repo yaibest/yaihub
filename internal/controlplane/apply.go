@@ -25,6 +25,8 @@ type deploymentDoc struct {
 	Priority *int   `json:"priority"`
 	Warm     *int   `json:"warmStandby"`
 	Inflight *int   `json:"maxInflight"`
+	// Autoscale 和 replicas 写一个。写了 replicas 就是固定个数，会关掉原来的自动扩缩。
+	Autoscale *api.Autoscale `json:"autoscale"`
 	// ConfirmShared 对应界面上的“确认共享有风险”。
 	ConfirmShared bool `json:"confirmShared"`
 }
@@ -183,7 +185,10 @@ func (s *Server) planApply(ctx context.Context, docs []*yaml.Node, in api.ApplyI
 			if err := decodeDeployment(n, &d, &sp); err != nil {
 				return nil, invalid("%v", err)
 			}
-			c, ev, err := s.planChangeWith(ctx, engines, api.DeploymentInput{Name: d.Name, Project: d.Project, Replicas: d.Replicas, Spec: sp, AllowDowntime: in.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, MaxInflight: d.Inflight, ConfirmShared: d.ConfirmShared})
+			if d.Replicas != nil && d.Autoscale == nil {
+				d.Autoscale = &api.Autoscale{}
+			}
+			c, ev, err := s.planChangeWith(ctx, engines, api.DeploymentInput{Name: d.Name, Project: d.Project, Replicas: d.Replicas, Autoscale: d.Autoscale, Spec: sp, AllowDowntime: in.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, MaxInflight: d.Inflight, ConfirmShared: d.ConfirmShared})
 			if err != nil {
 				return nil, invalid("部署 %s：%v", d.Name, err)
 			}
@@ -314,7 +319,7 @@ func isNotFound(err error) bool {
 }
 
 // docFields 是部署的 YAML 里不属于规格的顶层字段。
-var docFields = []string{"name", "project", "replicas", "priority", "warmStandby", "maxInflight", "confirmShared"}
+var docFields = []string{"name", "project", "replicas", "priority", "warmStandby", "maxInflight", "autoscale", "confirmShared"}
 
 func decodeDeployment(n *yaml.Node, d *deploymentDoc, sp *api.DeploymentSpec) error {
 	if err := yamlx.DecodeNode(n, sp, append([]string{"kind"}, docFields...)...); err != nil {

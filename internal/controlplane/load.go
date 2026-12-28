@@ -140,8 +140,11 @@ func saveWorld(ctx context.Context, tx pgx.Tx, w *World) (changed bool, err erro
 		}
 	}
 	for _, d := range w.Deployments {
-		if d.gone {
+		switch {
+		case d.gone:
 			b.Queue(`DELETE FROM deployments WHERE name=$1`, d.Name)
+		case d.scaled: // 不动 version：正开着编辑页的人不用重来
+			b.Queue(`UPDATE deployments SET replicas=$2 WHERE name=$1`, d.Name, d.Want)
 		}
 	}
 	if b.Len() == 0 {
