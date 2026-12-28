@@ -14,6 +14,17 @@ jobs:
       - uses: pnpm/action-setup@v4
         with: { package_json_file: web/console/package.json }
       - run: make images faults ha offline
+  real: # 引擎换成 CPU 版的真 vLLM，不用显卡
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: web/console/package.json }
+      - uses: astral-sh/setup-uv@v7
+      - run: uvx --from huggingface_hub hf download Qwen/Qwen3-0.6B --local-dir "$RUNNER_TEMP/model"
+      - run: make images real MODEL_DIR="$RUNNER_TEMP/model"
   vulnerabilities:
     runs-on: ubuntu-latest
     steps:
