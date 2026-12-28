@@ -4,12 +4,14 @@ package controlplane
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -405,8 +407,9 @@ func queueVoices(b *pgx.Batch, in []*pb.RequestRecord) {
 			last[k] = max(last[k], r.UnixMs)
 		}
 	}
-	for k, c := range n {
+	order := slices.SortedFunc(maps.Keys(n), func(x, y voiceUse) int { return cmp.Or(cmp.Compare(x.voice, y.voice), cmp.Compare(x.key, y.key)) })
+	for _, k := range order { // 顺序固定，原因同 saveUsage
 		b.Queue(`INSERT INTO voice_usage AS u (voice_id, voice_name, key_id, requests, last_used_at) VALUES ($1, coalesce((SELECT name FROM voices WHERE id=$1),''), $2, $3, least(now(), $4))
-			ON CONFLICT (voice_id, key_id) DO UPDATE SET requests=u.requests+excluded.requests, last_used_at=greatest(u.last_used_at, excluded.last_used_at)`, k.voice, k.key, c, time.UnixMilli(last[k]))
+			ON CONFLICT (voice_id, key_id) DO UPDATE SET requests=u.requests+excluded.requests, last_used_at=greatest(u.last_used_at, excluded.last_used_at)`, k.voice, k.key, n[k], time.UnixMilli(last[k]))
 	}
 }

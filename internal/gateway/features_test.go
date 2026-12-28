@@ -478,6 +478,35 @@ func TestVoices(t *testing.T) {
 	}
 }
 
+// 一个副本有几个对外成员时，每个成员只认自己的引擎密钥：转发、登记音色和清理音色都要用对。
+func TestMemberKeys(t *testing.T) {
+	g := newRig(t)
+	a, b := engine.New(engine.Config{Served: "dep", APIKey: "ek-a"}), engine.New(engine.Config{Served: "dep", APIKey: "ek-b"})
+	r := g.replica("dep", serve(t, a))
+	r.Endpoints, r.EngineKey, r.EngineKeys = append(r.Endpoints, serve(t, b)), "ek-a", []string{"ek-a", "ek-b"}
+	r.VoiceApi = &pb.GwVoiceApi{Path: "/v1/audio/voices", List: "uploaded_voices", NameField: "name", AudioField: "audio_sample", ConsentField: "consent", TextField: "ref_text"}
+	g.snap.Voices = []*pb.GwVoice{{Id: "ab12", Name: "小明"}}
+	g.p.Apply(g.snap)
+	g.p.voices.fetch = func(context.Context, string) (*pb.VoiceContent, error) {
+		return &pb.VoiceContent{Audio: []byte("RIFF....WAVE"), ContentType: "audio/wav", Consent: "本人同意", Text: "你好"}, nil
+	}
+	for i := range 4 {
+		if c, body, _ := g.do("POST", "/v1/audio/speech", `{"model":"svc","input":"x","voice":"小明"}`); c != 200 {
+			t.Fatalf("第 %d 个请求：%d %s", i+1, c, body)
+		}
+	}
+	if len(a.Voices()) != 1 || len(b.Voices()) != 1 {
+		t.Fatal("两个成员都应该登记过音色", a.Voices(), b.Voices())
+	}
+	g.snap.Voices = nil
+	g.p.Apply(g.snap)
+	g.p.sweepVoices(t.Context())
+	g.p.sweepVoices(t.Context())
+	if len(a.Voices()) != 0 || len(b.Voices()) != 0 {
+		t.Fatal("两个成员上的音色都应该清掉", a.Voices(), b.Voices())
+	}
+}
+
 // ---------- 按负载选副本 ----------
 
 func percentile(d []time.Duration, p float64) time.Duration {

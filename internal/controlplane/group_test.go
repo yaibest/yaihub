@@ -4,6 +4,7 @@ package controlplane
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/wire"
+	"github.com/yaibest/yaihub/test/simnode"
 )
 
 func groupReq(tp, pp int) Request {
@@ -404,5 +406,32 @@ func TestWarmStandby(t *testing.T) { // 2-G2
 	s.run(6)
 	if len(s.w.Replicas) != 0 {
 		t.Fatal("停掉的部署不应该留温备")
+	}
+}
+
+// 每个成员都对外服务时，请求轮流发给各个成员，每个成员只认自己的引擎密钥。
+func TestGroupServesFromAll(t *testing.T) {
+	c := newCluster(t, nil)
+	c.startGateway()
+	for _, name := range []string{"gpu-01", "gpu-02"} {
+		c.node(simnode.Config{Name: name, Devices: 1, Engines: true})
+	}
+	b, err := os.ReadFile("../../test/fake-engine/engine.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	y := strings.NewReplacer("ghcr.io/yaibest/yaihub-fake-engine:dev", "127.0.0.1:1/fake-engine:v1", "serve_from: leader", "serve_from: all").Replace(string(b))
+	c.admin.ok("POST", "/engines/fake/versions", api.EngineVersionInput{Yaml: y}, nil)
+	spec := localSpec()
+	spec.Resources.Layout = api.Layout{Tp: 1, Pp: 2}
+	c.admin.ok("POST", "/deployments", api.DeploymentInput{Name: "big", Replicas: ptr(1), Spec: spec}, nil)
+	c.waitState("big", api.DepRunning)
+	c.admin.ok("POST", "/services", api.ServiceInput{Name: "big", Spec: api.ServiceSpec{Targets: []api.ServiceTarget{{Deployment: "big", Weight: 100}}}}, nil)
+	key := c.key(api.ApiKeyInput{Name: "app"})
+	eventually(t, 10*time.Second, "网关可以调用", func() bool { code, _ := c.chat(key, "big"); return code == 200 })
+	for i := range 6 {
+		if code, body := c.chat(key, "big"); code != 200 {
+			t.Fatalf("第 %d 个请求：%d %s", i+1, code, body)
+		}
 	}
 }

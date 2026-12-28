@@ -418,14 +418,16 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 				if m.Address == "" || m.Port == 0 || (m.Rank > 0 && !all) {
 					continue
 				}
-				x.Endpoints = append(x.Endpoints, joinHostPort(m.Address, m.Port))
-				if x.EngineKey == "" && len(m.EngineKey) > 0 {
-					if x.EngineKey, err = s.box.Open("engine/"+memberKey(r.ID, int32(m.Rank)), m.EngineKey); err != nil { //nolint:gosec // 编号很小
+				key := ""
+				if len(m.EngineKey) > 0 {
+					if key, err = s.box.Open("engine/"+memberKey(r.ID, int32(m.Rank)), m.EngineKey); err != nil { //nolint:gosec // 编号很小
 						return nil, err
 					}
 				}
+				x.Endpoints, x.EngineKeys = append(x.Endpoints, joinHostPort(m.Address, m.Port)), append(x.EngineKeys, key)
 			}
 			if len(x.Endpoints) > 0 {
+				x.EngineKey = x.EngineKeys[0]
 				g.Replicas = append(g.Replicas, x)
 			}
 		}

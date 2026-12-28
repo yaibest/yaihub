@@ -3,13 +3,16 @@
 package controlplane
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -310,7 +313,12 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 		}
 		b := &pgx.Batch{}
 		used := map[string]time.Time{}
-		for k, a := range sums {
+		// 按固定的顺序更新：几个网关同时上报时，顺序不同会互相等对方的行锁，形成死锁。
+		order := slices.SortedFunc(maps.Keys(sums), func(x, y key) int {
+			return cmp.Or(cmp.Compare(x.minute, y.minute), cmp.Compare(x.id, y.id), cmp.Compare(x.services, y.services))
+		})
+		for _, k := range order {
+			a := sums[k]
 			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 				ON CONFLICT (minute, key_id, service) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, output_tokens=t.output_tokens+excluded.output_tokens, errors=t.errors+excluded.errors, images=t.images+excluded.images,
 				ttft_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.ttft_hist, excluded.ttft_hist) WITH ORDINALITY AS u(a,b,i)),
@@ -320,8 +328,8 @@ func (s *Server) saveUsage(ctx context.Context, in *pb.UsageBatch) error {
 				used[k.id] = a.last
 			}
 		}
-		for id, t := range used {
-			b.Queue(`UPDATE api_keys SET last_used_at=greatest(last_used_at, $2) WHERE id=$1`, id, t)
+		for _, id := range slices.Sorted(maps.Keys(used)) {
+			b.Queue(`UPDATE api_keys SET last_used_at=greatest(last_used_at, $2) WHERE id=$1`, id, used[id])
 		}
 		queueVoices(b, in.Records)
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
