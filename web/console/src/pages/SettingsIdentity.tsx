@@ -7,13 +7,13 @@ import type { GroupRule, Identity, Role } from '../api/types.ts'
 import { ROLE_LABEL, useCan } from '../lib/permissions.ts'
 import { compact } from '../lib/text.ts'
 import { Btn, Code, Empty, Note } from '../ui/basic.tsx'
-import { Check, Field, Input, Select } from '../ui/form.tsx'
+import { Check, Field, FieldGroup, Input, Select } from '../ui/form.tsx'
 import { SecretSelect } from '../ui/EnvSettingsForm.tsx'
 import { WARN } from '../ui/status.tsx'
 import { FormPage, FormSection } from '../ui/form-page.tsx'
 import { saveSettings, TestButton, type TabProps } from './settingsTab.tsx'
 
-const ROLES: Role[] = ['viewer', 'operator', 'admin']
+const ROLES: Role[] = ['user', 'viewer', 'operator', 'admin']
 
 export function IdentityTab({ current, reload }: TabProps) {
   const [base] = useState(current)
@@ -25,12 +25,14 @@ export function IdentityTab({ current, reload }: TabProps) {
   const [ldap, setLdap] = useState(() => ({ url: '', baseDn: '', ...base.identity?.ldap }))
   const [rules, setRules] = useState<GroupRule[]>(base.identity?.groupRules ?? [])
   const [defaultRole, setDefaultRole] = useState(base.identity?.defaultRole ?? '')
+  const [defaultProjects, setDefaultProjects] = useState<string[]>(base.identity?.defaultProjects ?? [])
   const [who, setWho] = useState('')
   const next: Identity = compact<Identity>({
     oidc: oidc.issuer.trim() || oidc.clientId.trim() ? { ...oidc, scopes: scopes.split(/\s+/).filter(Boolean) } : undefined,
     ldap: ldap.url.trim() || ldap.baseDn.trim() ? ldap : undefined,
     groupRules: rules,
     defaultRole,
+    defaultProjects: defaultRole ? defaultProjects : [],
   })
   // 和打开时的内容比较，不受字段顺序影响
   const [opened] = useState(() => JSON.stringify(next))
@@ -100,9 +102,15 @@ export function IdentityTab({ current, reload }: TabProps) {
         ))}
         <Field label="没有匹配任何用户组时">
           <Select disabled={!allowed} value={defaultRole} onChange={(e) => setDefaultRole(e.target.value as typeof defaultRole)}>
-            <option value="">不允许登录</option><option value="viewer">允许，角色是只读</option><option value="operator">允许，角色是运维</option>
+            <option value="">不允许登录</option><option value="user">允许，角色是使用者</option><option value="viewer">允许，角色是只读</option><option value="operator">允许，角色是运维</option>
           </Select>
         </Field>
+        {defaultRole !== '' && (
+          <FieldGroup label="这些人加入哪些项目">
+            <div className="row">{projects.map((p) => <Check key={p.name} disabled={!allowed} checked={defaultProjects.includes(p.name)} onChange={(on) => setDefaultProjects(on ? [...defaultProjects, p.name] : defaultProjects.filter((x) => x !== p.name))}>{p.name}</Check>)}</div>
+            {defaultProjects.length === 0 && <p className="hint">一个都不选时，他们登录后看不到任何服务，要等人把他们加进项目。</p>}
+          </FieldGroup>
+        )}
         <p className="hint">在用户组里移除一个人后，已登录的会话最多还能用 24 小时；要立刻生效，请在“用户与角色”里停用。</p>
         {enabled && rules.length === 0 && defaultRole === '' && <Note status={WARN}>没有映射，也不允许默认登录，所以企业账号都登录不了。</Note>}
         <Note>本地管理员账号始终可以登录，单点登录或 LDAP 出问题时用它进来修。</Note>

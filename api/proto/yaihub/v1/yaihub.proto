@@ -354,9 +354,9 @@ message GatewaySnapshot {
   repeated GwDeployment deployments = 3;
   repeated GwKey keys = 4;
   int32 gateway_count = 5;
-  string internal_key_hash = 6;   // 控制台体验页使用的内部密钥
+  string internal_key_hash = 6;   // 不再使用：体验页改用控制面签的身份证明，见 internal/wire 的 Person
   repeated GwProject projects = 7;
-  bytes token_key = 8;            // 签发和校验短期令牌的密钥，所有网关相同
+  bytes token_key = 8;            // 签发和校验短期令牌、体验页身份证明的密钥，所有网关相同
   repeated GwVoice voices = 9;
   repeated string servers = 10;   // 全部控制面实例的地址，当前连接断开后依次尝试
   repeated string media_domains = 11; // 允许引擎去下载图片、视频、音频的域名，小写
@@ -386,6 +386,7 @@ message GwService {
   int64 request_timeout_ms = 4;
   int64 created_unix = 5;
   string routing = 6;             // 空或 least_inflight、least_load
+  string project = 7;
 }
 message GwTarget {
   string deployment = 1;

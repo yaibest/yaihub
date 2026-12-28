@@ -30,6 +30,7 @@ export function shares(weights: readonly number[]): number[] {
 export function ServicesPage() {
   const services = useServices()
   const deployments = useDeployments().data ?? []
+  const platform = useCan('platform.read') // 使用者看不到服务由哪些部署提供
   const { many, filter } = useProjectScope()
   const match = useSearch()
   const [open, setOpen] = useState<{ edit?: Service; code?: Service; create?: boolean }>({})
@@ -46,13 +47,13 @@ export function ServicesPage() {
   }
   return (
     <>
-      <PageHead title="服务" sub={<>调用方在 <code>model</code> 字段里填写服务名。服务可以按权重把请求分给多个部署，用于灰度。</>}>
-        <Btn kind="primary" icon={Plus} need="service.write" onClick={() => setOpen({ create: true })}>新建服务</Btn>
+      <PageHead title="服务" sub={<>调用方在 <code>model</code> 字段里填写服务名。{platform && '服务可以按权重把请求分给多个部署，用于灰度。'}</>}>
+        {platform && <Btn kind="primary" icon={Plus} need="service.write" onClick={() => setOpen({ create: true })}>新建服务</Btn>}
       </PageHead>
-      <Toolbar><Search label="搜索服务名、部署" /><ProjectFilter /></Toolbar>
+      <Toolbar><Search label={platform ? '搜索服务名、部署' : '搜索服务名'} /><ProjectFilter /></Toolbar>
       <Load query={services}>
         {(items) => (
-          <ListTable items={filter(items).filter((s) => match(s.name, ...s.spec.targets.map((t) => t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : '还没有服务。新建部署时会顺带创建一个。'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th><th>分流到</th><th>状态</th><th className="num">请求/分钟</th><th className="num">P95 首 token</th><th className="actions"><span className="sr-only">操作</span></th></tr>}>
+          <ListTable items={filter(items).filter((s) => match(s.name, ...s.spec.targets.map((t) => t.deployment)))} unit="个服务" empty={items.length ? '没有符合条件的服务' : platform ? '还没有服务。新建部署时会顺带创建一个。' : '你的项目里还没有服务'} head={<tr><th>服务名</th>{many && <th>项目</th>}<th>类型</th>{platform && <th>分流到</th>}<th>状态</th>{platform && <><th className="num">请求/分钟</th><th className="num">P95 首 token</th></>}<th className="actions"><span className="sr-only">操作</span></th></tr>}>
             {(s) => {
               const share = shares(s.spec.targets.map((t) => t.weight))
               return (
@@ -60,7 +61,7 @@ export function ServicesPage() {
                   <td><code className="strong nowrap">{s.name}</code></td>
                   {many && <td className="small">{s.project}</td>}
                   <td><span className="tag">{kindLabel(s.kind)}</span>{s.vision && <span className="tag ml-1.5">能看图</span>}</td>
-                  <td>
+                  {platform && <td>
                     <div className="bars mb-1.5 w-44" aria-hidden>
                       {s.spec.targets.map((t, i) => <span key={targetKey(t.deployment, t.adapter)} className={seriesClass(colorOf(t.deployment))} style={{ width: `${share[i]}%` }} />)}
                     </div>
@@ -71,16 +72,15 @@ export function ServicesPage() {
                       {s.spec.targets.length === 0 && <span className="muted">没有部署</span>}
                     </div>
                     <div className="small muted">负载均衡：{ROUTING[s.spec.routing ?? 'least_inflight'] ?? s.balancing}</div>
-                  </td>
-                  <td><Status info={SERVICE_STATUS[s.state]} /><div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div></td>
-                  <td className="num">{num(s.requestsPerMinute, 1)}</td>
-                  <td className="num">{s.ttftP95 === undefined ? '—' : `${num(s.ttftP95)} ms`}</td>
+                  </td>}
+                  <td><Status info={SERVICE_STATUS[s.state]} />{platform && <div className="small muted nowrap">{num(s.readyReplicas)} 个可用副本{s.sessions ? `，${num(s.sessions)} 个会话` : ''}</div>}</td>
+                  {platform && <><td className="num">{num(s.requestsPerMinute, 1)}</td><td className="num">{s.ttftP95 === undefined ? '—' : `${num(s.ttftP95)} ms`}</td></>}
                   <td className="actions">
                     <RowMenu name={s.name}>
-                      <MenuItem need="service.write" onClick={() => setOpen({ edit: s })}>调整分流</MenuItem>
+                      {platform && <MenuItem need="service.write" onClick={() => setOpen({ edit: s })}>调整分流</MenuItem>}
                       <MenuItem onClick={() => setOpen({ code: s })}>调用代码</MenuItem>
                       <MenuItem to={`${href('playground')}?service=${encodeURIComponent(s.name)}`}>体验</MenuItem>
-                      <MenuItem danger need="service.write" onClick={() => remove(s)}>删除</MenuItem>
+                      {platform && <MenuItem danger need="service.write" onClick={() => remove(s)}>删除</MenuItem>}
                     </RowMenu>
                   </td>
                 </tr>

@@ -21,17 +21,18 @@ const modeOf = (s: Service | undefined): Mode => MODES.find(([m]) => m === s?.ki
 const fits = (s: Service, mode: Mode) => (mode === 'chat' ? !['asr', 'tts', 'image', 'embedding', 'rerank'].includes(s.kind ?? '') : s.kind === mode)
 
 export function PlaygroundPage({ initial }: { initial?: string }) {
-  const allowed = useCan('playground.use')
   const query = useServices()
   return (
     <>
-      <PageHead title="体验" sub="直接调用已部署的服务，确认它能用。这里的请求和外部调用走同一个网关。" />
-      {allowed ? <Load query={query}>{(services) => <Playground key={initial} services={services} initial={initial} />}</Load> : <Panel><Empty>体验会占用算力，需要运维或管理员角色</Empty></Panel>}
+      <PageHead title="体验" sub="直接调用已部署的服务，确认它能用。这里的请求和外部调用走同一个网关，用量记在你名下，也遵守项目的调用限额。" />
+      <Load query={query}>{(services) => <Playground key={initial} services={services} initial={initial} />}</Load>
     </>
   )
 }
 
 function Playground({ services, initial }: { services: readonly Service[]; initial?: string }) {
+  const canDeploy = useCan('deployment.write')
+  const canKeys = useCan('key.read')
   const [mode, setMode] = useState<Mode>(() => modeOf(services.find((s) => s.name === initial)))
   const [chosen, setChosen] = useState(initial)
   const [input, setInput] = useState<SnippetInput>()
@@ -57,12 +58,12 @@ function Playground({ services, initial }: { services: readonly Service[]; initi
               {mode === 'tts' && <Tts key={service.name} model={service.name} project={service.project} onInput={setInput} />}
               {mode === 'image' && <ImageGeneration key={service.name} model={service.name} onInput={setInput} />}
             </>
-          ) : <Empty>还没有{MODES.find(([m]) => m === mode)?.[1]}类的服务。<a href={href('hub')}>新建部署</a></Empty>}
+          ) : <Empty>还没有{MODES.find(([m]) => m === mode)?.[1]}类的服务。{canDeploy && <a href={href('hub')}>新建部署</a>}</Empty>}
         </Panel>
         {service && (
           <Panel title="同样的请求，用代码调用" actions={<Segmented label="语言" value={language} options={[['curl', 'curl'], ['python', 'Python']]} onChange={setLanguage} />}>
             <Code text={(language === 'curl' ? curlFor : pythonFor)(gateway, service.name, service.kind, input ?? { image: service.vision })} />
-            <p className="hint">把 YAIHUB_KEY 换成你的 <a href={href('keys')}>API 密钥</a>。</p>
+            <p className="hint">把 YAIHUB_KEY 换成你的 {canKeys ? <a href={href('keys')}>API 密钥</a> : 'API 密钥，没有就找项目管理员要'}。</p>
           </Panel>
         )}
       </div>

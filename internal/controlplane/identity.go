@@ -130,10 +130,13 @@ func checkIdentity(ctx context.Context, q store.Querier, in *api.Identity) error
 			return err
 		}
 	}
-	if in.DefaultRole != api.NoDefaultRole && in.DefaultRole != api.DefaultViewer && in.DefaultRole != api.DefaultOperator {
-		return invalid("没有匹配用户组时的角色只能是只读或运维，或者不允许登录")
+	if in.DefaultRole != api.NoDefaultRole && !in.DefaultRole.Valid() {
+		return invalid("没有匹配用户组时的角色只能是使用者、只读或运维，或者不允许登录")
 	}
-	return nil
+	if in.DefaultRole == api.NoDefaultRole && len(in.DefaultProjects) > 0 {
+		return invalid("默认项目是给用默认角色进来的人的。请先选默认角色，或者去掉默认项目")
+	}
+	return checkNames(ctx, q, "项目", "projects", in.DefaultProjects)
 }
 
 func orElse(s, def string) string {
@@ -158,20 +161,24 @@ func sameGroup(source api.UserSource, rule, group string) bool {
 	return len(g.RDNs) > 0 && len(g.RDNs[0].Attributes) > 0 && strings.EqualFold(g.RDNs[0].Attributes[0].Type, "cn") && strings.EqualFold(g.RDNs[0].Attributes[0].Value, rule)
 }
 
-// mapGroups 把用户组换成角色和项目。角色取匹配到的最高的，项目取并集；都没匹配时用默认角色。
+// mapGroups 把用户组换成角色和项目。角色取匹配到的最高的，项目取并集；都没匹配时用默认角色和默认项目。
 func mapGroups(set *api.Identity, source api.UserSource, groups []string) (api.Role, []string) {
-	role := api.Role(set.DefaultRole)
-	projects := map[string]bool{}
+	var role api.Role
+	projects, matched := map[string]bool{}, false
 	for _, r := range set.GroupRules {
 		if !slices.ContainsFunc(groups, func(g string) bool { return sameGroup(source, r.Group, g) }) {
 			continue
 		}
+		matched = true
 		if roleRank[r.Role] > roleRank[role] {
 			role = r.Role
 		}
 		for _, p := range r.Projects {
 			projects[p] = true
 		}
+	}
+	if !matched {
+		return api.Role(set.DefaultRole), set.DefaultProjects
 	}
 	return role, slices.Sorted(maps.Keys(projects))
 }
@@ -216,8 +223,10 @@ func (s *Server) admit(ctx context.Context, p person) (string, error) {
 		if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE user_name=$1 AND source='directory'`, name); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO project_members (project, user_name, source) SELECT name, $1, 'directory' FROM projects WHERE name=ANY($2)`, name, nonNil(projects))
-		return err
+		if _, err = tx.Exec(ctx, `INSERT INTO project_members (project, user_name, source) SELECT name, $1, 'directory' FROM projects WHERE name=ANY($2)`, name, nonNil(projects)); err != nil {
+			return err
+		}
+		return forgetMarks(ctx, tx)
 	})
 	if err == nil {
 		s.wake() // 体验页的可见范围可能变了

@@ -22,6 +22,7 @@ import (
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/store"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
 // apiError 是返回给用户的错误：原因和下一步。
@@ -168,11 +169,11 @@ const apiPrefix = "/api/v1"
 // permissions 是每个接口要求的最低角色，依据设计 13“节点上的操作”和 07。
 // 测试保证规范里的每个接口都在这里声明；没有声明的一律拒绝。
 var permissions = map[string]api.Role{
-	"POST /login": "", "POST /logout": api.RoleViewer, "GET /me": api.RoleViewer, "POST /me/password": api.RoleViewer,
+	"POST /login": "", "POST /logout": api.RoleUser, "GET /me": api.RoleUser, "POST /me/password": api.RoleUser,
 	"GET /users": api.RoleAdmin, "POST /users": api.RoleAdmin, "PUT /users/{name}": api.RoleAdmin, "DELETE /users/{name}": api.RoleAdmin,
 	"GET /service-accounts": api.RoleAdmin, "POST /service-accounts": api.RoleAdmin, "PUT /service-accounts/{name}": api.RoleAdmin, "DELETE /service-accounts/{name}": api.RoleAdmin, "POST /service-accounts/{name}/tokens": api.RoleAdmin, "DELETE /service-accounts/{name}/tokens/{id}": api.RoleAdmin,
 	"GET /auth/methods": "", "GET /auth/oidc/login": "", "GET /auth/oidc/callback": "", "POST /auth/oidc/exchange": "",
-	"GET /projects": api.RoleViewer, "POST /projects": api.RoleAdmin, "GET /projects/{name}": api.RoleViewer, "PUT /projects/{name}": api.RoleAdmin, "DELETE /projects/{name}": api.RoleAdmin, "POST /projects/{name}/move": api.RoleAdmin,
+	"GET /projects": api.RoleUser, "POST /projects": api.RoleAdmin, "GET /projects/{name}": api.RoleUser, "PUT /projects/{name}": api.RoleAdmin, "DELETE /projects/{name}": api.RoleAdmin, "POST /projects/{name}/move": api.RoleAdmin, "PUT /projects/{name}/members/{user}": api.RoleAdmin, "DELETE /projects/{name}/members/{user}": api.RoleAdmin,
 	"GET /pools": api.RoleViewer, "POST /pools": api.RoleAdmin, "GET /pools/{name}": api.RoleViewer, "PUT /pools/{name}": api.RoleAdmin, "DELETE /pools/{name}": api.RoleAdmin,
 	"POST /settings/test": api.RoleAdmin, "GET /settings/deliveries": api.RoleViewer,
 	"GET /audit-logs": api.RoleAdmin, "GET /overview": api.RoleViewer,
@@ -198,18 +199,25 @@ var permissions = map[string]api.Role{
 	"GET /tunings": api.RoleViewer, "POST /tunings": api.RoleOperator, "GET /tunings/{id}": api.RoleViewer, "DELETE /tunings/{id}": api.RoleOperator, "POST /tunings/{id}/cancel": api.RoleOperator, "POST /tunings/{id}/apply": api.RoleOperator,
 	"GET /deployments/{name}/capacity": api.RoleViewer, "GET /capacity-profiles": api.RoleViewer, "GET /recipes": api.RoleViewer, "GET /recipes/upstream": api.RoleViewer, "POST /recipes/upstream/refresh": api.RoleOperator, "POST /recipes/upstream/import": api.RoleAdmin, "GET /presets": api.RoleViewer, "POST /presets": api.RoleOperator, "PUT /presets/{name}": api.RoleOperator, "DELETE /presets/{name}": api.RoleOperator,
 	"GET /hub/models": api.RoleViewer, "POST /deployments/recommend": api.RoleOperator, "POST /deployments/import-command": api.RoleOperator,
-	"GET /services": api.RoleViewer, "POST /services": api.RoleOperator, "GET /services/{name}": api.RoleViewer, "PUT /services/{name}": api.RoleOperator, "DELETE /services/{name}": api.RoleOperator,
-	"GET /voices": api.RoleViewer, "POST /voices": api.RoleOperator, "GET /voices/{name}": api.RoleViewer, "DELETE /voices/{name}": api.RoleOperator, "GET /voices/{name}/audio": api.RoleOperator,
-	"GET /api-keys": api.RoleViewer, "POST /api-keys": api.RoleAdmin, "PUT /api-keys/{id}": api.RoleAdmin, "DELETE /api-keys/{id}": api.RoleAdmin,
+	"GET /services": api.RoleUser, "POST /services": api.RoleOperator, "GET /services/{name}": api.RoleUser, "PUT /services/{name}": api.RoleOperator, "DELETE /services/{name}": api.RoleOperator,
+	"GET /voices": api.RoleUser, "POST /voices": api.RoleOperator, "GET /voices/{name}": api.RoleViewer, "DELETE /voices/{name}": api.RoleOperator, "GET /voices/{name}/audio": api.RoleOperator,
+	"GET /api-keys": api.RoleUser, "POST /api-keys": api.RoleAdmin, "PUT /api-keys/{id}": api.RoleAdmin, "DELETE /api-keys/{id}": api.RoleAdmin,
 	"GET /secrets": api.RoleViewer, "PUT /secrets/{name}": api.RoleAdmin, "DELETE /secrets/{name}": api.RoleAdmin,
-	"GET /settings": api.RoleViewer, "PUT /settings": api.RoleAdmin,
-	"GET /events": api.RoleViewer, "GET /usage": api.RoleViewer, "GET /requests": api.RoleViewer, "POST /apply": api.RoleOperator, "GET /prometheus/targets": api.RoleViewer,
-	"/playground/": api.RoleOperator,
+	"GET /settings": api.RoleUser, "PUT /settings": api.RoleAdmin,
+	"GET /events": api.RoleViewer, "GET /usage": api.RoleUser, "GET /requests": api.RoleUser, "POST /apply": api.RoleOperator, "GET /prometheus/targets": api.RoleViewer,
+	"/playground/": api.RoleUser,
 }
 
-var roleRank = map[api.Role]int{"": 0, api.RoleViewer: 1, api.RoleOperator: 2, api.RoleAdmin: 3}
+// projectAdminCan 是项目管理员在自己的项目里也能用的接口，不看他的角色。
+// 路径里有对象的，由 guard 核对对象的项目；新建密钥的项目写在请求里，由处理函数核对。
+var projectAdminCan = map[string]bool{
+	"PUT /projects/{name}/members/{user}": true, "DELETE /projects/{name}/members/{user}": true,
+	"POST /api-keys": true, "PUT /api-keys/{id}": true, "DELETE /api-keys/{id}": true,
+}
 
-var roleNames = map[api.Role]string{api.RoleViewer: "只读", api.RoleOperator: "运维", api.RoleAdmin: "管理员"}
+var roleRank = map[api.Role]int{"": 0, api.RoleUser: 1, api.RoleViewer: 2, api.RoleOperator: 3, api.RoleAdmin: 4}
+
+var roleNames = map[api.Role]string{api.RoleUser: "使用者", api.RoleViewer: "只读", api.RoleOperator: "运维", api.RoleAdmin: "管理员"}
 
 func allowed(have, need api.Role) bool { return roleRank[have] >= roleRank[need] }
 
@@ -339,15 +347,25 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				writeError(sw, r, forbidden("首次登录必须先修改密码。命令行请运行 yaihub passwd"))
 				return
 			}
-			if !allowed(u.Role, need) {
+			asRole := allowed(u.Role, need)
+			switch {
+			case asRole:
+			case !projectAdminCan[op]:
 				writeError(sw, r, forbidden("需要“%s”角色，当前是“%s”", roleNames[need], roleNames[u.Role]))
+				return
+			case len(u.Admins) == 0:
+				writeError(sw, r, forbidden("需要“%s”角色，或者是这个项目的项目管理员", roleNames[need]))
 				return
 			}
 			if u.Source == api.UserService && op == "/playground/" { // 不然推理就绕过了密钥的限额和用量
 				writeError(sw, r, forbidden("体验页是给人用的。程序调用模型请用 API 密钥"))
 				return
 			}
-			if err := s.checkScope(r, op); err != nil {
+			project, err := s.checkScope(r, op)
+			if err == nil && !asRole && op != "POST /api-keys" {
+				err = mustManage(r.Context(), project)
+			}
+			if err != nil {
 				writeError(sw, r, err)
 				return
 			}
@@ -423,7 +441,10 @@ func (s *Server) audit(r *http.Request, op string, a *auditInfo, status int) {
 	}
 }
 
-// playground 把体验页的请求转发给网关，用内部密钥，调用方不需要 API 密钥。
+// personLife 是体验页给网关的身份证明有效多久：只用来发起这一次请求，放宽是因为两台机器的时钟会有差别。
+const personLife = 10 * time.Minute
+
+// playground 把体验页的请求转发给网关，带上他的身份证明，不需要 API 密钥。
 func (s *Server) playground() http.Handler {
 	target, err := url.Parse(s.cfg.GatewayURL)
 	if err != nil || target.Host == "" {
@@ -438,12 +459,16 @@ func (s *Server) playground() http.Handler {
 			p.Out.URL.Path = strings.TrimPrefix(p.In.URL.Path, apiPrefix+"/playground")
 			p.Out.URL.RawPath = ""
 			p.Out.Host = target.Host
-			key := s.playgroundKey
-			if scope := scopeOf(p.In.Context()); scope != nil {
-				key = s.playgroundToken(scope) // 只能调用自己项目的服务，由网关把关
-			}
-			p.Out.Header.Set("Authorization", "Bearer "+key)
+			// 请求算在他本人头上；只能调用自己项目的服务，由网关把关。
+			ctx := p.In.Context()
+			p.Out.Header.Set("Authorization", "Bearer "+wire.SignPerson(s.gateways.tokenKey(), wire.Person{Name: actor(ctx), Projects: scopeOf(ctx), Expires: time.Now().Add(personLife).Unix()}))
 			p.Out.Header.Del("Cookie")
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			if plainUser(resp.Request.Context()) != nil { // 使用者看不到副本
+				resp.Header.Del("X-Yaihub-Replica")
+			}
+			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			writeError(w, r, &apiError{http.StatusBadGateway, "internal", "连不上网关：" + err.Error()})

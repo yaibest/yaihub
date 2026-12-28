@@ -98,7 +98,6 @@ type Server struct {
 	watch    watch
 	epoch    atomic.Uint64
 
-	playgroundKey string
 	gatewayToken  string
 	metricsToken  string
 	gatewayClient *http.Client
@@ -177,9 +176,6 @@ func (s *Server) init(ctx context.Context) (err error) {
 		return err
 	}
 	if err = os.WriteFile(filepath.Join(gwDir, "ca.crt"), s.ca.PEM, 0o644); err != nil {
-		return err
-	}
-	if s.playgroundKey, err = secretFile(filepath.Join(s.cfg.DataDir, "playground.key"), "yp-"); err != nil {
 		return err
 	}
 	if s.metricsToken, err = secretFile(filepath.Join(s.cfg.DataDir, "metrics.token"), "ym-"); err != nil {

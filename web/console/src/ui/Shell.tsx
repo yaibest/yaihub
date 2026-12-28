@@ -17,7 +17,7 @@ import { useDeployments, useModels, useNodes, useServices } from '../api/hooks.t
 import { useQuery } from '../api/query.ts'
 import { setToken } from '../api/session.ts'
 import type { Overview } from '../api/types.ts'
-import { ROLE_LABEL, useUser } from '../lib/permissions.ts'
+import { ROLE_LABEL, useCan, useUser } from '../lib/permissions.ts'
 import { go, href, useRoute } from '../lib/router.ts'
 import { setTheme, useTheme, type Theme } from '../lib/theme.ts'
 import { PasswordForm } from '../pages/Login.tsx'
@@ -25,7 +25,7 @@ import { AttentionList } from '../pages/Overview.tsx'
 import { Btn, Empty, Load } from './basic.tsx'
 import { Modal, ModalFoot } from './dialog.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
-import { isOn, navFor, type NavGroup } from './nav.ts'
+import { isOn, navFor, pageFor, type NavGroup } from './nav.ts'
 
 const Logo = () => (
   <>
@@ -42,7 +42,8 @@ type Open = 'search' | 'attention' | 'password'
 export function Shell({ children }: { children: ReactNode }) {
   const { page, args } = useRoute()
   const [open, setOpen] = useState<Open>()
-  const overview = useQuery('overview', () => api('get', '/overview'))
+  const platform = useCan('platform.read') // 使用者看不到集群，这里只剩菜单和账号
+  const overview = useQuery(platform ? 'overview' : null, () => api('get', '/overview'))
   const attention = overview.data?.attention.length ?? 0
   const close = () => setOpen(undefined)
   const main = useRef<HTMLElement>(null)
@@ -69,7 +70,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <Sidebar collapsible="icon">
           <SidebarHeader className="gap-2 pt-4">
             <div className="flex h-10 items-center justify-between pl-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:pl-0">
-              <a href={href('overview')} aria-label="yaihub，回到总览" className="flex items-center gap-2.5 rounded-md text-sidebar-primary outline-none group-data-[collapsible=icon]:hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"><Logo /></a>
+              <a href={href(platform ? 'overview' : 'services')} aria-label="yaihub，回到首页" className="flex items-center gap-2.5 rounded-md text-sidebar-primary outline-none group-data-[collapsible=icon]:hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"><Logo /></a>
               <SidebarTrigger className="text-sidebar-foreground hover:bg-sidebar-accent! hover:text-sidebar-accent-foreground max-md:hidden" />
             </div>
             <SidebarMenu>
@@ -84,11 +85,11 @@ export function Shell({ children }: { children: ReactNode }) {
           <SidebarFooter className="gap-3 pb-4">
             {overview.data && <ClusterMeter data={overview.data} />}
             <SidebarMenu>
-              <SidebarMenuItem>
+              {platform && <SidebarMenuItem>
                 <SidebarMenuButton tooltip={`需要处理：${attention} 件`} aria-label={`需要处理：${attention} 件`} onClick={() => setOpen('attention')}>
                   <BellIcon /><span>需要处理</span><span className="ml-auto text-sidebar-primary tabular-nums group-data-[collapsible=icon]:hidden">{attention}</span>
                 </SidebarMenuButton>
-              </SidebarMenuItem>
+              </SidebarMenuItem>}
               <Account onPassword={() => setOpen('password')} />
             </SidebarMenu>
           </SidebarFooter>
@@ -131,10 +132,11 @@ function ClusterMeter({ data }: { data: Overview }) {
   )
 }
 
-function MainNav({ page }: { page: string }) {
-  const { role } = useUser()
+function MainNav({ page: asked }: { page: string }) {
+  const user = useUser()
+  const page = pageFor(user, asked)
   const { state, isMobile, setOpenMobile } = useSidebar()
-  const nav = navFor(role)
+  const nav = navFor(user)
   const current = nav.find((g) => g.items?.some((i) => isOn(i, page)))?.text
   // 换到另一组的页面时，只展开这一组，免得越开越长；同一组里由用户自己开关
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -240,9 +242,10 @@ function Account({ onPassword }: { onPassword: () => void }) {
 }
 
 function SearchDialog({ onClose }: { onClose: () => void }) {
-  const { role } = useUser()
+  const user = useUser()
+  const what = useCan('platform.read') ? '搜索页面、部署、服务、节点、模型' : '搜索页面、服务'
   const groups = [
-    ['页面', navFor(role).flatMap((g) => g.items ?? [{ page: g.page ?? '', text: g.text }]).map((i) => [i.text, href(i.page)] as const)],
+    ['页面', navFor(user).flatMap((g) => g.items ?? [{ page: g.page ?? '', text: g.text }]).map((i) => [i.text, href(i.page)] as const)],
     ['部署', (useDeployments().data ?? []).map((d) => [d.name, href('deployments', d.name)] as const)],
     ['服务', (useServices().data ?? []).map((s) => [s.name, `${href('services')}?q=${encodeURIComponent(s.name)}`] as const)],
     ['节点', (useNodes().data ?? []).map((n) => [n.name, href('nodes', n.name)] as const)],
@@ -253,9 +256,9 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     go(to)
   }
   return (
-    <CommandDialog open onOpenChange={(on) => !on && onClose()} title="搜索" description="搜索页面、部署、服务、节点、模型">
+    <CommandDialog open onOpenChange={(on) => !on && onClose()} title="搜索" description={what}>
       <Command>
-        <CommandInput placeholder="搜索页面、部署、服务、节点、模型" />
+        <CommandInput placeholder={what} />
         <CommandList>
           <CommandEmpty>没有找到</CommandEmpty>
           {groups.map(([kind, items]) => items.length > 0 && (

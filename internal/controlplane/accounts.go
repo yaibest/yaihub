@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ func (s *Server) authenticateService(ctx context.Context, token string) (*user, 
 		return nil, err
 	}
 	_, err = s.db.Exec(ctx, `UPDATE service_tokens SET last_used_at=now() WHERE token_hash=$1 AND (last_used_at IS NULL OR last_used_at<now()-$2::interval)`, hash, usedEvery)
-	return &u, err
+	return u.settle(), err
 }
 
 type serviceToken struct {
@@ -62,7 +63,7 @@ func (s *Server) serviceAccounts(ctx context.Context, name string) ([]api.Servic
 	for i, u := range us {
 		x := api.ServiceAccount{Name: u.Name, Description: u.Description, Role: u.Role, AllProjects: u.AllProjects, Disabled: u.Disabled, CreatedAt: u.CreatedAt, Tokens: []api.ServiceToken{}}
 		if !u.AllProjects {
-			x.Projects = u.Projects
+			x.Projects, x.AdminProjects = u.Projects, u.Admins
 		}
 		for _, t := range ts {
 			if t.User == u.Name {
@@ -102,6 +103,9 @@ func readServiceAccount(w http.ResponseWriter, r *http.Request) (in api.ServiceA
 	}
 	a := auditOf(r.Context())
 	a.object, a.detail = "service-account/"+in.Name, fmt.Sprintf("角色 %s，%s", in.Role, scope)
+	if len(in.AdminProjects) > 0 {
+		a.detail += "，项目管理员 " + strings.Join(in.AdminProjects, "、")
+	}
 	if in.Disabled {
 		a.detail += "，停用"
 	}
@@ -114,6 +118,8 @@ func readServiceAccount(w http.ResponseWriter, r *http.Request) (in api.ServiceA
 		return in, invalid("列出了项目，又选了全部项目。请只写一样")
 	case !in.AllProjects && len(in.Projects) == 0:
 		return in, invalid("请写明它能管哪些项目：列出几个，或选全部项目")
+	case slices.ContainsFunc(in.AdminProjects, func(p string) bool { return !slices.Contains(in.Projects, p) }):
+		return in, invalid("项目管理员只能选它能管的那几个项目；选了全部项目的，不能当项目管理员")
 	}
 	return in, nil
 }
@@ -125,7 +131,13 @@ func setServiceProjects(ctx context.Context, tx pgx.Tx, in *api.ServiceAccountIn
 	if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE user_name=$1`, in.Name); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name, source) SELECT DISTINCT x, $1, 'service' FROM unnest($2::text[]) x`, in.Name, nonNil(in.Projects))
+	if _, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name, source) SELECT DISTINCT x, $1, 'service' FROM unnest($2::text[]) x`, in.Name, nonNil(in.Projects)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM member_settings WHERE user_name=$1`, in.Name); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO member_settings (project, user_name, admin) SELECT DISTINCT x, $1, true FROM unnest($2::text[]) x`, in.Name, nonNil(in.AdminProjects))
 	return err
 }
 

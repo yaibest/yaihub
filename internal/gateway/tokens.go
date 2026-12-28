@@ -120,7 +120,7 @@ func (x *exchange) clientSecrets() {
 		x.wrongMethod("POST", "请用 POST")
 		return
 	}
-	if who.internal || who.key.Benchmark {
+	if who.person != nil || who.key.Benchmark {
 		fail(&apiError{status: http.StatusForbidden, typ: "invalid_request_error", code: "api_key_required", text: "请用 API 密钥换取短期令牌"})
 		return
 	}
@@ -149,8 +149,8 @@ func (x *exchange) clientSecrets() {
 		return
 	}
 	x.model = service
-	if c.services[service] == nil || !who.allows(service) {
-		fail(unknownService(service))
+	if !who.allows(c.services[service]) {
+		fail(x.unknownService(service))
 		return
 	}
 	life := tokenDefault

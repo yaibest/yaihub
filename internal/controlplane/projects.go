@@ -4,9 +4,6 @@ package controlplane
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -78,25 +75,61 @@ var projectObjects = []struct{ path, param, what, query string }{
 	{"/projects/{name}", "name", "项目", `SELECT name FROM projects WHERE name=$1`},
 }
 
-// checkScope 拦下对其他项目的对象的访问。回答“不存在”，不透露有这个对象。
-func (s *Server) checkScope(r *http.Request, op string) error {
+// checkScope 拦下对其他项目的对象的访问，返回对象所在的项目。回答“不存在”，不透露有这个对象。
+func (s *Server) checkScope(r *http.Request, op string) (string, error) {
 	_, p, _ := strings.Cut(op, " ")
 	for _, o := range projectObjects {
 		if p != o.path && !strings.HasPrefix(p, o.path+"/") {
 			continue
 		}
 		if scopeOf(r.Context()) == nil {
-			return nil
+			return "", nil
 		}
 		name := r.PathValue(o.param)
 		var project string
 		err := s.db.QueryRow(r.Context(), o.query, name).Scan(&project)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !sees(r.Context(), project)) {
-			return notFound(o.what, name)
+			return "", notFound(o.what, name)
 		}
-		return err
+		return project, err
+	}
+	return "", nil
+}
+
+// mustManage 要求当前用户是管理员，或这个项目的项目管理员。
+func mustManage(ctx context.Context, project string) error {
+	if u := auditOf(ctx).user; u != nil && !u.manages(project) {
+		return forbidden("需要是项目 %s 的项目管理员", project)
 	}
 	return nil
+}
+
+// plainUser 在当前用户是使用者时返回他，否则返回空。使用者看不到部署、副本、网关，返回给他的内容都要去掉这些。
+func plainUser(ctx context.Context) *user {
+	if u := auditOf(ctx).user; u != nil && u.Role == api.RoleUser {
+		return u
+	}
+	return nil
+}
+
+// managedScope 返回能看到全部密钥、用量和请求记录的项目，用作 SQL 参数；nil 表示全部。
+// 使用者只有当了项目管理员的项目才算，其余的只看得到自己的。
+func managedScope(ctx context.Context) []string {
+	if u := plainUser(ctx); u != nil {
+		return nonNil(u.Admins)
+	}
+	return scopeOf(ctx)
+}
+
+// ownKey 是当前用户自己在体验页里的请求的密钥编号，自己的总是看得到。
+func ownKey(ctx context.Context) string { return wire.PersonKeyID(actor(ctx)) }
+
+// personKey 是按使用人筛选时要找的密钥编号；不筛选时为空。
+func personKey(name string) string {
+	if name == "" {
+		return ""
+	}
+	return wire.PersonKeyID(name)
 }
 
 // resolveProject 决定对象属于哪个项目。old 是已有对象的项目，新建时为空。
@@ -258,8 +291,8 @@ func loadProjects(ctx context.Context, q store.Querier, w *World) error {
 // noService 是任何服务都不会用的名字。快照里密钥的服务列表为空表示全部，项目里一个服务都没有时要用它占位。
 const noService = "\n"
 
-// scopeKeys 把“本项目的全部服务”展开成名单，并给体验页的每种可见范围生成一把内部密钥。
-func (s *Server) scopeKeys(ctx context.Context, w *World, snap *pb.GatewaySnapshot, svcs []service, keys []apiKey) error {
+// scopeKeys 把“本项目的全部服务”展开成名单。
+func scopeKeys(w *World, snap *pb.GatewaySnapshot, svcs []service, keys []apiKey) {
 	w.ServiceProject = map[string]string{}
 	byProject := map[string][]string{}
 	for _, v := range svcs {
@@ -286,37 +319,21 @@ func (s *Server) scopeKeys(ctx context.Context, w *World, snap *pb.GatewaySnapsh
 		p := w.Projects[name]
 		snap.Projects = append(snap.Projects, &pb.GwProject{Name: p.Name, Rpm: p.RPM, Tpm: p.TPM, Ipm: p.IPM, MaxSessions: int32(p.MaxSessions), MaxInflight: int32(p.MaxInflight)}) //nolint:gosec // 已校验上限
 	}
-	type scope struct {
-		Projects []string `db:"projects"`
-	}
-	scopes, err := store.Many[scope](ctx, s.db, `SELECT DISTINCT projects FROM (SELECT array_agg(DISTINCT m.project ORDER BY m.project) AS projects FROM users u JOIN project_members m ON m.user_name=u.name
-		WHERE u.role='operator' AND u.source<>'service' AND NOT u.disabled GROUP BY u.name) x ORDER BY projects`)
-	if err != nil {
-		return err
-	}
-	for _, x := range scopes {
-		var names []string
-		for _, p := range x.Projects {
-			names = append(names, byProject[p]...)
-		}
-		slices.Sort(names)
-		snap.Keys = append(snap.Keys, &pb.GwKey{Id: playgroundID, Hash: wire.HashKey(s.playgroundToken(x.Projects)), Services: some(names)})
-	}
-	return nil
 }
 
-// playgroundID 是体验页请求在用量里的密钥编号，和网关里的内部密钥编号一致。
+// 体验页的请求在用量里的名字。密钥编号由 wire.PersonKeyID 得出；升级前记的都是 oldPlaygroundID，分不出是谁。
 const (
-	playgroundID   = "internal"
-	playgroundName = "控制台体验"
+	oldPlaygroundID = "internal"
+	playgroundName  = "控制台体验"
 )
 
-// playgroundToken 是体验页访问网关用的密钥。管理员用全局的那把；其他人按能看到的项目各有一把，由网关限制能调用哪些服务。
-func (s *Server) playgroundToken(projects []string) string {
-	projects = slices.Compact(slices.Sorted(slices.Values(projects)))
-	m := hmac.New(sha256.New, []byte(s.playgroundKey))
-	m.Write([]byte("projects\n" + strings.Join(projects, "\n")))
-	return "yp-" + hex.EncodeToString(m.Sum(nil))
+// keyTitle 补上体验页的名字和使用人。
+func keyTitle(id, name string) (title, person string) {
+	person = wire.PersonOf(id)
+	if person != "" || id == oldPlaygroundID {
+		return playgroundName, person
+	}
+	return name, ""
 }
 
 // ---------- 接口 ----------
@@ -345,8 +362,11 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 		User    string   `db:"user_name"`
 		Role    api.Role `db:"role"`
 		Group   bool     `db:"from_group"`
+		Admin   bool     `db:"admin"`
+		Off     bool     `db:"disabled"`
 	}
-	ms, err := store.Many[member](ctx, s.db, `SELECT m.project, m.user_name, u.role, bool_and(m.source='directory') AS from_group FROM project_members m JOIN users u ON u.name=m.user_name
+	ms, err := store.Many[member](ctx, s.db, `SELECT m.project, m.user_name, u.role, bool_and(m.source='directory') AS from_group, coalesce(bool_or(x.admin), false) AS admin, coalesce(bool_or(x.disabled), false) AS disabled
+		FROM project_members m JOIN users u ON u.name=m.user_name LEFT JOIN member_settings x ON x.project=m.project AND x.user_name=m.user_name
 		WHERE ($1='' OR m.project=$1) AND m.source<>'service' GROUP BY m.project, m.user_name, u.role ORDER BY m.user_name`, name)
 	if err != nil {
 		return nil, err
@@ -358,12 +378,24 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 			Deployments: p.Deployments, Services: p.Services, ApiKeys: p.Keys, Secrets: p.Secrets, Members: []api.ProjectMember{}, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 		for _, m := range ms {
 			if m.Project == p.Name {
-				v.Members = append(v.Members, api.ProjectMember{User: m.User, Role: m.Role, FromGroup: m.Group})
+				v.Members = append(v.Members, api.ProjectMember{User: m.User, Role: m.Role, FromGroup: m.Group, Admin: m.Admin, Disabled: m.Off})
 			}
+		}
+		if u := plainUser(ctx); u != nil {
+			v = trimProject(v, u.manages(v.Name))
 		}
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// trimProject 只留下使用者该看到的：名字和说明。项目管理员要管成员和密钥，再加上这两样和项目的上限。
+func trimProject(v api.Project, manages bool) api.Project {
+	out := api.Project{Name: v.Name, Version: v.Version, Description: v.Description, Pools: []string{}, Members: []api.ProjectMember{}, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
+	if manages {
+		out.Members, out.Limits, out.ApiKeys, out.Services = v.Members, v.Limits, v.ApiKeys, v.Services
+	}
+	return out
 }
 
 func (s *Server) projectView(ctx context.Context, name string) (api.Project, error) {
@@ -432,8 +464,120 @@ func setMembers(ctx context.Context, tx pgx.Tx, project string, users []string) 
 	if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE project=$1 AND source='manual'`, project); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name) SELECT $1, x FROM unnest($2::text[]) x ON CONFLICT DO NOTHING`, project, users)
+	if _, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name) SELECT $1, x FROM unnest($2::text[]) x ON CONFLICT DO NOTHING`, project, users); err != nil {
+		return err
+	}
+	return forgetMarks(ctx, tx)
+}
+
+// forgetMarks 去掉已经不在项目里的人的项目管理员标记，以后再加进来要重新指定。
+// “停用”留着：用户组下次登录把他带回来时，仍然是停用的。
+func forgetMarks(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `UPDATE member_settings x SET admin=false WHERE x.admin AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project=x.project AND m.user_name=x.user_name)`)
 	return err
+}
+
+// projectMember 读出要改的那个人。项目的版本加一：管理员那边开着的编辑框里有旧的成员名单，保存时要被拦下。
+func projectMember(ctx context.Context, tx pgx.Tx, project, name string) (user, error) {
+	tag, err := tx.Exec(ctx, `UPDATE projects SET version=version+1, updated_at=now() WHERE name=$1`, project)
+	if err != nil {
+		return user{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return user{}, notFound("项目", project)
+	}
+	u, err := store.One[user](ctx, tx, userQuery+` WHERE u.name=$1 AND u.source<>'service'`, name)
+	return u, orNotFound(err, "用户", name)
+}
+
+// errOwnMark 避免项目管理员一不小心把自己关在外面。
+var errOwnMark = invalid("不能移出、停用自己，也不能去掉自己的项目管理员。请让另一位项目管理员或管理员来改")
+
+func onSelf(ctx context.Context, name string) bool {
+	u := auditOf(ctx).user
+	return u != nil && u.Name == name && u.Role != api.RoleAdmin
+}
+
+// SetProjectMember 把人加进项目，或修改他在这个项目里的标记。
+func (s *Server) SetProjectMember(w http.ResponseWriter, r *http.Request, name, member string) {
+	out, err := func() (api.Project, error) {
+		var in api.ProjectMemberInput
+		if err := readJSON(w, r, &in); err != nil {
+			return api.Project{}, err
+		}
+		ctx := r.Context()
+		auditOf(ctx).object = "project/" + name
+		if onSelf(ctx, member) && (in.Disabled || !in.Admin) {
+			return api.Project{}, errOwnMark
+		}
+		reason, detail := "MemberUpdated", ""
+		err := s.locked(ctx, func(tx pgx.Tx) error {
+			u, err := projectMember(ctx, tx, name, member)
+			if err != nil {
+				return err
+			}
+			if in.Disabled && u.Role == api.RoleAdmin {
+				return invalid("%s 是管理员，能管全部项目，不能只在一个项目里停用。要限制他，请先改他的角色", member)
+			}
+			if !slices.Contains(u.Projects, name) {
+				reason = "MemberAdded"
+				if _, err := tx.Exec(ctx, `INSERT INTO project_members (project, user_name) VALUES ($1,$2)`, name, member); err != nil {
+					return err
+				}
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO member_settings (project, user_name, admin, disabled) VALUES ($1,$2,$3,$4) ON CONFLICT (project, user_name) DO UPDATE SET admin=excluded.admin, disabled=excluded.disabled`, name, member, in.Admin, in.Disabled)
+			return err
+		})
+		if err != nil {
+			return api.Project{}, err
+		}
+		detail = map[string]string{"MemberAdded": "加入成员 ", "MemberUpdated": "修改成员 "}[reason] + member
+		if in.Admin {
+			detail += "，项目管理员"
+		}
+		if in.Disabled {
+			detail += "，在这个项目里停用"
+		}
+		auditOf(ctx).detail = detail
+		s.emit(ctx, api.LevelInfo, "project/"+name, reason, detail)
+		return s.projectView(ctx, name)
+	}()
+	reply(w, r, http.StatusOK, out, err)
+}
+
+// RemoveProjectMember 把人移出项目，他在这个项目里的标记一起删掉。
+func (s *Server) RemoveProjectMember(w http.ResponseWriter, r *http.Request, name, member string) {
+	ctx := r.Context()
+	auditOf(ctx).object, auditOf(ctx).detail = "project/"+name, "移出成员 "+member
+	err := func() error {
+		if onSelf(ctx, member) {
+			return errOwnMark
+		}
+		return s.locked(ctx, func(tx pgx.Tx) error {
+			if _, err := projectMember(ctx, tx, name, member); err != nil {
+				return err
+			}
+			var manual, group bool
+			if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(source='manual'), false), coalesce(bool_or(source='directory'), false) FROM project_members WHERE project=$1 AND user_name=$2`, name, member).Scan(&manual, &group); err != nil {
+				return err
+			}
+			switch {
+			case group:
+				return conflict("%s 是用户组带进来的，移出后下次登录又会加入。请改用户组或它的映射；急着处理时，先在这个项目里停用他", member)
+			case !manual:
+				return notFound("项目成员", member)
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE project=$1 AND user_name=$2`, name, member); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `DELETE FROM member_settings WHERE project=$1 AND user_name=$2`, name, member)
+			return err
+		})
+	}()
+	if err == nil {
+		s.emit(ctx, api.LevelInfo, "project/"+name, "MemberRemoved", "移出成员 "+member)
+	}
+	noContent(w, r, err)
 }
 
 // CreateProject 新建项目。
@@ -541,6 +685,9 @@ func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, name stri
 			if slices.Contains(x.Projects, name) {
 				return conflict("用户组 %s 还映射到这个项目，请先在设置里去掉", x.Group)
 			}
+		}
+		if slices.Contains(g.Identity.DefaultProjects, name) {
+			return conflict("用默认角色登录的人会加入这个项目，请先在设置里去掉")
 		}
 		for _, c := range g.Channels {
 			if slices.Contains(c.Projects, name) {

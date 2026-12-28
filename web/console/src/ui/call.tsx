@@ -4,16 +4,18 @@ import { ImagePlus, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
 import type { HandledBy } from '../api/playground.ts'
 import { readImage } from '../lib/image.ts'
+import { useCan } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
 import { Btn, Note } from './basic.tsx'
 import { errorText } from './dialog.tsx'
 import { BAD } from './status.tsx'
 
 export function By({ service, by, children }: { service: string; by: HandledBy; children: ReactNode }) {
+  const platform = useCan('platform.read')
   return (
     <p className="hint" data-testid="handled-by">
       {children}
-      {by.replica || by.deployment ? <> · 由 {service} → {by.deployment ? <a href={href('deployments', by.deployment)}>{by.deployment}</a> : '未知部署'} 的副本 {by.replica ?? '未知'} 处理</> : ' · 响应里没有说明由哪个副本处理'}
+      {!platform ? null : by.replica || by.deployment ? <> · 由 {service} → {by.deployment ? <a href={href('deployments', by.deployment)}>{by.deployment}</a> : '未知部署'} 的副本 {by.replica ?? '未知'} 处理</> : ' · 响应里没有说明由哪个副本处理'}
     </p>
   )
 }

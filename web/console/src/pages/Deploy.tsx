@@ -11,7 +11,7 @@ import { readCommand, saveDraft } from '../lib/draft.ts'
 import { bytes, gib, num, sourceLabel } from '../lib/format.ts'
 import { customHref, deployHref, modelFrom } from '../lib/hub.ts'
 import { pickOption, unconfirmed } from '../lib/launch.ts'
-import { can, useUser } from '../lib/permissions.ts'
+import { useCan } from '../lib/permissions.ts'
 import { go, href, setQuery } from '../lib/router.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
 import { Btn, Callout, Empty, LinkBtn, Load, Note, PageHead, Panel, Segmented, Spinner } from '../ui/basic.tsx'
@@ -25,9 +25,9 @@ import { WARN } from '../ui/status.tsx'
 import { HintsView, PreviewPanel } from './DeploymentForm.tsx'
 
 export function DeployPage({ query }: { query: URLSearchParams }) {
-  const { role } = useUser()
+  const allowed = useCan('deployment.write')
   const ref = modelFrom(query)
-  if (!can(role, 'deployment.write')) return <PageHead title="没有权限" sub="部署模型需要运维或管理员角色。" />
+  if (!allowed) return <PageHead title="没有权限" sub="部署模型需要运维或管理员角色。" />
   const id = query.get('command')
   if (id) {
     const command = readCommand(id)

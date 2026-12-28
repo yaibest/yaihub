@@ -11,12 +11,15 @@ export interface UsageTotal {
   errors: number
 }
 
+/** 用的是哪个密钥；体验页的请求没有密钥，写上是谁。 */
+export const callerName = (row: { keyName?: string; user?: string }): string => [row.keyName, row.user].filter(Boolean).join(' · ')
+
 /** 把按时间分的行汇总到密钥或服务，请求多的排前面。延迟分位数不能相加，所以不汇总。 */
 export function totalsBy(rows: readonly UsageRow[], by: 'key' | 'service' | 'project'): UsageTotal[] {
   const out = new Map<string, UsageTotal>()
   for (const row of rows) {
     const id = (by === 'key' ? (row.key ?? row.keyName) : row[by]) ?? ''
-    const name = (by === 'key' ? (row.keyName ?? row.key) : row[by]) || '未知'
+    const name = (by === 'key' ? (callerName(row) || row.key) : row[by]) || '未知'
     const total = out.get(id) ?? { id, name, requests: 0, inputTokens: 0, outputTokens: 0, images: 0, errors: 0 }
     total.requests += row.requests
     total.inputTokens += row.inputTokens

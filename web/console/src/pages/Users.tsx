@@ -23,12 +23,15 @@ const ROLES: readonly (readonly [Role, string])[] = [
   ['admin', '全部操作和全部项目。'],
   ['operator', '管理自己项目里的对象，以及模型和引擎；可以封锁、排空、维护节点。'],
   ['viewer', '只能查看自己项目里的对象，可以做连通性检查。'],
+  ['user', '只用模型：看自己项目的服务，用体验页，看自己的用量。看不到部署和节点。'],
 ]
 /** 每种能力和它需要的最低角色，依据 docs/design/07-api.md 的角色表。 */
 const ABILITIES: readonly (readonly [string, Role])[] = [
-  ['查看自己项目里的对象，做连通性检查', 'viewer'],
+  ['看自己项目的服务和调用代码，用体验页，看自己的用量', 'user'],
+  ['看部署、节点、模型、事件，做连通性检查', 'viewer'],
+  ['看自己项目的全部密钥和用量', 'viewer'],
   ['管理部署、服务、音色、压测', 'operator'],
-  ['管理模型和引擎，使用体验页', 'operator'],
+  ['管理模型和引擎', 'operator'],
   ['封锁、排空、维护节点', 'operator'],
   ['添加、设置、移除节点', 'admin'],
   ['管理用户、服务账号、项目、资源池', 'admin'],
@@ -68,7 +71,7 @@ export function UsersPage({ tab }: { tab: string }) {
                   <td className="strong">{u.name} {u.name === me.name && <span className="tag">你</span>}</td>
                   <td className="small">{SOURCE_LABEL[u.source ?? 'local']}</td>
                   <td>{ROLE_LABEL[u.role]}</td>
-                  <td className="small">{u.role === 'admin' ? <span className="muted">全部</span> : u.projects?.join('、') || <span className="muted">没有加入项目</span>}</td>
+                  <td className="small">{u.role === 'admin' ? <span className="muted">全部</span> : u.projects?.map((p) => (u.adminProjects?.includes(p) ? `${p}（项目管理员）` : p)).join('、') || <span className="muted">没有加入项目</span>}</td>
                   <td><Status info={u.disabled ? DISABLED : ENABLED} />{u.mustChangePassword && <div className="small muted">下次登录要改密码</div>}</td>
                   <td className="small muted">{u.lastLoginAt ? <Ago at={u.lastLoginAt} /> : '从未登录'}</td>
                   <td className="small muted"><Ago at={u.createdAt} /></td>
@@ -101,6 +104,7 @@ function Roles() {
           </tbody>
         </table>
       </div>
+      <p className="hint px-5 pb-4">“项目管理员”不是角色，是项目成员身上的标记：什么角色都可以当，管这个项目里的成员和 API 密钥，不因此获得部署权限。在<a href={href('projects')}>项目</a>里指定。</p>
     </Panel>
   )
 }

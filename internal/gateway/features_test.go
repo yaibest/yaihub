@@ -59,9 +59,6 @@ func TestLimits(t *testing.T) {
 	if c, b, _ = g.do("POST", "/v1/chat/completions", body); c != 429 || !strings.Contains(b, "项目 p") {
 		t.Fatalf("%d %s", c, b)
 	}
-	if c, b := g.chat(auth(internalKey)); c != 200 {
-		t.Fatalf("内部请求不限流：%d %s", c, b)
-	}
 	g.clock.Store(int64(time.Minute))
 	if c, b := g.chat(); c != 200 {
 		t.Fatalf("下一分钟应恢复：%d %s", c, b)
@@ -312,8 +309,8 @@ func TestClientSecrets(t *testing.T) {
 			t.Errorf("%s：%d %s", body, c, b)
 		}
 	}
-	if c, _, _ := issue(`{"model":"svc"}`, auth(internalKey)); c != 403 {
-		t.Error("内部密钥不能换令牌", c)
+	if c, _, _ := issue(`{"model":"svc"}`, auth(person("小王"))); c != 403 {
+		t.Error("体验页的身份证明不能换令牌", c)
 	}
 	try := func(query string, protocols ...string) (string, int) {
 		c, r, err := g.dialWS(query, &websocket.DialOptions{Subprotocols: protocols})
@@ -525,13 +522,22 @@ func (m mix) ttfts(t *testing.T, roundRobin bool) []time.Duration {
 	const replicas, requests = 4, 400
 	random := rand.New(rand.NewPCG(1, 2))
 	g := newRig(t)
-	for range replicas {
-		g.engine("dep", engine.Config{Tokens: 2, TokenInterval: 5 * time.Millisecond, PrefillPerToken: 20 * time.Microsecond})
+	for i := range replicas {
+		dep := "dep"
+		if roundRobin { // 每个副本单独成为一个服务，由下面的循环轮流选
+			dep = "dep" + strconv.Itoa(i)
+			g.snap.Services = append(g.snap.Services, &pb.GwService{Name: "svc" + strconv.Itoa(i), Targets: []*pb.GwTarget{{Deployment: dep, Weight: 1}}})
+		}
+		g.engine(dep, engine.Config{Tokens: 2, TokenInterval: 5 * time.Millisecond, PrefillPerToken: 20 * time.Microsecond})
 	}
-	for _, r := range g.snap.Deployments[0].Replicas {
-		r.Metrics = &pb.GwMetrics{Path: "/metrics", Waiting: "vllm:num_requests_waiting", Running: "vllm:num_requests_running"}
+	for _, d := range g.snap.Deployments {
+		for _, r := range d.Replicas {
+			r.Metrics = &pb.GwMetrics{Path: "/metrics", Waiting: "vllm:num_requests_waiting", Running: "vllm:num_requests_running"}
+		}
 	}
-	g.snap.Services[0].Routing = routingLeastLoad
+	for _, s := range g.snap.Services {
+		s.Routing = routingLeastLoad
+	}
 	g.p.Apply(g.snap)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -554,14 +560,14 @@ func (m mix) ttfts(t *testing.T, roundRobin bool) []time.Duration {
 		if random.Float64() < m.long {
 			n = m.tokens
 		}
-		body := `{"model":"svc","stream":true,"messages":"` + strings.Repeat("x", 4*n) + `"}`
-		var opts []opt
+		service := "svc"
 		if roundRobin {
-			opts = []opt{auth(internalKey), header(headerReplica, "dep-"+strconv.Itoa(i%replicas+1))}
+			service += strconv.Itoa(i % replicas)
 		}
+		body := `{"model":"` + service + `","stream":true,"messages":"` + strings.Repeat("x", 4*n) + `"}`
 		wg.Go(func() {
 			start := time.Now()
-			r, err := g.open(t.Context(), "POST", "/v1/chat/completions", body, opts...)
+			r, err := g.open(t.Context(), "POST", "/v1/chat/completions", body)
 			if err != nil {
 				t.Error(err)
 				return

@@ -269,6 +269,11 @@ func (s *Server) oneVoice(ctx context.Context, name string) (api.Voice, error) {
 	}
 	us, err := store.Many[use](ctx, s.db, `SELECT u.key_id, coalesce(k.name,'') AS key_name, u.requests, u.last_used_at FROM voice_usage u LEFT JOIN api_keys k ON k.id=u.key_id WHERE u.voice_id=$1 ORDER BY u.last_used_at DESC LIMIT 1000`, v.ID)
 	for _, u := range us {
+		title, person := keyTitle(u.Key, u.Name)
+		if person != "" {
+			title += "（" + person + "）"
+		}
+		u.Name = title
 		out.Usage = append(out.Usage, api.VoiceUsage{KeyId: u.Key, KeyName: u.Name, Requests: u.Requests, LastUsedAt: u.Last})
 	}
 	return out, err
@@ -280,6 +285,9 @@ func (s *Server) ListVoices(w http.ResponseWriter, r *http.Request) {
 	out := make([]api.Voice, 0, len(vs))
 	for i := range vs {
 		x, e := s.voiceView(r.Context(), &vs[i])
+		if plainUser(r.Context()) != nil { // 使用者只用来在体验页里选
+			x = api.Voice{Name: x.Name, Project: x.Project, Description: x.Description, Services: x.Services, CreatedAt: x.CreatedAt}
+		}
 		out, err = append(out, x), errors.Join(err, e)
 	}
 	reply(w, r, http.StatusOK, out, err)

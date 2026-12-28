@@ -6,12 +6,13 @@ import { useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { UsageRow } from '../api/types.ts'
 import { axis, num, percent } from '../lib/format.ts'
+import { useCan } from '../lib/permissions.ts'
 import { byTime, totalsBy, type UsageTotal } from '../lib/usage.ts'
 import { Btn, Empty, LinkBtn, Load, Meter, PageHead, Panel, Segmented } from '../ui/basic.tsx'
 import { Select, Toolbar } from '../ui/form.tsx'
 import { LineChart } from '../ui/chart.tsx'
 import { act } from '../ui/dialog.tsx'
-import { ProjectFilter, useProjectScope } from '../ui/project.tsx'
+import { PersonFilter, ProjectFilter, useProjectScope } from '../ui/project.tsx'
 import { Metric, Metrics } from '../ui/metric.tsx'
 
 const RANGES = { day: [24, 'hour', '近 24 小时'], week: [24 * 7, 'hour', '近 7 天'], month: [24 * 30, 'day', '近 30 天'] } as const
@@ -21,24 +22,27 @@ export function UsagePage() {
   const [range, setRange] = useState<Range>('day')
   const [key, setKey] = useState('')
   const [service, setService] = useState('')
-  const keys = useQuery('api-keys', () => api('get', '/api-keys')).data ?? []
+  const [person, setPerson] = useState('')
+  const canKeys = useCan('key.read')
+  const keys = useQuery(canKeys ? 'api-keys' : null, () => api('get', '/api-keys')).data ?? []
   const services = useServices().data ?? []
   const { project, many } = useProjectScope()
   const params = () => {
     const [hours, step] = RANGES[range]
-    return { key: key || undefined, service: service || undefined, project: project || undefined, since: new Date(Date.now() - hours * 3600_000).toISOString(), step }
+    return { key: key || undefined, service: service || undefined, user: person || undefined, project: project || undefined, since: new Date(Date.now() - hours * 3600_000).toISOString(), step }
   }
-  const query = useQuery(`usage/${range}/${key}/${service}/${project}`, () => api('get', '/usage', { query: params() }), 60_000)
+  const query = useQuery(`usage/${range}/${key}/${service}/${person}/${project}`, () => api('get', '/usage', { query: params() }), 60_000)
   return (
     <>
-      <PageHead title="用量" sub="由网关按 API 密钥和服务统计。只记录次数、长度和时间，不保存请求内容。">
+      <PageHead title="用量" sub="由网关按 API 密钥、使用人和服务统计。只记录次数、长度和时间，不保存请求内容。">
         <LinkBtn to="#/requests">查失败和慢的请求</LinkBtn>
         <Btn icon={Download} onClick={() => act(() => download('/usage', { ...params(), format: 'csv' }, 'yaihub-usage.csv'))}>导出 CSV</Btn>
       </PageHead>
       <Toolbar>
         <div><Segmented label="时间范围" value={range} options={(Object.keys(RANGES) as Range[]).map((r) => [r, RANGES[r][2]] as const)} onChange={setRange} /></div>
         <ProjectFilter />
-        <Select aria-label="密钥" className="w-auto min-w-36" value={key} onChange={(e) => setKey(e.target.value)}><option value="">全部密钥</option>{keys.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Select>
+        {canKeys && <Select aria-label="密钥" className="w-auto min-w-36" value={key} onChange={(e) => setKey(e.target.value)}><option value="">全部密钥</option>{keys.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Select>}
+        <PersonFilter value={person} onChange={setPerson} seen={(query.data ?? []).map((r) => r.user)} />
         <Select aria-label="服务" className="w-auto min-w-36" value={service} onChange={(e) => setService(e.target.value)}><option value="">全部服务</option>{services.map((s) => <option key={s.name}>{s.name}</option>)}</Select>
       </Toolbar>
       <Load query={query}>{(rows) => (rows.length ? <UsageView rows={rows} step={RANGES[range][1]} projects={many && !project} /> : <Panel><Empty>这段时间没有请求</Empty></Panel>)}</Load>

@@ -5,7 +5,7 @@ import { subscribeEvents } from './api/events.ts'
 import { clearQueries, refreshAll, useQuery } from './api/query.ts'
 import { useToken } from './api/session.ts'
 import type { User } from './api/types.ts'
-import { UserContext } from './lib/permissions.ts'
+import { can, needText, useUser, UserContext } from './lib/permissions.ts'
 import { useRoute } from './lib/router.ts'
 import { AuditPage } from './pages/Audit.tsx'
 import { BenchmarkPage, BenchmarksPage } from './pages/Benchmarks.tsx'
@@ -33,11 +33,18 @@ import { UsersPage } from './pages/Users.tsx'
 import { VoicesPage } from './pages/Voices.tsx'
 import { Load, PageHead } from './ui/basic.tsx'
 import { DialogHost } from './ui/dialog.tsx'
+import { pageFor, pageNeed } from './ui/nav.ts'
+import { NoProject } from './ui/project.tsx'
 import { Shell } from './ui/Shell.tsx'
 
 export function Page() {
-  const { page, args, query } = useRoute()
+  const { page: asked, args, query } = useRoute()
   const [name] = args
+  const user = useUser()
+  const page = pageFor(user, asked)
+  const need = pageNeed(page)
+  if (need && !can(user, need)) return <PageHead title="没有权限" sub={`看这一页${needText(need)}。`} />
+  if (user.role === 'user' && !user.projects?.length && ['services', 'playground'].includes(page)) return <NoProject />
   switch (page) {
     case 'overview':
       return <OverviewPage />
@@ -84,12 +91,14 @@ export function Page() {
     case 'settings':
       return <SettingsPage tab={name ?? 'platform'} />
     default:
-      return <PageHead title="没有这个页面" sub={<a href="#/overview">回到总览</a>} />
+      return <PageHead title="没有这个页面" sub={<a href="#/">回到首页</a>} />
   }
 }
 
 function SignedIn({ user }: { user: User }) {
+  const events = can(user, 'platform.read') // 使用者收不到事件，靠定时刷新
   useEffect(() => {
+    if (!events) return
     // 一次变化常常连着几条事件，合并成一次刷新
     let timer: ReturnType<typeof setTimeout> | undefined
     const stop = subscribeEvents(() => {
@@ -102,7 +111,7 @@ function SignedIn({ user }: { user: User }) {
       clearTimeout(timer)
       stop()
     }
-  }, [])
+  }, [events])
   return (
     <UserContext value={user}>
       <Shell><Page /></Shell>

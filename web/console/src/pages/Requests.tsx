@@ -5,12 +5,14 @@ import { useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { RequestLog } from '../api/types.ts'
 import { dateTime, num } from '../lib/format.ts'
+import { useCan } from '../lib/permissions.ts'
 import { advice, reason, span, STAGES } from '../lib/requests.ts'
 import { href, setQuery, useRoute } from '../lib/router.ts'
+import { callerName } from '../lib/usage.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
 import { Ago, Btn, Empty, Load, Meter, Note, PageHead, Panel, Segmented } from '../ui/basic.tsx'
 import { Search, Select, Toolbar } from '../ui/form.tsx'
-import { ProjectFilter, useProjectScope } from '../ui/project.tsx'
+import { PersonFilter, ProjectFilter, useProjectScope } from '../ui/project.tsx'
 import { BAD, Status, WARN, type StatusInfo } from '../ui/status.tsx'
 import { ListTable, usePaging } from '../ui/table.tsx'
 
@@ -42,14 +44,15 @@ function List() {
   const { query } = useRoute()
   const { page, size } = usePaging()
   const { project, many } = useProjectScope()
-  const keys = useQuery('api-keys', () => api('get', '/api-keys')).data ?? []
+  const [platform, canKeys] = [useCan('platform.read'), useCan('key.read')]
+  const keys = useQuery(canKeys ? 'api-keys' : null, () => api('get', '/api-keys')).data ?? []
   const services = useServices().data ?? []
   const range = RANGES.find(([key]) => key === query.get('range')) ?? RANGES[1]
   const kind = KINDS.find(([key]) => key === query.get('kind'))?.[0] ?? 'all'
-  const [key, service] = [query.get('key') ?? '', query.get('service') ?? '']
+  const [key, service, person] = [query.get('key') ?? '', query.get('service') ?? '', query.get('user') ?? '']
   const pick = (patch: Record<string, string>) => setQuery({ ...patch, page: undefined })
-  const rows = useQuery(`requests/${[range[0], kind, key, service, project, page, size].join('/')}`, () => api('get', '/requests', {
-    query: { kind: kind === 'all' ? undefined : kind, key: key || undefined, service: service || undefined, project: project || undefined, since: new Date(Date.now() - range[2] * 3600_000).toISOString(), limit: size, offset: (page - 1) * size },
+  const rows = useQuery(`requests/${[range[0], kind, key, service, person, project, page, size].join('/')}`, () => api('get', '/requests', {
+    query: { kind: kind === 'all' ? undefined : kind, key: key || undefined, service: service || undefined, user: person || undefined, project: project || undefined, since: new Date(Date.now() - range[2] * 3600_000).toISOString(), limit: size, offset: (page - 1) * size },
   }), 10_000)
   return (
     <>
@@ -58,23 +61,24 @@ function List() {
         <div><Segmented label="时间范围" value={range[0]} options={RANGES.map(([k, text]) => [k, text] as const)} onChange={(v) => pick({ range: v === 'day' ? '' : v })} /></div>
         <div><Segmented label="种类" value={kind} options={KINDS} onChange={(v) => pick({ kind: v === 'all' ? '' : v })} /></div>
         <ProjectFilter />
-        <Select aria-label="密钥" className="w-auto min-w-36" value={key} onChange={(e) => pick({ key: e.target.value })}><option value="">全部密钥</option>{keys.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Select>
+        {canKeys && <Select aria-label="密钥" className="w-auto min-w-36" value={key} onChange={(e) => pick({ key: e.target.value })}><option value="">全部密钥</option>{keys.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Select>}
+        <PersonFilter value={person} onChange={(user) => pick({ user })} seen={(rows.data?.items ?? []).map((r) => r.user)} />
         <Select aria-label="服务" className="w-auto min-w-36" value={service} onChange={(e) => pick({ service: e.target.value })}><option value="">全部服务</option>{services.map((s) => <option key={s.name}>{s.name}</option>)}</Select>
       </Toolbar>
       <Load query={rows}>
         {({ items, total, omittedFailed = 0, omittedSlow = 0 }) => (
           <>
             {omittedFailed + omittedSlow > 0 && <Note status={WARN}>这段时间还有 {num(omittedFailed)} 个失败的、{num(omittedSlow)} 个慢的请求超过了每分钟的上限，只计了数，查不到详情。</Note>}
-            <ListTable items={items} total={total} unit="个请求" empty="这段时间没有失败的或慢的请求" head={<tr><th>时间</th><th>结果</th><th>原因</th><th>服务</th><th>密钥</th>{many && !project && <th>项目</th>}<th>由谁处理</th><th className="num">首 token</th><th className="num">总时间</th><th>编号</th></tr>}>
+            <ListTable items={items} total={total} unit="个请求" empty="这段时间没有失败的或慢的请求" head={<tr><th>时间</th><th>结果</th><th>原因</th><th>服务</th><th>密钥</th>{many && !project && <th>项目</th>}{platform && <th>由谁处理</th>}<th className="num">首 token</th><th className="num">总时间</th><th>编号</th></tr>}>
               {(r) => (
                 <tr key={`${r.time}/${r.id}`}>
                   <td className="nowrap"><Ago at={r.time} /></td>
                   <td className="nowrap"><Status info={result(r)} /></td>
                   <td>{reason(r)}</td>
                   <td className="strong nowrap">{r.service || <span className="muted">{r.model || '—'}</span>}</td>
-                  <td className="nowrap">{r.keyName || <span className="muted">密钥不对</span>}</td>
+                  <td className="nowrap">{callerName(r) || <span className="muted">密钥不对</span>}</td>
                   {many && !project && <td className="nowrap">{r.project || '—'}</td>}
-                  <td className="nowrap"><Handler r={r} /></td>
+                  {platform && <td className="nowrap"><Handler r={r} /></td>}
                   <td className="num nowrap">{r.stream && r.ttftMs ? span(r.ttftMs) : '—'}</td>
                   <td className="num nowrap">{span(r.latencyMs)}</td>
                   <td className="mono small"><a href={link(r)} title={r.id} className="block max-w-44 truncate">{r.id}</a></td>
@@ -110,16 +114,17 @@ function Found({ id }: { id: string }) {
 
 function Detail({ r }: { r: RequestLog }) {
   const next = advice(r)
+  const platform = useCan('platform.read')
   const passed = STAGES.filter(([key]) => key === r.stage || (r.stages[key] ?? 0) > 0)
   return (
     <Panel title={<Status info={result(r)} />} note={dateTime(r.time)} more={<span className="mono wrap-anywhere">{r.id}</span>}>
       <p><b>{reason(r)}。</b>{next}</p>
       <dl className="facts mt">
         <div><dt>服务</dt><dd>{r.service || (r.model ? `${r.model}（没有这个服务，或密钥不能用它）` : '—')}</dd></div>
-        <div><dt>密钥</dt><dd>{r.keyName || '密钥不对'}</dd></div>
+        <div><dt>密钥</dt><dd>{callerName(r) || '密钥不对'}</dd></div>
         {r.project && <div><dt>项目</dt><dd>{r.project}</dd></div>}
-        <div><dt>由谁处理</dt><dd><Handler r={r} /></dd></div>
-        <div><dt>网关</dt><dd>{r.gateway || '—'}</dd></div>
+        {platform && <div><dt>由谁处理</dt><dd><Handler r={r} /></dd></div>}
+        {platform && <div><dt>网关</dt><dd>{r.gateway || '—'}</dd></div>}
         <div><dt>接口</dt><dd className="mono small">{r.endpoint}</dd></div>
         <div><dt>总时间</dt><dd>{span(r.latencyMs)}</dd></div>
         {r.stream && r.ttftMs ? <div><dt>首 token</dt><dd>{span(r.ttftMs)}</dd></div> : null}

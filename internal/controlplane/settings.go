@@ -264,10 +264,13 @@ func checkDomains(in []string) ([]string, error) {
 }
 
 // GetSettings 返回全局设置。
-func (s *Server) GetSettings(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) GetSettings(w http.ResponseWriter, r *http.Request) {
 	out := s.globalSettings()
 	if out.GatewayAddress == "" {
 		out.GatewayAddress = s.cfg.GatewayPublicURL
+	}
+	if plainUser(r.Context()) != nil { // 使用者只需要写调用代码用的地址
+		out = api.GlobalSettings{Version: out.Version, GatewayAddress: out.GatewayAddress}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

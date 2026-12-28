@@ -41,7 +41,7 @@ func (x *exchange) websocket() {
 		}
 		service = x.who.service
 	}
-	if e := x.route(service); e != nil {
+	if e := x.open(service); e != nil {
 		x.reject(e)
 		return
 	}
@@ -198,7 +198,7 @@ func (x *exchange) wsRelay(up io.ReadWriteCloser, h http.Header, model, service 
 	head.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
 	h.Del(headerReplica)
 	h.Set(headerRequest, x.id)
-	if x.who.internal {
+	if x.who.person != nil {
 		h.Set(headerReplica, x.lease.title())
 	}
 	chooseProtocol(protocols(x.r.Header), h)

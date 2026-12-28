@@ -27,12 +27,8 @@ import (
 	"github.com/yaibest/yaihub/internal/wire"
 )
 
-// 只对控制台的内部密钥有效的请求头，以及回给它的响应头。
-const (
-	headerDeployment = "X-Yaihub-Deployment"
-	headerReplica    = "X-Yaihub-Replica"
-	internalKeyID    = "internal"
-)
+// headerReplica 是回给体验页的响应头，写着是哪个副本回答的。
+const headerReplica = "X-Yaihub-Replica"
 
 const (
 	defaultStreamIdle     = 5 * time.Minute
@@ -138,7 +134,6 @@ type config struct {
 	keys     map[string]*pb.GwKey // 按哈希
 	services map[string]*pb.GwService
 	ordered  []*pb.GwService
-	internal string
 	gateways int32
 	projects map[string]*pb.GwProject
 	voices   map[string]*pb.GwVoice // 按小写的名字
@@ -151,7 +146,7 @@ type config struct {
 }
 
 func newConfig(s *pb.GatewaySnapshot) *config {
-	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, internal: s.InternalKeyHash, gateways: max(1, s.GatewayCount),
+	c := &config{version: s.Version, keys: map[string]*pb.GwKey{}, services: map[string]*pb.GwService{}, ordered: s.Services, gateways: max(1, s.GatewayCount),
 		projects: map[string]*pb.GwProject{}, voices: map[string]*pb.GwVoice{}, keysByID: map[string]*pb.GwKey{}, tokenKey: s.TokenKey, byLoad: map[string]bool{}, media: s.MediaDomains,
 		slowFirstToken: defaultSlowFirstToken, slowRequest: defaultSlowRequest}
 	if s.SlowFirstTokenMs > 0 {
@@ -232,25 +227,20 @@ func (p *Proxy) Apply(s *pb.GatewaySnapshot) {
 
 // caller 是通过鉴权的调用方。
 type caller struct {
-	id       string
-	internal bool
-	key      *pb.GwKey
-	service  string // 短期令牌只能用于这个服务
+	id      string
+	key     *pb.GwKey
+	service string       // 短期令牌只能用于这个服务
+	person  *wire.Person // 体验页的使用人，这时没有密钥
 }
 
-func (c *caller) allows(service string) bool {
-	if c.service != "" && c.service != service {
+func (c *caller) allows(s *pb.GwService) bool {
+	switch {
+	case s == nil || c.service != "" && c.service != s.Name:
 		return false
+	case c.person != nil:
+		return c.person.Projects == nil || slices.Contains(c.person.Projects, s.Project)
 	}
-	if c.internal || len(c.key.Services) == 0 {
-		return true
-	}
-	for _, s := range c.key.Services {
-		if s == service {
-			return true
-		}
-	}
-	return false
+	return len(c.key.Services) == 0 || slices.Contains(c.key.Services, s.Name)
 }
 
 func (p *Proxy) authenticate(c *config, r *http.Request) (*caller, *apiError) {
@@ -272,11 +262,14 @@ func (p *Proxy) authenticate(c *config, r *http.Request) (*caller, *apiError) {
 	if !p.ready.Load() {
 		return nil, unavailable("not_ready", "网关还没有拿到配置。请确认控制面已启动，稍后重试")
 	}
-	h := wire.HashKey(token)
-	if c.internal != "" && h == c.internal {
-		return &caller{id: internalKeyID, internal: true}, nil
+	if strings.HasPrefix(token, wire.PersonPrefix) {
+		who, ok := wire.OpenPerson(c.tokenKey, token, p.now())
+		if !ok {
+			return nil, unauthorized("invalid_person", "体验页的身份证明无效或已过期。请刷新页面重试；还不行时，核对控制面和网关所在机器的时间")
+		}
+		return &caller{id: wire.PersonKeyID(who.Name), person: &who}, nil
 	}
-	k := c.keys[h]
+	k := c.keys[wire.HashKey(token)]
 	if k == nil {
 		return nil, unauthorized("invalid_api_key", "API 密钥无效或已吊销。请在控制台确认，或新建一个")
 	}
@@ -310,14 +303,19 @@ func (p *Proxy) authenticateToken(c *config, token string) (*caller, *apiError) 
 	return &caller{id: k.Id, key: k, service: t.Service}, nil
 }
 
-// quotas 列出这个调用方要遵守的上限：密钥自己的，和它所属项目的。
-func (c *config) quotas(who *caller) []quota {
-	if who.key == nil || who.key.Benchmark {
-		return nil // 控制台的内部请求和压测不限流
+// quotas 列出这个请求要遵守的上限：密钥自己的，和它所属项目的。体验页没有密钥，按服务所属的项目算。
+func (x *exchange) quotas() []quota {
+	var all []quota
+	var project string
+	switch k := x.who.key; {
+	case k == nil:
+		project = x.cfg.services[x.service].GetProject()
+	case k.Benchmark:
+		return nil // 压测不限流
+	default:
+		all, project = append(all, quota{"key/" + k.Id, "这个 API 密钥", k.Rpm, k.Tpm, int64(k.MaxSessions), int64(k.MaxInflight), k.Ipm}), k.Project
 	}
-	k := who.key
-	all := []quota{{"key/" + k.Id, "这个 API 密钥", k.Rpm, k.Tpm, int64(k.MaxSessions), int64(k.MaxInflight), k.Ipm}}
-	if p := c.projects[k.Project]; p != nil {
+	if p := x.cfg.projects[project]; p != nil {
 		all = append(all, quota{"project/" + p.Name, "项目 " + p.Name + " ", p.Rpm, p.Tpm, int64(p.MaxSessions), int64(p.MaxInflight), p.Ipm})
 	}
 	return slices.DeleteFunc(all, func(q quota) bool { return !q.limited() })
@@ -367,21 +365,43 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		x.wrongMethod("GET, POST", "这个接口不支持 "+r.Method+"，请用 POST")
 		return
 	}
-	if qs := c.quotas(who); len(qs) > 0 {
-		x.enter(stageLimit)
-		take := takeRequest
-		if isUpgrade(r) {
-			take = takeSession
+	defer func() {
+		if x.ticket != nil {
+			x.ticket.done(x.used.in + x.used.out)
 		}
-		t, b, e := p.limits.enter(r.Context(), qs, take, c.gateways)
-		b.header(w.Header())
-		if e != nil {
+	}()
+	if who.person == nil { // 体验页的上限要等知道是哪个服务
+		if e := x.limit(); e != nil {
 			x.reject(e)
 			return
 		}
-		defer func() { t.done(x.used.in + x.used.out) }()
 	}
 	x.serve()
+}
+
+// limit 按调用方的上限占用一个请求或会话的名额，请求结束时放掉。
+func (x *exchange) limit() *apiError {
+	qs := x.quotas()
+	if len(qs) == 0 {
+		return nil
+	}
+	x.enter(stageLimit)
+	take := takeRequest
+	if isUpgrade(x.r) {
+		take = takeSession
+	}
+	t, b, e := x.p.limits.enter(x.r.Context(), qs, take, x.cfg.gateways)
+	b.header(x.w.Header())
+	x.ticket = t
+	return e
+}
+
+// open 找到请求要去的服务。体验页的请求这时才知道该按哪个项目限流。
+func (x *exchange) open(service string) *apiError {
+	if e := x.route(service); e != nil || x.who.person == nil {
+		return e
+	}
+	return x.limit()
 }
 
 func (x *exchange) wrongMethod(allow, text string) {
@@ -403,7 +423,7 @@ func (x *exchange) models() {
 	}
 	list := []model{}
 	for _, s := range x.cfg.ordered {
-		if x.who.allows(s.Name) {
+		if x.who.allows(s) {
 			list = append(list, model{s.Name, "model", s.CreatedUnix, "yaihub"})
 		}
 	}
@@ -417,7 +437,7 @@ func (x *exchange) models() {
 		}
 		if out == nil {
 			x.model = id
-			x.reject(unknownService(id))
+			x.reject(x.unknownService(id))
 			return
 		}
 	}
@@ -425,8 +445,12 @@ func (x *exchange) models() {
 	_ = json.NewEncoder(x.w).Encode(out)
 }
 
-func unknownService(name string) *apiError {
-	return &apiError{status: http.StatusNotFound, typ: "invalid_request_error", code: "model_not_found", text: fmt.Sprintf("服务 %s 不存在，或这个 API 密钥无权访问。GET /v1/models 可以列出能用的服务", name)}
+func (x *exchange) unknownService(name string) *apiError {
+	text := "服务 %s 不存在，或这个 API 密钥无权访问。GET /v1/models 可以列出能用的服务"
+	if x.who.person != nil {
+		text = "服务 %s 不存在，或你不在它所属的项目里。请换一个服务，或让项目管理员把你加进去"
+	}
+	return &apiError{status: http.StatusNotFound, typ: "invalid_request_error", code: "model_not_found", text: fmt.Sprintf(text, name)}
 }
 
 // exchange 是一次请求的处理过程。
@@ -437,7 +461,9 @@ type exchange struct {
 	cfg   *config
 	who   *caller
 	start time.Time
-	id    string // 请求编号
+
+	ticket *ticket // 占用的限流名额，没有上限时为空
+	id     string  // 请求编号
 
 	steps    steps
 	attempts int32  // 发给过几个副本
@@ -483,7 +509,7 @@ func (x *exchange) serve() {
 	defer pl.close()
 	x.enter(stageRoute)
 	x.stream = pl.stream
-	if e := x.route(pl.model); e != nil {
+	if e := x.open(pl.model); e != nil {
 		x.reject(e)
 		return
 	}
@@ -511,7 +537,7 @@ func (x *exchange) takeImages(pl *payload) (*ticket, *apiError) {
 		return t, nil
 	}
 	x.images = pl.images
-	qs := slices.DeleteFunc(x.cfg.quotas(x.who), func(q quota) bool { return q.ipm <= 0 })
+	qs := slices.DeleteFunc(x.quotas(), func(q quota) bool { return q.ipm <= 0 })
 	if len(qs) == 0 {
 		return t, nil
 	}
@@ -599,12 +625,6 @@ func (x *exchange) readBody() (*payload, *apiError) {
 func (x *exchange) route(service string) *apiError {
 	x.model = service
 	x.idle, x.total = defaultStreamIdle, defaultRequestTimeout
-	if x.who.internal {
-		if d := x.r.Header.Get(headerDeployment); d != "" {
-			x.targets = []target{{deployment: d, weight: 1}}
-			return nil
-		}
-	}
 	if k := x.who.key; k != nil && k.Benchmark && k.BenchmarkReplica != "" {
 		return x.pin(service, k.BenchmarkReplica)
 	}
@@ -612,8 +632,8 @@ func (x *exchange) route(service string) *apiError {
 		return invalid("缺少 model，应填写服务名")
 	}
 	s := x.cfg.services[service]
-	if s == nil || !x.who.allows(service) {
-		return unknownService(service)
+	if !x.who.allows(s) {
+		return x.unknownService(service)
 	}
 	x.service = service
 	for _, t := range s.Targets {
@@ -654,8 +674,6 @@ func (x *exchange) pick(tried map[string]bool, estimate int64) (*lease, *apiErro
 		c.only, c.benchmark = x.benchmark, true
 	case x.sticky != "":
 		c.only, c.sticky, c.endpoint = x.sticky, true, x.endpoint
-	case x.who.internal:
-		c.only = x.r.Header.Get(headerReplica)
 	}
 	if isUpgrade(x.r) {
 		c.sessions = x.p.limits.sessions
@@ -702,7 +720,7 @@ func outHeader(in http.Header, l *lease) http.Header {
 	for _, n := range hopHeaders {
 		h.Del(n)
 	}
-	for _, n := range []string{"Authorization", "Cookie", "X-Api-Key", "Accept-Encoding", "Content-Length", "Expect", headerDeployment, headerReplica} {
+	for _, n := range []string{"Authorization", "Cookie", "X-Api-Key", "Accept-Encoding", "Content-Length", "Expect"} {
 		h.Del(n)
 	}
 	if h.Get("User-Agent") == "" {
@@ -943,7 +961,7 @@ func (x *exchange) relay(resp *http.Response, pl *payload, dog *watchdog) (token
 	}
 	h.Del(headerReplica)
 	h.Set(headerRequest, x.id) // 有的引擎也会返回编号，以网关的为准
-	if x.who.internal {
+	if x.who.person != nil {
 		h.Set(headerReplica, x.lease.title())
 	}
 	events := isEventStream(resp)

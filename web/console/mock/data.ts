@@ -20,7 +20,7 @@ const sha = (seed: string, length = 64): string => {
 }
 
 export interface MockState {
-  users: (User & { password: string })[]
+  users: (User & { password: string; /** 在哪些项目里停用了 */ suspended?: string[] })[]
   accounts: ServiceAccount[]
   nodes: Node[]
   deployments: Deployment[]
@@ -262,6 +262,9 @@ export function createState(now = Date.now()): MockState {
       { name: 'viewer', role: 'viewer', projects: ['default'], password: 'yaihub123', createdAt: at(86400 * 10), lastLoginAt: at(86400) },
       { name: 'newcomer', role: 'operator', projects: ['default'], password: 'yaihub123', mustChangePassword: true, createdAt: at(3600) },
       { name: 'wang', role: 'viewer', source: 'ldap', projects: ['speech'], password: 'yaihub123', disabled: true, createdAt: at(86400 * 35), lastLoginAt: at(86400 * 15) },
+      { name: 'lin', role: 'user', source: 'ldap', projects: ['default', 'speech'], password: 'yaihub123', createdAt: at(86400 * 9), lastLoginAt: at(1800) },
+      { name: 'mei', role: 'user', projects: ['default', 'speech'], adminProjects: ['speech'], password: 'yaihub123', createdAt: at(86400 * 12), lastLoginAt: at(5400) },
+      { name: 'fresh', role: 'user', source: 'oidc', projects: [], password: 'yaihub123', createdAt: at(600), lastLoginAt: at(600) },
     ],
     accounts: [
       { name: 'release-pipeline', description: 'GitLab 发布流水线，找张工', role: 'operator', projects: ['default', 'speech'], createdAt: at(86400 * 85), tokens: [{ id: 'st1', createdAt: at(86400 * 85), expiresAt: at(-86400 * 5.5), lastUsedAt: at(1500) }, { id: 'st2', createdAt: at(3600), expiresAt: at(-86400 * 89.9) }] },
@@ -342,6 +345,7 @@ export function createState(now = Date.now()): MockState {
         { key: 'k1', keyName: '客服系统', project: 'default', service: 'qwen4', endpoint: '/v1/chat/completions', gateway: 'gw-1', deployment: 'qwen4-35b-a3b', replica: 2, replicaId: 'r2', attempts: 1, status: 200, code: '', stage: 'wait', stages: { auth: 0.02, limit: 0.1, read: 3, route: 0.1, pick: 0.02, connect: 0.6, wait: 7840, generate: 5210 }, stream: true, ttftMs: 7843, latencyMs: 13_054, inputTokens: 48_120, outputTokens: 512 },
         { key: 'k2', keyName: '知识库', project: 'default', service: 'chat-default', endpoint: '/v1/chat/completions', gateway: 'gw-2', deployment: 'glm-5.3-flash', replica: 1, replicaId: 'r9', attempts: 2, status: 502, code: 'replica_unreachable', stage: 'connect', stages: { auth: 0.02, limit: 0.1, read: 2, route: 0.1, pick: 0.02, connect: 6012 }, stream: true, latencyMs: 6014 },
         { key: 'k2', keyName: '知识库', project: 'default', model: 'gpt-4o', endpoint: '/v1/chat/completions', gateway: 'gw-1', status: 404, code: 'model_not_found', stage: 'route', stages: { auth: 0.02, limit: 0.1, read: 1.2, route: 0.1 }, latencyMs: 1.5 },
+        { key: 'playground/lin', keyName: '控制台体验', user: 'lin', project: 'default', service: 'qwen4', endpoint: '/v1/chat/completions', gateway: 'gw-1', status: 429, code: 'rate_limit_exceeded', stage: 'limit', stages: { auth: 0.02, read: 0.4, route: 0.1, limit: 0.1 }, latencyMs: 0.7 },
         { endpoint: '/v1/models', gateway: 'gw-1', status: 401, code: 'invalid_api_key', stage: 'auth', stages: { auth: 0.05 }, latencyMs: 0.1 },
       ]
       return { ...(rows[i % rows.length] as (typeof rows)[number]), time: at(20 + i * 900), id: i === 0 ? 'order-7' : `req-${(i * 7919 + 100_000).toString(36)}k2x9q4m7w3v8` }

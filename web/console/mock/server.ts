@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 假控制面：按 OpenAPI 的形状回答，开发服务器和测试共用。只用于开发，不进产物。
 import { parse } from 'yaml'
-import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, UsageRow, Voice } from './types.ts'
+import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, Service, UsageRow, Voice } from './types.ts'
 import type { Preset, RecommendInput, Tuning, TuningInput } from '../src/api/types.ts'
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
@@ -9,7 +9,7 @@ import { createState, type MockState } from './data.ts'
 import { PRESETS, recommend, searchHub } from './deploy.ts'
 
 const PREFIX = '/api/v1'
-const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 }
+const RANK: Record<Role, number> = { user: 0, viewer: 1, operator: 2, admin: 3 }
 
 class Fail extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -82,7 +82,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
     const mine = new Set(own(state.deployments).map((d) => d.name))
     return {
       ...p, devicesUsed: state.nodes.flatMap((n) => n.devices).filter((d) => mine.has(d.deployment ?? '')).length, deployments: mine.size, services: own(state.services).length, apiKeys: own(state.keys).filter((k) => !k.revoked).length, secrets: own(state.secrets).length,
-      members: state.users.filter((u) => u.projects?.includes(p.name)).map((u) => ({ user: u.name, role: u.role, fromGroup: u.source === 'ldap' })),
+      members: state.users.filter((u) => u.projects?.includes(p.name)).map((u) => ({ user: u.name, role: u.role, fromGroup: u.source === 'ldap', admin: u.adminProjects?.includes(p.name) ?? false, disabled: u.suspended?.includes(p.name) ?? false })),
     }
   }
   const poolView = (p: MockState['pools'][number]): Pool => {
@@ -173,17 +173,19 @@ export function createMock(options: { delay?: number } = {}): Mock {
     ]
   }
 
-  function usage(query: URLSearchParams): UsageRow[] {
+  function usage(query: URLSearchParams, mine: (row: { key?: string; project?: string }) => boolean): UsageRow[] {
     const size = query.get('step') === 'day' ? 86400_000 : 3600_000
     const since = Date.parse(query.get('since') ?? '') || Date.now() - 86400_000
-    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k1', '客服系统', 'image', 12]] as const
+    const pairs = [['k1', '客服系统', 'qwen4', 700], ['k1', '客服系统', 'asr', 160], ['k2', '知识库', 'embed', 420], ['k2', '知识库', 'chat-default', 1200], ['k1', '客服系统', 'image', 12], ['playground/lin', '控制台体验', 'qwen4', 9], ['playground/zhang', '控制台体验', 'asr', 4]] as const
     const rows: UsageRow[] = []
     for (let t = Math.ceil(since / size) * size; t < Date.now(); t += size) {
       for (const [key, keyName, service, base] of pairs) {
         const project = service === 'asr' ? 'speech' : 'default'
         if ((query.get('key') ?? key) !== key || (query.get('service') ?? service) !== service || (query.get('project') ?? project) !== project) continue
+        const user = key.startsWith('playground/') ? key.slice('playground/'.length) : undefined
+        if (!mine({ key, project }) || (query.get('user') ?? user) !== user) continue
         const requests = Math.round((base * (size / 3600_000)) * (0.6 + 0.4 * Math.sin((t / 86400_000) * 2 * Math.PI - 1)))
-        rows.push({ project, time: new Date(t).toISOString(), key, keyName, service, requests, ...(service === 'image' ? { inputTokens: 0, outputTokens: 0, images: requests * 2 } : { inputTokens: requests * 1840, outputTokens: service === 'embed' ? 0 : requests * 310 }), errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400 })
+        rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, requests, ...(service === 'image' ? { inputTokens: 0, outputTokens: 0, images: requests * 2 } : { inputTokens: requests * 1840, outputTokens: service === 'embed' ? 0 : requests * 310 }), errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400 })
       }
     }
     return rows
@@ -284,11 +286,20 @@ export function createMock(options: { delay?: number } = {}): Mock {
       user.mustChangePassword = false
       return none()
     }
+    // 使用者只看得到自己项目的服务、自己的用量；当了项目管理员的，再加上那个项目的密钥和用量
+    const plain = user.role === 'user'
+    const sees = (project = '') => user.role === 'admin' || Boolean(user.projects?.includes(project) && !user.suspended?.includes(project))
+    const manages = (project = '') => user.role === 'admin' || Boolean(user.adminProjects?.includes(project))
+    const mine = (row: { key?: string; project?: string }) => row.key === `playground/${user.name}` || (plain ? manages(row.project) : sees(row.project))
+    if (plain && !['playground', 'services', 'voices', 'settings', 'projects', 'api-keys', 'usage', 'requests'].includes(root)) need('viewer')
     if (root === 'playground') return playground(parts.slice(1).join('/'), req)
     const reading = method === 'GET' || path === '/deployments/preview' || path === '/deployments/recommend' || path === '/models/identify'
     const adminOnly = ['users', 'service-accounts'].includes(root) || (!reading && ['secrets', 'settings', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
     const connectivity = root === 'nodes' && sub === 'actions'
-    if (adminOnly) need('admin')
+    const inProject = root === 'api-keys' || (root === 'projects' && sub === 'members') // 项目管理员也能改，下面再核对是哪个项目
+    if (inProject) {
+      if (!reading && !user.adminProjects?.length) need('admin')
+    } else if (adminOnly) need('admin')
     else if (!reading && !connectivity) need('operator')
 
     switch (root) {
@@ -553,12 +564,14 @@ export function createMock(options: { delay?: number } = {}): Mock {
         return json(d)
       }
       case 'services': {
-        if (!name && method === 'GET') return json(state.services)
+        // 使用者看不到服务由哪些部署提供
+        const trim = (s: Service): Service => (plain ? { name: s.name, project: s.project, version: s.version, spec: { targets: [] }, state: s.state, kind: s.kind, vision: s.vision } : s)
+        if (!name && method === 'GET') return json(state.services.filter((s) => !plain || sees(s.project)).map(trim))
         if (method === 'DELETE') {
           state.services = state.services.filter((s) => s.name !== name)
           return none()
         }
-        if (method === 'GET') return json(find(state.services, (s) => s.name === name, `服务 ${name}`))
+        if (method === 'GET') return json(trim(find(state.services, (s) => s.name === name && (!plain || sees(s.project)), `服务 ${name}`)))
         const input = await body<Pick<MockState['services'][number], 'name' | 'spec' | 'project'> & { version?: number }>()
         if (method === 'POST') {
           if (state.services.some((s) => s.name === input.name)) throw new Fail(409, 'conflict', `服务 ${input.name} 已存在。`)
@@ -572,7 +585,11 @@ export function createMock(options: { delay?: number } = {}): Mock {
         return json(s)
       }
       case 'api-keys': {
-        if (method === 'GET') return json(state.keys)
+        const own = (project = '') => {
+          if (!manages(project)) throw new Fail(403, 'forbidden', `需要是项目 ${project} 的项目管理员`)
+        }
+        if (method === 'GET') return json(state.keys.filter((k) => (plain ? manages(k.project) : sees(k.project))))
+        if (name) own(find(state.keys, (k) => k.id === name, '这个密钥').project)
         if (method === 'DELETE') {
           Object.assign(find(state.keys, (k) => k.id === name, '这个密钥'), { revoked: true })
           return none()
@@ -583,6 +600,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
           sameVersion(k.version, input.version)
           return json(Object.assign(k, input, { version: k.version + 1 }))
         }
+        own(input.project)
         const k = { ...input, id: `k${++nextId}`, prefix: 'yk_5d1c', version: 1, createdAt: new Date().toISOString(), requestsToday: 0 }
         state.keys.push(k)
         return json({ key: 'yk_5d1c9b0e4f7a2c8d6e3b1f0a9c8d7e6f', apiKey: k }, 201)
@@ -601,8 +619,21 @@ export function createMock(options: { delay?: number } = {}): Mock {
       }
       case 'projects': {
         if (method === 'GET') {
-          const seen = state.projects.filter((p) => user.role === 'admin' || user.projects?.includes(p.name))
-          return json(name ? projectView(find(seen, (p) => p.name === name, `项目 ${name}`)) : seen.map(projectView))
+          const seen = state.projects.filter((p) => sees(p.name))
+          const trim = (p: Project): Project => (!plain ? p : { ...p, deviceQuota: 0, devicesUsed: 0, pools: [], deployments: undefined, secrets: undefined, ...(manages(p.name) ? {} : { limits: undefined, members: [], apiKeys: undefined, services: undefined }) })
+          return json(name ? trim(projectView(find(seen, (p) => p.name === name, `项目 ${name}`))) : seen.map((p) => trim(projectView(p))))
+        }
+        if (sub === 'members') {
+          if (!manages(name)) throw new Fail(403, 'forbidden', `需要是项目 ${name} 的项目管理员`)
+          const u = find(state.users, (x) => x.name === id, `用户 ${id}`)
+          const without = (list: string[] | undefined) => (list ?? []).filter((p) => p !== name)
+          if (method === 'DELETE') {
+            Object.assign(u, { projects: without(u.projects), adminProjects: without(u.adminProjects), suspended: without(u.suspended) })
+            return none()
+          }
+          const input = await body<{ admin?: boolean; disabled?: boolean }>()
+          Object.assign(u, { projects: [...without(u.projects), name], adminProjects: [...without(u.adminProjects), ...(input.admin ? [name] : [])], suspended: [...without(u.suspended), ...(input.disabled ? [name] : [])] })
+          return json(projectView(find(state.projects, (p) => p.name === name, `项目 ${name}`)))
         }
         if (method === 'DELETE') {
           state.projects = state.projects.filter((p) => p.name !== name)
@@ -759,11 +790,11 @@ export function createMock(options: { delay?: number } = {}): Mock {
       }
       case 'requests': {
         const eq = (key: string, value = '') => !q.get(key) || q.get(key) === value
-        const rows = state.requests.filter((r) => eq('id', r.id) && eq('kind', r.code ? 'failed' : 'slow') && eq('key', r.key) && eq('service', r.service) && eq('project', r.project) && (q.get('id') || r.time >= (q.get('since') ?? '')))
+        const rows = state.requests.filter((r) => mine(r) && eq('user', r.user) && eq('id', r.id) && eq('kind', r.code ? 'failed' : 'slow') && eq('key', r.key) && eq('service', r.service) && eq('project', r.project) && (q.get('id') || r.time >= (q.get('since') ?? '')))
         return json({ items: rows.slice(Number(q.get('offset')) || 0).slice(0, Number(q.get('limit')) || 100), total: rows.length, ...(q.get('id') ? {} : { omittedFailed: 4120, omittedSlow: 0 }) })
       }
       case 'usage':
-        return q.get('format') === 'csv' ? csv(usage(q)) : json(usage(q))
+        return q.get('format') === 'csv' ? csv(usage(q, mine)) : json(usage(q, mine))
       default:
         throw new Fail(404, 'not_found', '没有这个接口。')
     }

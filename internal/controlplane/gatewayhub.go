@@ -389,14 +389,14 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 // buildSnapshot 从集群状态生成网关快照。
 func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
 	set := s.globalSettings()
-	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), InternalKeyHash: wire.HashKey(s.playgroundKey), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
 		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000)}
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	for _, v := range svcs {
-		g := &pb.GwService{Name: v.Name, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing}
+		g := &pb.GwService{Name: v.Name, Project: v.Project, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing}
 		for _, t := range v.Spec.Targets {
 			g.Targets = append(g.Targets, &pb.GwTarget{Deployment: t.Deployment, Weight: int32(t.Weight), Adapter: t.Adapter}) //nolint:gosec // 权重已校验上限
 		}
@@ -461,9 +461,9 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		}
 		snap.Keys = append(snap.Keys, g)
 	}
-	err = s.scopeKeys(ctx, w, snap, svcs, keys)
+	scopeKeys(w, snap, svcs, keys)
 	snap.Keys = append(snap.Keys, s.bench.keys()...)
-	return snap, err
+	return snap, nil
 }
 
 // buildManifests 为每台在线节点生成清单。
