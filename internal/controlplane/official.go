@@ -56,6 +56,7 @@ type fitted struct {
 	env     map[string]string
 	options []recipes.Option
 	trust   []string // 要用户勾选信任的原因
+	remote  bool     // 要执行仓库自带的代码
 	pinned  bool     // 用了只适合这种卡的参数，不能换别的卡
 	image   *api.LaunchImage
 	why     map[string]string
@@ -244,6 +245,7 @@ func (l *launchPlan) fit(hw recipes.Hardware, exact bool) *fitted {
 			}
 		case catalog.FlagRemote:
 			trust("启动时要执行模型仓库里的代码")
+			out.remote = true
 			out.why[a.Flag] = "模型仓库带有自己的代码；勾选信任后才打开"
 			continue
 		case catalog.FlagCode:

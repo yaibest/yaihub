@@ -2195,6 +2195,7 @@ export interface components {
         };
         Recommendation: {
             model: components["schemas"]["ModelHints"];
+            ref: components["schemas"]["ModelRef"];
             engine: string;
             engineVersion: string;
             preset: string;
@@ -2209,11 +2210,19 @@ export interface components {
             features?: components["schemas"]["LaunchFeature"][];
             /** @description 部署前要用户勾选信任的原因；空表示不用 */
             trust?: string[];
+            /** @description 要执行仓库自带的代码；用户勾选信任后，把 trustRemoteCode 设为真 */
+            remoteCode?: boolean;
             /** @description 部署前要用户勾选确认的其他事；空表示没有 */
             confirm?: string[];
+            /** @description 模型说明里的启动命令，由用户选一条再推荐一次；有官方配方或内置配方时没有 */
+            commands?: components["schemas"]["LaunchCandidate"][];
             image?: components["schemas"]["LaunchImage"];
             /** @description 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个 */
             siblings?: components["schemas"]["LaunchSibling"][];
+        };
+        LaunchCandidate: {
+            command: string;
+            engine: string;
         };
         /** @description 官方要求的镜像和版本，对照已登记的引擎版本 */
         LaunchImage: {

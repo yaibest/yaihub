@@ -339,7 +339,7 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 		return out, err
 	}
 	h.SuggestedDevices = suggestDevices(&h, world)
-	out.Model, out.Engine, out.EngineVersion, out.Preset = h, ev.Engine, ev.Name, in.Preset
+	out.Model, out.Ref, out.Engine, out.EngineVersion, out.Preset = h, in.Model, ev.Engine, ev.Name, in.Preset
 	plan := newLaunchPlan(&ev.Spec, in.Model.Id)
 	plan.useImage, plan.chosen = in.UseImage, in.EngineVersion != ""
 	switch {
@@ -368,6 +368,9 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	}
 	if out.Problem != "" && h.SizeBytes > 0 && len(e.cards) > 0 {
 		out.Alternatives = s.smaller(ctx, in.Model, string(h.Type), h.SizeBytes, e.cards)
+	}
+	if out.Launch.Kind == api.LaunchNone {
+		out.Commands = s.readmeCommands(ctx, in.Model, env, h.Revision)
 	}
 	if in.Model.Source == api.SourceHuggingFace || in.Model.Source == api.SourceModelScope {
 		out.Siblings = plan.siblings(matched, e.cards, len(out.Options) == 0)
@@ -746,7 +749,7 @@ func (e *estimator) describe(out *api.Recommendation) {
 	if r := e.launch.recipe; r != nil && c.Model != "" && !r.Listed(e.launch.variant, hw) {
 		out.Notes = append(out.Notes, fmt.Sprintf("官方配方没有写明这个仓库能用在 %s 上，不保证能启动", c.Model))
 	}
-	out.Launch, out.Features, out.Trust = e.launch.source, e.launch.view(f.options), f.trust
+	out.Launch, out.Features, out.Trust, out.RemoteCode = e.launch.source, e.launch.view(f.options), f.trust, f.remote
 	if f.image != nil {
 		out.Image = *f.image
 	}

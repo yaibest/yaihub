@@ -415,6 +415,11 @@ func TestRecommendFromOfficial(t *testing.T) { // 2-J3、2-J6
 	if r.Image.State != "" {
 		t.Errorf("没有要求时不该有：%+v", r.Image)
 	}
+	// 哪里都没有时，列出模型说明里的命令。
+	r = ask(api.RecommendInput{Model: hf})
+	if r.Launch.Kind != api.LaunchNone || len(r.Commands) != 1 || r.Commands[0].Command != "vllm serve org/demo-4B --reasoning-parser demo" || r.Ref.Id != hf.Id {
+		t.Errorf("没有列出模型说明里的命令：%+v %+v", r.Launch, r.Commands)
+	}
 
 	if got := site.take(); len(got) != 0 {
 		t.Errorf("访问了官方的网站：%v", got)

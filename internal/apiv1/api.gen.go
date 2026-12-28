@@ -2462,6 +2462,12 @@ type Inventory struct {
 	ToolkitVersion string       `json:"toolkitVersion,omitempty,omitzero"`
 }
 
+// LaunchCandidate defines model for LaunchCandidate.
+type LaunchCandidate struct {
+	Command string `json:"command"`
+	Engine  string `json:"engine"`
+}
+
 // LaunchChange defines model for LaunchChange.
 type LaunchChange struct {
 	// Env 是环境变量
@@ -3254,6 +3260,9 @@ type Recommendation struct {
 	// Alternatives 放不下时，同系列里放得下的
 	Alternatives []HubModel `json:"alternatives"`
 
+	// Commands 模型说明里的启动命令，由用户选一条再推荐一次；有官方配方或内置配方时没有
+	Commands []LaunchCandidate `json:"commands,omitempty,omitzero"`
+
 	// Confirm 部署前要用户勾选确认的其他事；空表示没有
 	Confirm       []string `json:"confirm,omitempty,omitzero"`
 	Engine        string   `json:"engine"`
@@ -3273,7 +3282,11 @@ type Recommendation struct {
 	Preset  string            `json:"preset"`
 
 	// Problem 给不出推荐的原因，例如放不下、差多少
-	Problem string `json:"problem,omitempty,omitzero"`
+	Problem string   `json:"problem,omitempty,omitzero"`
+	Ref     ModelRef `json:"ref"`
+
+	// RemoteCode 要执行仓库自带的代码；用户勾选信任后，把 trustRemoteCode 设为真
+	RemoteCode bool `json:"remoteCode,omitempty,omitzero"`
 
 	// Siblings 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个
 	Siblings []LaunchSibling `json:"siblings,omitempty,omitzero"`

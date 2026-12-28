@@ -53,19 +53,28 @@ func (s *Server) parseCommand(ctx context.Context, text string) (*catalog.Import
 	if len(text) > 64<<10 {
 		return nil, invalid("命令太长，最多 64 KB")
 	}
-	all, err := store.Many[engineVersion](ctx, s.db, `SELECT * FROM engine_versions ORDER BY engine, created_at DESC, name DESC`)
+	evs, err := s.engineSpecs(ctx)
 	if err != nil {
 		return nil, err
-	}
-	evs := make([]*api.EngineVersionSpec, len(all))
-	for i := range all {
-		evs[i] = &all[i].Spec
 	}
 	m, err := catalog.ImportCommand(text, evs)
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
 	return m, nil
+}
+
+// engineSpecs 是登记的全部引擎版本，同一个引擎新的在前。
+func (s *Server) engineSpecs(ctx context.Context) ([]*api.EngineVersionSpec, error) {
+	all, err := store.Many[engineVersion](ctx, s.db, `SELECT * FROM engine_versions ORDER BY engine, created_at DESC, name DESC`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*api.EngineVersionSpec, len(all))
+	for i := range all {
+		out[i] = &all[i].Spec
+	}
+	return out, nil
 }
 
 // readCommand 读推荐时粘贴的内容。是官方配方的网页地址时，只取里面的模型名；是命令时，引擎和模型都按命令来。

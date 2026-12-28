@@ -78,9 +78,19 @@ func (e *sourceError) Error() string {
 }
 
 func (s *Server) fetch(ctx context.Context, src source, path string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.endpoint+path, nil)
+	body, err := s.open(ctx, src, path)
 	if err != nil {
 		return err
+	}
+	defer func() { _ = body.Close() }()
+	return json.NewDecoder(io.LimitReader(body, 32<<20)).Decode(v)
+}
+
+// open 读模型源上的一个地址，调用方负责关掉。
+func (s *Server) open(ctx context.Context, src source, path string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.endpoint+path, nil)
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "model-deployer")
 	if src.token != "" {
@@ -88,13 +98,13 @@ func (s *Server) fetch(ctx context.Context, src source, path string, v any) erro
 	}
 	resp, err := s.hub.Do(req)
 	if err != nil {
-		return &sourceError{err: err}
+		return nil, &sourceError{err: err}
 	}
-	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return &sourceError{status: resp.StatusCode, url: src.endpoint}
+		_ = resp.Body.Close()
+		return nil, &sourceError{status: resp.StatusCode, url: src.endpoint}
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(v)
+	return resp.Body, nil
 }
 
 // modelInfo 是从模型源读到的信息。

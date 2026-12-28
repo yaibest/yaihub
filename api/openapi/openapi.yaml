@@ -715,9 +715,10 @@ components:
         changes: { type: array, items: { $ref: '#/components/schemas/LaunchChange' }, description: 和官方命令（或粘贴的命令）逐项对照 }
     Recommendation:
       type: object
-      required: [model, engine, engineVersion, preset, options, notes, alternatives]
+      required: [model, ref, engine, engineVersion, preset, options, notes, alternatives]
       properties:
         model: { $ref: '#/components/schemas/ModelHints' }
+        ref: { $ref: '#/components/schemas/ModelRef' }
         engine: { type: string }
         engineVersion: { type: string }
         preset: { type: string }
@@ -728,9 +729,12 @@ components:
         launch: { $ref: '#/components/schemas/LaunchSource' }
         features: { type: array, items: { $ref: '#/components/schemas/LaunchFeature' }, description: 官方配方里可以开关的功能 }
         trust: { type: array, items: { type: string }, description: 部署前要用户勾选信任的原因；空表示不用 }
+        remoteCode: { type: boolean, description: 要执行仓库自带的代码；用户勾选信任后，把 trustRemoteCode 设为真 }
         confirm: { type: array, items: { type: string }, description: 部署前要用户勾选确认的其他事；空表示没有 }
+        commands: { type: array, items: { $ref: '#/components/schemas/LaunchCandidate' }, description: 模型说明里的启动命令，由用户选一条再推荐一次；有官方配方或内置配方时没有 }
         image: { $ref: '#/components/schemas/LaunchImage' }
         siblings: { type: array, items: { $ref: '#/components/schemas/LaunchSibling' }, description: 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个 }
+    LaunchCandidate: { type: object, required: [command, engine], properties: { command: { type: string }, engine: { type: string } } }
     LaunchImage:
       type: object
       required: [state, used]

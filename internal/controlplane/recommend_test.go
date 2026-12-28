@@ -311,6 +311,8 @@ func newFakeSearch(t *testing.T) *fakeSearch {
 			_, _ = fmt.Fprintf(w, `{"Data":{"Files":[{"Path":"model.safetensors","Size":%d},{"Path":"original/consolidated.00.pth","Size":%d}]}}`, 8*gb, 392*gb)
 		case r.URL.Path == "/api/v1/models/org/quants/repo/files":
 			_, _ = fmt.Fprintf(w, `{"Data":{"Files":[{"Path":"m-Q4_K_M.gguf","Size":%d},{"Path":"m-Q8_0.gguf","Size":%d}]}}`, 100*gb, 300*gb)
+		case strings.HasPrefix(r.URL.Path, "/org/demo-4B/") && strings.HasSuffix(r.URL.Path, "/README.md"):
+			_, _ = fmt.Fprint(w, "# demo\n```bash\nvllm serve org/demo-4B --reasoning-parser demo\n```\n")
 		case strings.HasSuffix(r.URL.Path, "/config.json"):
 			_, _ = fmt.Fprint(w, `{"architectures":["LlamaForCausalLM"],"num_hidden_layers":36,"num_attention_heads":32,"num_key_value_heads":8,"head_dim":128,"max_position_embeddings":40960}`)
 		default:
