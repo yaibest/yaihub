@@ -1,6 +1,6 @@
 # 离线安装
 
-安装包在每个版本的 [Release](https://github.com/yaibest/yaihub/releases) 里，文件名是 `yaihub-offline-<版本>-<架构>.tar`。先在能上外网的机器上 [核对](../../docs/guide/install.md#核对下载的东西)，再搬进内网。
+安装包在每个版本的 [Release](https://github.com/yaibest/yaihub/releases) 里，文件名是 `yaihub-offline-<版本>-<架构>.tar`。先在能上外网的机器上 [核对](https://github.com/yaibest/yaihub/blob/main/docs/guide/install.md#核对下载的东西)，再搬进内网。
 
 安装包里有全部平台镜像、命令行程序和安装脚本，`monitoring/` 里是 Grafana 看板和 Prometheus 告警规则；内置引擎目录在程序里，不需要联网。
 
@@ -23,7 +23,7 @@ docker load -i vllm.tar      # 引擎镜像，每个十几 GB，不在安装包�
 
 再运行控制台“添加节点”给出的命令。有内部镜像仓库时，把镜像推进去，在“设置”里填镜像改写规则，就不需要逐台导入。
 
-想把引擎镜像也打进安装包，就自己生成一份：在源码目录里 `make release-images IMAGE_TAG=<版本>`，再运行 `deploy/offline/build.sh --version <版本> --engine vllm/vllm-openai:v0.35.0`，得到的包里多一个 `images/engines.tar`。
+想把引擎镜像也打进安装包，就自己生成一份：在源码目录里 `make release-images VERSION=<版本> IMAGE_TAG=<版本>`，再运行 `deploy/offline/build.sh --version <版本> --engine vllm/vllm-openai:v0.35.0`，得到的包里多一个 `images/engines.tar`。
 
 ## 3. 模型
 

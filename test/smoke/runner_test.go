@@ -15,24 +15,37 @@ import (
 )
 
 // 外部提交的代码到不了真机：运行器只放行主干上 nightly.yml 的定时和手动运行。
+// 不放行时，后面的步骤一个都不能跑，写了 if: always() 的也一样。
 func TestRunnerAllows(t *testing.T) { // 2-K8
 	good := map[string]string{
 		"GITHUB_REPOSITORY": "yaibest/yaihub", "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "schedule",
 		"GITHUB_WORKFLOW_REF": "yaibest/yaihub/.github/workflows/nightly.yml@refs/heads/main",
 	}
-	try := func(change map[string]string) error {
+	dir := t.TempDir()
+	worker, log, next := filepath.Join(dir, "Runner.Worker"), filepath.Join(dir, "refused.log"), filepath.Join(dir, "next")
+	if err := os.Symlink("/bin/bash", worker); err != nil { // 假的工作进程，名字和真的一样
+		t.Fatal(err)
+	}
+	// 像真的那样：先运行检查，不管成不成都接着跑下一步。中间再隔一层进程。
+	try := func(change map[string]string) (ran bool) {
+		_ = os.Remove(next)
 		vars := maps.Clone(good)
 		maps.Copy(vars, change)
-		c := exec.Command("./allow.sh")
-		c.Env = []string{"PATH=" + os.Getenv("PATH")}
+		c := exec.Command(worker, "-c", "sh -c './allow.sh; exit $?'; echo $? > "+next)
+		c.Env = []string{"PATH=" + os.Getenv("PATH"), "YAIHUB_RUNNER_LOG=" + log}
 		for k, v := range vars {
 			c.Env = append(c.Env, k+"="+v)
 		}
-		return c.Run()
+		out, err := c.CombinedOutput()
+		b, no := os.ReadFile(next)
+		if no == nil && (err != nil || string(b) != "0\n") {
+			t.Errorf("检查没过，后面的步骤还是跑了：%s %s", b, out)
+		}
+		return no == nil
 	}
 	for _, event := range []string{"schedule", "workflow_dispatch"} {
-		if err := try(map[string]string{"GITHUB_EVENT_NAME": event}); err != nil {
-			t.Errorf("%s 应该放行：%v", event, err)
+		if !try(map[string]string{"GITHUB_EVENT_NAME": event}) {
+			t.Errorf("%s 应该放行", event)
 		}
 	}
 	for name, change := range map[string]map[string]string{
@@ -47,9 +60,12 @@ func TestRunnerAllows(t *testing.T) { // 2-K8
 		"复制出去的仓库":    {"GITHUB_REPOSITORY": "someone/yaihub", "GITHUB_WORKFLOW_REF": "someone/yaihub/.github/workflows/nightly.yml@refs/heads/main"},
 		"什么都没有":      {"GITHUB_REPOSITORY": "", "GITHUB_REF": "", "GITHUB_EVENT_NAME": "", "GITHUB_WORKFLOW_REF": ""},
 	} {
-		if try(change) == nil {
+		if try(change) {
 			t.Errorf("%s 不该放行", name)
 		}
+	}
+	if b, _ := os.ReadFile(log); strings.Count(string(b), "不放行") != 10 {
+		t.Errorf("要留下记录：%s", b)
 	}
 }
 
