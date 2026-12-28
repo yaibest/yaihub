@@ -3,7 +3,7 @@
 # 安装或升级控制节点。重复运行是安全的：已有的 .env 和数据都保留。
 #   ./install.sh --address 10.0.0.1 [--dir /var/lib/yaihub-control] [--port 8080] [--gateway-port 8000] [--cert 证书 --key 私钥]
 #                [--registry ghcr.nju.edu.cn]    从 ghcr.io 的镜像站拉平台自己的镜像
-#   ./install.sh --offline images/control.tar --address 10.0.0.1    离线安装：先导入安装包里的镜像
+#   ./install.sh --offline images/control.tar.gz --address 10.0.0.1    离线安装：先导入安装包里的镜像
 set -eu
 cd "$(dirname "$0")"
 address="" dir="" cert="" key="" offline="" registry="" port=8080 gwport=8000

@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION
 TEST_DB_PORT ?= 25439
 export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres
 
-.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit monitoring check-launch test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha soak-images soak
+.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit monitoring check-launch test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha offline soak-images soak
 
 all: build
 
@@ -95,6 +95,10 @@ faults:
 ## 控制面高可用：两个控制面加数据库主备，演练切换
 ha:
 	YAIHUB_E2E_HA=1 go test -tags e2e -count=1 -timeout 20m -run 'TestHA' -v ./test/e2e
+
+## 离线安装：没有外网的机器里，用安装包装好、部署、调用、卸载（先 make images）
+offline:
+	./test/e2e/offline.sh
 
 ## 长稳测试用的镜像和测试程序（先 make images）。程序会报告自己的内存、句柄和协程数，正式镜像没有这个功能
 soak-images:

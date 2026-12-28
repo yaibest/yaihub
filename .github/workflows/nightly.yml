@@ -13,7 +13,7 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: pnpm/action-setup@v4
         with: { package_json_file: web/console/package.json }
-      - run: make images faults ha
+      - run: make images faults ha offline
   vulnerabilities:
     runs-on: ubuntu-latest
     steps:
@@ -25,3 +25,31 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - run: mkdir -p web/console/dist && touch web/console/dist/.gitkeep # 扫描不需要控制台，但编译时要有这个目录
       - run: ./tools/scan.sh
+  package: # 真机上测的就是今天的主干：打成离线安装包，和发布的一样
+    if: vars.SMOKE_RUNNER == 'on'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: web/console/package.json }
+      - run: make release-images IMAGE_TAG=nightly
+      - run: |
+          mkdir out
+          deploy/offline/build.sh --version nightly --arch amd64 --out out
+          CGO_ENABLED=0 go test -c -tags smoke -o out/smoke.test ./test/smoke
+      - uses: actions/upload-artifact@v7
+        with: { name: smoke, path: out, retention-days: 2, compression-level: 0, if-no-files-found: error }
+  smoke: # 真机。怎么装这个运行器、为什么外部提交的代码到不了它，见 docs/dev/nightly.md
+    needs: package
+    runs-on: [self-hosted, yaihub-smoke]
+    timeout-minutes: 240
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: smoke, path: smoke }
+      - run: chmod +x smoke/smoke.test && ./smoke/smoke.test -test.v -test.timeout 230m
+        env: { YAIHUB_SMOKE_PACKAGE: "${{ github.workspace }}/smoke/yaihub-offline-nightly-amd64.tar" }
+      - if: always()
+        run: rm -rf smoke
