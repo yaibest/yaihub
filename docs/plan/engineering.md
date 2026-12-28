@@ -22,6 +22,9 @@ yaihub/
   catalog/
     engines/             # 内置引擎版本
     diagnosis/           # 失败诊断规则
+    recipes/             # 模型配方
+    benchmarks/          # 压测工具
+    RELEASED             # 以上内容最后一次改动的时间，由 make generate 更新
   web/console/           # 控制台
   deploy/
     compose/             # 控制节点的 docker compose

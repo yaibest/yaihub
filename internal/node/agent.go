@@ -68,8 +68,8 @@ type Agent struct {
 	models *models
 	fw     *firewall
 	host   *hostFS
-	rules  []catalog.Rule
-	self   string // 自己的容器标识
+	rules  atomic.Pointer[[]catalog.Rule] // 诊断规则：自带的，或清单里带来的
+	self   string                         // 自己的容器标识
 	image  string
 	// dataMounted 表示数据目录按相同路径从主机挂载进来。
 	dataMounted bool
@@ -121,10 +121,6 @@ func New(o Options) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	rules, err := catalog.BuiltinRules()
-	if err != nil {
-		return nil, err
-	}
 	bin, err := pluginPath(o.Plugin)
 	if err != nil {
 		return nil, err
@@ -133,10 +129,13 @@ func New(o Options) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Agent{opt: o, d: d, st: st, dk: dk, plug: plugin.NewRunner(bin), fw: &firewall{disable: o.NoFirewall}, rules: rules, self: selfID(),
+	a := &Agent{opt: o, d: d, st: st, dk: dk, plug: plugin.NewRunner(bin), fw: &firewall{disable: o.NoFirewall}, self: selfID(),
 		started: time.Now(), wakeCh: make(chan struct{}, 1), statusCh: make(chan struct{}, 1),
 		members: map[memberKey]*member{}, orphans: map[string]string{}, starting: map[string]memberKey{}, caching: map[string]bool{}, dockerOK: true, quit: func(error) {}}
 	a.beat.Store(time.Now().UnixNano())
+	if err := a.useRules(nil); err != nil {
+		return nil, err
+	}
 	h := &helpers{python: o.HelperPython, dir: o.HelperDir, proxy: px, xetCache: filepath.Join(d.models(), helperHome), caFile: a.ca, maxMemory: helperMemory}
 	if err := os.MkdirAll(h.xetCache, 0o700); err != nil {
 		return nil, err
@@ -276,6 +275,38 @@ func (a *Agent) useManifest(m *pb.Manifest) {
 	a.manifest, a.settings, a.caFile = m, s, ca
 	a.mu.Unlock()
 	a.models.configure(m, s)
+	if err := a.useRules(m); err != nil { // 控制面比节点代理新时可能读不懂
+		slog.Warn("清单里的诊断规则读不懂，用自带的", "err", err)
+	}
+}
+
+// useRules 换成清单里带来的诊断规则。没有带，或不比自带的新，就用自带的。
+func (a *Agent) useRules(m *pb.Manifest) error {
+	built, err := catalog.Released()
+	if err != nil {
+		return err
+	}
+	rules, err := catalog.Builtin().Rules()
+	if err != nil {
+		return err
+	}
+	var bad error
+	if len(m.GetDiagnosis()) > 0 && m.GetDiagnosisReleased() >= built.Unix() {
+		var fresh []catalog.Rule
+		for _, text := range m.Diagnosis {
+			rs, err := catalog.ParseRules([]byte(text))
+			if err != nil {
+				bad = err
+				break
+			}
+			fresh = append(fresh, rs...)
+		}
+		if bad == nil {
+			rules = fresh
+		}
+	}
+	a.rules.Store(&rules)
+	return bad
 }
 
 // acceptManifest 处理控制面下发的清单。

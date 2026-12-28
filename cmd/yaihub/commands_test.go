@@ -4,6 +4,9 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	catalogdata "github.com/yaibest/yaihub/catalog"
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/recipes"
 	"github.com/yaibest/yaihub/internal/testdb"
 	"github.com/yaibest/yaihub/test/simnode"
 )
@@ -299,6 +304,127 @@ func eventually(t *testing.T, ok func() bool, what string) {
 		time.Sleep(150 * time.Millisecond)
 	}
 	t.Fatalf("等不到：%s", what)
+}
+
+// 目录：一处打包签名，另一处用文件或远程地址更新。
+func TestCatalogCommands(t *testing.T) { // 2-J1
+	testCluster(t)
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	if err := os.CopyFS(at("catalog"), os.DirFS("../../catalog")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(at("catalog/recipes/image.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at("catalog/recipes/image.yaml"), []byte(strings.Replace(string(b), "title: FLUX.2-klein", "title: 新名字", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pack := func(args ...string) (string, error) {
+		return cli(t, "", append([]string{"catalog", "pack", "--key", at("k"), "-o", at("c.json")}, args...)...)
+	}
+	if _, err := pack(); err == nil {
+		t.Fatal("没有私钥应当报错")
+	}
+	if _, err := pack("--new-key", "--dir", at("catalog")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pack("--new-key"); err == nil {
+		t.Fatal("不能盖掉已有的私钥")
+	}
+
+	// 平台只信任填进设置的公钥。
+	if _, err := cli(t, "", "catalog", "import", at("c.json"), "--yes"); err == nil {
+		t.Fatal("没有填公钥应当报错")
+	}
+	seed, err := os.ReadFile(at("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(seed)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(raw).Public().(ed25519.PublicKey))
+	src := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer src.Close()
+	set := func(url string) {
+		t.Helper()
+		s, err := loadSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var g api.GlobalSettings
+		if err := s.call(t.Context(), "GET", "/settings", nil, &g); err != nil {
+			t.Fatal(err)
+		}
+		g.CatalogPublicKey, g.CatalogUrl = pub, url
+		if err := s.call(t.Context(), "PUT", "/settings", g, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("")
+	if out, err := cli(t, "n\n", "catalog", "import", at("c.json")); err == nil || !strings.Contains(out, "模型配方：新增 新名字；去掉 FLUX.2-klein") {
+		t.Fatalf("没有确认：%v\n%s", err, out)
+	}
+	if out := must(t, "", "catalog", "status"); strings.Contains(out, "更新来的") {
+		t.Fatalf("没有确认就生效了：\n%s", out)
+	}
+	if out := must(t, "y\n", "catalog", "import", at("c.json")); !strings.Contains(out, "已更新") {
+		t.Fatal(out)
+	}
+	if out := must(t, "", "catalog", "status"); !strings.Contains(out, "更新来的") {
+		t.Fatalf("没有生效：\n%s", out)
+	}
+
+	// 远程目录：同样的内容没有新东西；改过以后能更新。
+	set(src.URL + "/c.json")
+	if out := must(t, "", "catalog", "refresh"); !strings.Contains(out, "没有新内容") {
+		t.Fatal(out)
+	}
+	time.Sleep(time.Second) // 发布时间精确到秒
+	if err := os.WriteFile(at("catalog/recipes/image.yaml"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at("catalog/diagnosis/more.yaml"), []byte("kind: DiagnosisRules\nrules:\n  - { code: x, title: 新规则, advice: 看日志, sources: [container], patterns: [boom] }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pack("--dir", at("catalog")); err != nil {
+		t.Fatal(err)
+	}
+	if out := must(t, "", "catalog", "refresh", "--yes"); !strings.Contains(out, "诊断规则：新增 新规则") || !strings.Contains(out, "已更新") {
+		t.Fatal(out)
+	}
+
+	// 官方配方：在能上网的机器上取，拿到这边导入。
+	up, err := recipes.ReadBundle(catalogdata.Upstream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw, _ := json.Marshal(map[string]any{"hardware_profiles": up.Hardware})
+	var list []map[string]any
+	for _, e := range up.Recipes[:2] {
+		list = append(list, map[string]any{"hf_id": e.ID, "json": "/" + e.ID + ".json"})
+	}
+	index, _ := json.Marshal(list)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/taxonomy.json":
+			_, _ = w.Write(hw)
+		case "/models.json":
+			_, _ = w.Write(index)
+		default:
+			w.WriteHeader(http.StatusNotModified)
+		}
+	}))
+	defer site.Close()
+	if out := must(t, "", "catalog", "download", "--from", site.URL, "-o", at("r.json.gz")); !strings.Contains(out, "2 份，其中新的或改过的 0 份") {
+		t.Fatal(out)
+	}
+	if out := must(t, "y\n", "catalog", "import", at("r.json.gz")); !strings.Contains(out, "现在有 2 份") {
+		t.Fatal(out)
+	}
 }
 
 // TestCommandsAreTested 检查每个命令都在测试里执行过。新增命令时要一起加测试。

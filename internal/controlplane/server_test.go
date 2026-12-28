@@ -119,7 +119,9 @@ func (c *cluster) login(name, password string) *client {
 func (x *client) do(method, path string, body any) (int, []byte) {
 	x.t.Helper()
 	var rd io.Reader
-	if body != nil {
+	if raw, ok := body.([]byte); ok { // 原样上传的文件
+		rd = bytes.NewReader(raw)
+	} else if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}

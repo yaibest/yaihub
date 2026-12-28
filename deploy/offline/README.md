@@ -32,3 +32,19 @@ docker load -i images/engines.tar      # 引擎镜像；没有这个文件时，
 ```
 
 之后像联网时一样部署，模型来源选“本地导入”。
+
+## 4. 更新配方和目录
+
+新模型怎么启动，以引擎官方的配方为准。安装包里带了一份，想要新的时，在能上外网的机器上运行：
+
+```bash
+./yaihub catalog download              # 得到 vllm-recipes.json.gz
+```
+
+拿到内网后导入：
+
+```bash
+./yaihub catalog import vllm-recipes.json.gz
+```
+
+项目发布的目录 `catalog.json`（引擎版本、诊断规则等）也用这条命令导入，要先在“设置 → 平台 → 远程目录”里填签名公钥。

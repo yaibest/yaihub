@@ -10,6 +10,10 @@
 
 **包改成公开后，不能再改回私有。**
 
+4. 生成签目录用的私钥，在自己的机器上运行 `yaihub catalog pack --new-key --key catalog.key`。
+   - 把 `catalog.key` 的内容存进仓库的 Settings → Secrets → Actions，名字是 `CATALOG_KEY`。另外找安全的地方备份一份：丢了就要让所有平台换公钥。
+   - 把打印出来的公钥写进 [安装与运维](../guide/install.md#更新目录)。
+
 ## 每次发布
 
 1. 确认 `main` 上的 CI 全部通过。
@@ -23,6 +27,15 @@ git tag v0.1.0 && git push origin v0.1.0
 
 `v0.2.0-rc.1` 这样带短横线的是预发布，不更新 `latest`。
 
+## 只更新目录
+
+引擎出了新版本、加了配方或诊断规则，不用发版：
+
+1. 改 `catalog/` 下的文件，运行 `make generate`，照常合并。
+2. 在 GitHub 的 Actions 里手动运行 `catalog`。它把 `main` 上的目录签名后，放到名为 `catalog` 的 Release 里，地址不变。
+
+用了旧平台不认识的字段时，旧平台会拒绝整份目录，提示先升级。
+
 ## 发布物
 
 | 内容 | 位置 |
@@ -30,5 +43,6 @@ git tag v0.1.0 && git push origin v0.1.0
 | 控制面和网关 | `ghcr.io/yaibest/yaihub-server:<版本>` |
 | 节点代理 | `ghcr.io/yaibest/yaihub-node:<版本>` |
 | 命令行程序、compose 文件、校验值 | GitHub Release 的附件 |
+| 签名过的目录 | `https://github.com/yaibest/yaihub/releases/download/catalog/catalog.json` |
 
 假引擎和带假设备插件的节点镜像只在本机构建，不发布。离线安装包体积大，按 [离线安装](../guide/install.md) 自己生成。

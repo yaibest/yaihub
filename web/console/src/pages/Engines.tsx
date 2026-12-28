@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Plus, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../api/client.ts'
 import { useDeployments, useEngines, useEngineVersions, useSettings } from '../api/hooks.ts'
+import { useQuery } from '../api/query.ts'
 import type { Engine, EngineVersion, Schemas } from '../api/types.ts'
 import { readYamlField, setYamlFields, yamlError } from '../lib/engineYaml.ts'
 import { go, href } from '../lib/router.ts'
 import { Btn, Code, Empty, Load, Note, PageHead, Panel } from '../ui/basic.tsx'
 import { Field, Input, Textarea } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
-import { BAD } from '../ui/status.tsx'
+import { BAD, WARN } from '../ui/status.tsx'
 
 export function EnginesPage({ engine, version }: { engine?: string; version?: string }) {
   const engines = useEngines()
   const settings = useSettings().data
+  const { data: catalog } = useQuery('catalog', () => api('get', '/catalog'), 0)
   const [refreshing, setRefreshing] = useState(false)
   return (
     <>
       <PageHead title="引擎" sub="引擎版本只是一份配置：镜像加启动方式。引擎发新版时新增一个版本即可，平台不需要升级。">
-        <Btn icon={RefreshCw} need="engine.write" disabled={!settings?.catalogUrl} title={settings?.catalogUrl ? undefined : '远程目录默认关闭，可以在“设置”里填写地址和公钥'} onClick={() => setRefreshing(true)}>从目录刷新</Btn>
+        <Btn icon={RefreshCw} need="settings.write" onClick={() => setRefreshing(true)}>更新目录</Btn>
       </PageHead>
+      {catalog && catalog.changes.length > 0 && (
+        <Note>远程目录里有 {catalog.changes.length} 处新内容，看过以后再决定要不要更新。<Btn small need="settings.write" onClick={() => setRefreshing(true)}>查看</Btn></Note>
+      )}
+      {catalog?.problem && <Note status={WARN}>最近一次检查远程目录没有成功：{catalog.problem}</Note>}
       <Load query={engines}>
         {(list) => {
           const current = list.find((e) => e.name === engine) ?? list[0]
@@ -38,7 +44,7 @@ export function EnginesPage({ engine, version }: { engine?: string; version?: st
           )
         }}
       </Load>
-      {refreshing && <RefreshDialog onClose={() => setRefreshing(false)} />}
+      {refreshing && <RefreshDialog url={settings?.catalogUrl} ready={Boolean(settings?.catalogPublicKey)} onClose={() => setRefreshing(false)} />}
     </>
   )
 }
@@ -134,19 +140,32 @@ export function VersionEditor({ engine, from, create, onClose }: { engine: Engin
   )
 }
 
-function RefreshDialog({ onClose }: { onClose: () => void }) {
-  const [result, setResult] = useState<Schemas['CatalogRefreshResult']>()
+/** 更新引擎版本、模型配方、诊断规则和压测工具：从远程目录，或选一个文件。 */
+function RefreshDialog({ url, ready, onClose }: { url?: string; ready: boolean; onClose: () => void }) {
+  const [found, setFound] = useState<{ result: Schemas['CatalogRefreshResult']; catalog?: string }>()
+  const picker = useRef<HTMLInputElement>(null)
+  const check = (catalog?: string) => act(async () => {
+    setFound(undefined)
+    setFound({ catalog, result: await api('post', '/engines/refresh', { body: { catalog } }) })
+  })
+  const apply = async () => {
+    if (found && (await act(() => api('post', '/engines/refresh', { body: { catalog: found.catalog, confirm: found.result.digest } }), '目录已更新'))) onClose()
+  }
+  const changes = found?.result.changes ?? []
   return (
-    <Modal title="从目录刷新" onClose={onClose}>
-      <p className="hint">先下载并核对签名，列出变化；确认后才生效。</p>
+    <Modal title="更新目录" onClose={onClose}>
+      <p className="hint">引擎版本、模型配方、诊断规则和压测工具一起更新。先核对签名，列出变化，确认后才生效；已有的部署不受影响，也不会自动下载镜像。</p>
+      {!ready && <Note status={WARN}>还没有填签名公钥，没法核对目录是谁发布的。请先到<a href={href('settings', 'platform')} onClick={onClose}>系统设置</a>里填写。</Note>}
       <div className="inset">
-        {!result ? '还没有检查' : result.changes.length ? result.changes.map((c) => <div key={c}>{c}</div>) : '没有变化，已经是最新的。'}
+        {!found ? '还没有检查' : changes.length ? changes.map((c) => <div key={c}>{c}</div>) : '没有新内容。'}
       </div>
+      <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="目录文件" onChange={async (e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) await check(await file.text()) }} />
       <ModalFoot>
         <Btn kind="ghost" onClick={onClose}>关闭</Btn>
-        {result && result.changes.length > 0 && !result.applied
-          ? <Btn kind="primary" need="engine.write" onClick={async () => { if (await act(() => api('post', '/engines/refresh', { body: { confirm: result.digest } }), '引擎目录已更新')) onClose() }}>确认生效</Btn>
-          : <Btn kind="primary" need="engine.write" onClick={() => act(async () => setResult(await api('post', '/engines/refresh', { body: {} })))}>检查更新</Btn>}
+        <Btn need="settings.write" disabled={!ready} onClick={() => picker.current?.click()}>选择文件</Btn>
+        {changes.length > 0
+          ? <Btn kind="primary" need="settings.write" onClick={apply}>确认生效</Btn>
+          : <Btn kind="primary" need="settings.write" disabled={!ready || !url} title={url ? undefined : '没有填远程目录的地址；没有外网时可以选择文件'} onClick={() => check()}>检查更新</Btn>}
       </ModalFoot>
     </Modal>
   )

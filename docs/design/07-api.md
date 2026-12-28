@@ -41,7 +41,8 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 设备 | `/nodes/{name}/devices` | 列表、指标、健康状态、标记为故障或恢复 |
 | 模型 | `/models` | 模型版本列表、缓存分布、下载任务、预热、固定、导入、删除 |
 | 引擎 | `/engines` | 列表 |
-| 引擎版本 | `/engines/{engine}/versions` | 增删改查，可从目录刷新 |
+| 引擎版本 | `/engines/{engine}/versions` | 增删改查 |
+| 目录 | `/catalog`、`/engines/refresh` | 看是哪天的、有没有新内容；更新分两步：先返回改动和摘要，带上摘要再请求一次才生效。见 [更新目录](03-engines.md#更新目录) |
 | 部署 | `/deployments` | 增删改查、扩缩、回滚 |
 | 修订 | `/deployments/{name}/revisions` | 列表、对比 |
 | 副本 | `/deployments/{name}/replicas` | 列表（含成员）、重启、日志（WebSocket）、诊断 |
@@ -59,6 +60,7 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 自动调优 | `/tunings` | 先看计划（`dryRun`）、开始、停止、把一组参数用上（第 2 阶段） |
 | 容量 | `/deployments/{name}/capacity`、`/capacity-profiles` | 余量、扩容建议、容量档案（第 2 阶段） |
 | 模型配方 | `/recipes` | 按模型推荐的启动参数，只用来预填（第 2 阶段）。解析器的名字只对照过引擎源码 |
+| 官方配方 | `/recipes/upstream` | 有多少份、什么时候更新的；`/refresh` 马上更新，`/import` 用文件整份换掉 |
 | 事件 | `/events` | 按对象和时间查询，支持订阅 |
 | 用量 | `/usage` | 按密钥、服务、时间汇总与导出 |
 
@@ -171,6 +173,7 @@ yaihub deploy copy 旧名 新名           # 复制一个部署的配置
 yaihub deploy import -f run.sh        # 把 docker run、vllm serve 换成部署的 YAML
 yaihub preset ls                      # 列出预设；用 apply 提交 kind: Preset 来新建
 yaihub tune run qwen4-35b-a3b         # 自动调优：用临时部署依次试几组参数
+yaihub catalog refresh                # 从远程目录更新引擎版本、配方、诊断规则、压测工具；没有外网时用 catalog import <文件>
 yaihub deploy ls
 yaihub deploy logs qwen4-35b-a3b -f   # 跟随全部副本的日志
 yaihub deploy rollback qwen4-35b-a3b --to 3

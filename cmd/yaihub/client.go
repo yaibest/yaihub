@@ -88,7 +88,10 @@ func (e *apiErr) Error() string { return e.body.Message }
 
 func (s *session) call(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
-	if in != nil {
+	raw, isRaw := in.([]byte) // 原样上传的文件
+	if isRaw {
+		body = bytes.NewReader(raw)
+	} else if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
@@ -99,7 +102,9 @@ func (s *session) call(ctx context.Context, method, path string, in, out any) er
 	if err != nil {
 		return err
 	}
-	if in != nil {
+	if isRaw {
+		req.Header.Set("Content-Type", "application/octet-stream")
+	} else if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if s.Token != "" {

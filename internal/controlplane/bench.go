@@ -37,7 +37,6 @@ const (
 
 // benchManager 管理正在进行的压测，只在主实例上有内容。
 type benchManager struct {
-	tools    []bench.Tool
 	headroom atomic.Pointer[map[string]*float64]
 
 	mu   sync.Mutex
@@ -301,7 +300,7 @@ func (s *Server) createBenchmark(ctx context.Context, in api.BenchmarkInput) (ap
 			return none, err
 		}
 	}
-	tool, err := bench.ToolFor(s.bench.tools, kind)
+	tool, err := bench.ToolFor(s.catalog.Load().tools, kind)
 	if err != nil {
 		return none, invalid("%v", err)
 	}

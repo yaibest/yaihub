@@ -3,17 +3,20 @@
 package controlplane
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/recipes"
 )
 
 // recipeSite 是一个假的官方配方网站，内容来自安装包里的快照，另外能加几份。
@@ -226,5 +229,49 @@ func TestUpstreamRecipes(t *testing.T) { // 2-J2
 	g.RecipesUrl = "ftp://x"
 	if code, _ := a.do("PUT", "/settings", g); code != http.StatusBadRequest {
 		t.Errorf("地址不对时应拒绝：%d", code)
+	}
+}
+
+// 没有外网时用文件更新官方配方：只收新的，坏文件不动原来的。
+func TestImportUpstreamRecipes(t *testing.T) { // 2-J1
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.settings(func(g *api.GlobalSettings) { g.RecipesOff = true })
+	snap, err := bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(b *recipes.Bundle) (int, string) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := b.Write(&buf); err != nil {
+			t.Fatal(err)
+		}
+		code, out := c.admin.do("POST", "/recipes/upstream/import", buf.Bytes())
+		return code, string(out)
+	}
+	few := *snap.Bundle
+	few.Recipes = few.Recipes[:3]
+	few.Taken = snap.Taken.Add(-time.Hour)
+	if code, out := send(&few); code != http.StatusBadRequest || !strings.Contains(out, "旧") {
+		t.Fatalf("旧快照：%d %s", code, out)
+	}
+	if code, _ := c.admin.do("POST", "/recipes/upstream/import", []byte("hello")); code != http.StatusBadRequest {
+		t.Fatalf("不是快照：%d", code)
+	}
+	bad := few
+	bad.Taken = snap.Taken.Add(time.Hour)
+	bad.Recipes = append(slices.Clone(few.Recipes), recipes.Entry{ID: "a/b", Data: json.RawMessage(`[]`)})
+	if code, out := send(&bad); code != http.StatusBadRequest || !strings.Contains(out, "a/b") {
+		t.Fatalf("有一份读不懂：%d %s", code, out)
+	}
+	few.Taken = snap.Taken.Add(time.Hour)
+	if code, out := send(&few); code != http.StatusOK {
+		t.Fatalf("%d %s", code, out)
+	}
+	var u api.UpstreamRecipes
+	c.admin.ok("GET", "/recipes/upstream", nil, &u)
+	if u.Snapshot || u.Count != 3 || !u.UpdatedAt.Equal(few.Taken) || u.Problem != "" {
+		t.Fatalf("%+v", u)
 	}
 }

@@ -35,7 +35,7 @@ export function LaunchPanel({ result: r, changes, stale, onFeature, onImage }: {
           <Note status={r.image.state === 'special' && r.image.used ? undefined : WARN}>{r.image.text}</Note>
           <div className="row tight mt-2">
             <Btn small onClick={() => onImage(!r.image?.used)}>{r.image.used ? `改用引擎版本 ${r.engineVersion}` : '用官方的镜像'}</Btn>
-            {r.image.state === 'old' && !r.image.used && catalog && <LinkBtn small to={href('engines')}>更新引擎目录</LinkBtn>}
+            {r.image.state === 'old' && !r.image.used && catalog && <LinkBtn small to={href('engines')}>更新目录</LinkBtn>}
           </div>
         </>
       )}

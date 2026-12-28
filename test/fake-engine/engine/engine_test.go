@@ -81,7 +81,7 @@ func vars(m map[string]string) func(string) string { return func(k string) strin
 
 func rules(t *testing.T) []catalog.Rule {
 	t.Helper()
-	rs, err := catalog.BuiltinRules()
+	rs, err := catalog.Builtin().Rules()
 	if err != nil {
 		t.Fatal(err)
 	}

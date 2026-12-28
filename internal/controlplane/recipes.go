@@ -11,10 +11,11 @@ import (
 	"github.com/yaibest/yaihub/internal/recipes"
 )
 
-// ListRecipes 列出内置的模型配方。
+// ListRecipes 列出目录里的模型配方。
 func (s *Server) ListRecipes(w http.ResponseWriter, _ *http.Request) {
-	out := make([]api.Recipe, 0, len(s.recipes))
-	for _, r := range s.recipes {
+	all := s.catalog.Load().recipes
+	out := make([]api.Recipe, 0, len(all))
+	for _, r := range all {
 		out = append(out, r.Recipe)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -25,7 +26,7 @@ func (s *Server) builtinRecipe(h *api.ModelHints, ref api.ModelRef) *api.Recipe 
 	if h.Type != "" && h.Type != "chat" && h.Type != "image" {
 		return nil
 	}
-	return catalog.MatchRecipe(s.recipes, ref.Id, h.Architecture)
+	return catalog.MatchRecipe(s.catalog.Load().recipes, ref.Id, h.Architecture)
 }
 
 // recommend 给识别结果配上配方，只用来预填。这时还不知道用哪种卡，所以只带和模型有关的参数。

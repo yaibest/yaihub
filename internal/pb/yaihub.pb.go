@@ -1675,25 +1675,27 @@ func (*ControlMessage_Command) isControlMessage_Kind() {}
 
 // 本节点应该运行的完整清单。
 type Manifest struct {
-	state          protoimpl.MessageState  `protogen:"open.v1"`
-	Epoch          uint64                  `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`     // 集群纪元号，从备份恢复后改变
-	Version        int64                   `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"` // 同一纪元内递增
-	Members        []*DesiredMember        `protobuf:"bytes,4,rep,name=members,proto3" json:"members,omitempty"`
-	Models         []*ModelTask            `protobuf:"bytes,5,rep,name=models,proto3" json:"models,omitempty"`
-	PinnedModels   []string                `protobuf:"bytes,6,rep,name=pinned_models,json=pinnedModels,proto3" json:"pinned_models,omitempty"`
-	StandbyModels  []string                `protobuf:"bytes,7,rep,name=standby_models,json=standbyModels,proto3" json:"standby_models,omitempty"`
-	KeepImages     []string                `protobuf:"bytes,8,rep,name=keep_images,json=keepImages,proto3" json:"keep_images,omitempty"`
-	SettingsJson   []byte                  `protobuf:"bytes,9,opt,name=settings_json,json=settingsJson,proto3" json:"settings_json,omitempty"`                                              // 本节点生效的 EnvSettings
-	Maintenance    bool                    `protobuf:"varint,10,opt,name=maintenance,proto3" json:"maintenance,omitempty"`                                                                  // 暂停调和
-	AllowedSources []string                `protobuf:"bytes,11,rep,name=allowed_sources,json=allowedSources,proto3" json:"allowed_sources,omitempty"`                                       // 允许访问副本端口的地址
-	Secrets        map[string]*SecretValue `protobuf:"bytes,12,rep,name=secrets,proto3" json:"secrets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // 只含本节点需要的凭据
-	FaultyDevices  []string                `protobuf:"bytes,13,rep,name=faulty_devices,json=faultyDevices,proto3" json:"faulty_devices,omitempty"`
-	DataAddress    string                  `protobuf:"bytes,15,opt,name=data_address,json=dataAddress,proto3" json:"data_address,omitempty"`    // 管理员指定的数据面地址；空表示由节点代理自己选
-	Servers        []string                `protobuf:"bytes,17,rep,name=servers,proto3" json:"servers,omitempty"`                               // 全部控制面实例的地址，当前连接断开后依次尝试
-	MetricsToken   string                  `protobuf:"bytes,14,opt,name=metrics_token,json=metricsToken,proto3" json:"metrics_token,omitempty"` // 抓取节点代理 /metrics 用的令牌，全集群相同
-	FastMetrics    bool                    `protobuf:"varint,20,opt,name=fast_metrics,json=fastMetrics,proto3" json:"fast_metrics,omitempty"`   // 压测期间每秒采集一次指标
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state             protoimpl.MessageState  `protogen:"open.v1"`
+	Epoch             uint64                  `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`     // 集群纪元号，从备份恢复后改变
+	Version           int64                   `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"` // 同一纪元内递增
+	Members           []*DesiredMember        `protobuf:"bytes,4,rep,name=members,proto3" json:"members,omitempty"`
+	Models            []*ModelTask            `protobuf:"bytes,5,rep,name=models,proto3" json:"models,omitempty"`
+	PinnedModels      []string                `protobuf:"bytes,6,rep,name=pinned_models,json=pinnedModels,proto3" json:"pinned_models,omitempty"`
+	StandbyModels     []string                `protobuf:"bytes,7,rep,name=standby_models,json=standbyModels,proto3" json:"standby_models,omitempty"`
+	KeepImages        []string                `protobuf:"bytes,8,rep,name=keep_images,json=keepImages,proto3" json:"keep_images,omitempty"`
+	SettingsJson      []byte                  `protobuf:"bytes,9,opt,name=settings_json,json=settingsJson,proto3" json:"settings_json,omitempty"`                                              // 本节点生效的 EnvSettings
+	Maintenance       bool                    `protobuf:"varint,10,opt,name=maintenance,proto3" json:"maintenance,omitempty"`                                                                  // 暂停调和
+	AllowedSources    []string                `protobuf:"bytes,11,rep,name=allowed_sources,json=allowedSources,proto3" json:"allowed_sources,omitempty"`                                       // 允许访问副本端口的地址
+	Secrets           map[string]*SecretValue `protobuf:"bytes,12,rep,name=secrets,proto3" json:"secrets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // 只含本节点需要的凭据
+	FaultyDevices     []string                `protobuf:"bytes,13,rep,name=faulty_devices,json=faultyDevices,proto3" json:"faulty_devices,omitempty"`
+	DataAddress       string                  `protobuf:"bytes,15,opt,name=data_address,json=dataAddress,proto3" json:"data_address,omitempty"`                    // 管理员指定的数据面地址；空表示由节点代理自己选
+	Servers           []string                `protobuf:"bytes,17,rep,name=servers,proto3" json:"servers,omitempty"`                                               // 全部控制面实例的地址，当前连接断开后依次尝试
+	MetricsToken      string                  `protobuf:"bytes,14,opt,name=metrics_token,json=metricsToken,proto3" json:"metrics_token,omitempty"`                 // 抓取节点代理 /metrics 用的令牌，全集群相同
+	FastMetrics       bool                    `protobuf:"varint,20,opt,name=fast_metrics,json=fastMetrics,proto3" json:"fast_metrics,omitempty"`                   // 压测期间每秒采集一次指标
+	DiagnosisReleased int64                   `protobuf:"varint,21,opt,name=diagnosis_released,json=diagnosisReleased,proto3" json:"diagnosis_released,omitempty"` // 下面的诊断规则是什么时候发布的（Unix 秒）；比节点代理自带的新才用
+	Diagnosis         []string                `protobuf:"bytes,22,rep,name=diagnosis,proto3" json:"diagnosis,omitempty"`                                           // 诊断规则的 YAML；空表示用自带的
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Manifest) Reset() {
@@ -1836,6 +1838,20 @@ func (x *Manifest) GetFastMetrics() bool {
 		return x.FastMetrics
 	}
 	return false
+}
+
+func (x *Manifest) GetDiagnosisReleased() int64 {
+	if x != nil {
+		return x.DiagnosisReleased
+	}
+	return 0
+}
+
+func (x *Manifest) GetDiagnosis() []string {
+	if x != nil {
+		return x.Diagnosis
+	}
+	return nil
 }
 
 type SecretValue struct {
@@ -4372,7 +4388,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\rfencing_token\x18\n" +
 	" \x01(\x04R\ffencingToken\x12\x14\n" +
 	"\x05epoch\x18\v \x01(\x04R\x05epochB\x06\n" +
-	"\x04kind\"\xbb\x05\n" +
+	"\x04kind\"\x88\x06\n" +
 	"\bManifest\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x122\n" +
@@ -4391,7 +4407,9 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\fdata_address\x18\x0f \x01(\tR\vdataAddress\x12\x18\n" +
 	"\aservers\x18\x11 \x03(\tR\aservers\x12#\n" +
 	"\rmetrics_token\x18\x0e \x01(\tR\fmetricsToken\x12!\n" +
-	"\ffast_metrics\x18\x14 \x01(\bR\vfastMetrics\x1aR\n" +
+	"\ffast_metrics\x18\x14 \x01(\bR\vfastMetrics\x12-\n" +
+	"\x12diagnosis_released\x18\x15 \x01(\x03R\x11diagnosisReleased\x12\x1c\n" +
+	"\tdiagnosis\x18\x16 \x03(\tR\tdiagnosis\x1aR\n" +
 	"\fSecretsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
 	"\x05value\x18\x02 \x01(\v2\x16.yaihub.v1.SecretValueR\x05value:\x028\x01J\x04\b\x03\x10\x04\"o\n" +

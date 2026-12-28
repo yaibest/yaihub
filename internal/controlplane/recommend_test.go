@@ -81,7 +81,7 @@ func TestFit(t *testing.T) { // 2-H5
 
 func estimate(t *testing.T, w *World, h api.ModelHints, preset string, engine string) api.Recommendation {
 	t.Helper()
-	all, err := catalog.Builtin()
+	all, err := catalog.Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}

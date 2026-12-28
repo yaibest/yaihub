@@ -138,9 +138,9 @@ export async function apiPage<P extends PathsWith<'get'>>(
   return { items, total: Number(res.headers.get('X-Total-Count') ?? (Array.isArray(items) ? items.length : 0)) }
 }
 
-/** 上传表单（音色的参考音频）；大小由服务端限制，所以给足时间。 */
-export async function upload<T>(path: string, form: FormData): Promise<T> {
-  const res = await send(buildUrl(path), { method: 'POST', body: form, signal: AbortSignal.timeout(5 * 60_000) })
+/** 上传表单（音色的参考音频）或一个文件；大小由服务端限制，所以给足时间。 */
+export async function upload<T>(path: string, body: FormData | ArrayBuffer): Promise<T> {
+  const res = await send(buildUrl(path), { method: 'POST', body, signal: AbortSignal.timeout(5 * 60_000) })
   const data = (await res.json()) as T
   mutationListeners.forEach((fn) => fn())
   return data

@@ -2,58 +2,30 @@
 
 package catalog
 
-import (
-	"fmt"
-	"io/fs"
+import api "github.com/yaibest/yaihub/internal/apiv1"
 
-	catalogdata "github.com/yaibest/yaihub/catalog"
-	api "github.com/yaibest/yaihub/internal/apiv1"
-)
-
-// BuiltinVersion 是一份内置引擎版本及其原文。
-type BuiltinVersion struct {
+// EngineFile 是目录里的一份引擎版本及其原文。
+type EngineFile struct {
 	Spec *api.EngineVersionSpec
 	YAML string
 }
 
-// Builtin 加载内置引擎版本。
-func Builtin() ([]BuiltinVersion, error) {
-	files, err := fs.Glob(catalogdata.FS, "engines/*.yaml")
-	if err != nil {
-		return nil, err
-	}
-	var out []BuiltinVersion
-	for _, f := range files {
-		b, err := catalogdata.FS.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		ev, err := ParseEngineVersion(b)
-		if err != nil {
-			return nil, fmt.Errorf("%s：%w", f, err)
-		}
-		out = append(out, BuiltinVersion{ev, string(b)})
-	}
-	return out, nil
+// Engines 读出目录里的引擎版本。
+func (f Files) Engines() (out []EngineFile, err error) {
+	err = f.Each(DirEngines, func(text string) error {
+		ev, err := ParseEngineVersion([]byte(text))
+		out = append(out, EngineFile{ev, text})
+		return err
+	})
+	return out, err
 }
 
-// BuiltinRules 加载内置诊断规则。
-func BuiltinRules() ([]Rule, error) {
-	files, err := fs.Glob(catalogdata.FS, "diagnosis/*.yaml")
-	if err != nil {
-		return nil, err
-	}
-	var out []Rule
-	for _, f := range files {
-		b, err := catalogdata.FS.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		rs, err := ParseRules(b)
-		if err != nil {
-			return nil, fmt.Errorf("%s：%w", f, err)
-		}
+// Rules 读出目录里的诊断规则。
+func (f Files) Rules() (out []Rule, err error) {
+	err = f.Each(DirDiagnosis, func(text string) error {
+		rs, err := ParseRules([]byte(text))
 		out = append(out, rs...)
-	}
-	return out, nil
+		return err
+	})
+	return out, err
 }

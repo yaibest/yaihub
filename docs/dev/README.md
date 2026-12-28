@@ -11,7 +11,7 @@ make tools      # 安装代码生成工具到 .bin
 make build      # 编译全部程序
 make test       # 单元测试和集成测试，会自动起一个测试用的 PostgreSQL
 make lint
-make generate   # 改了 api/openapi 或 api/proto 之后运行
+make generate   # 改了 api/openapi、api/proto 或 catalog 之后运行
 ```
 
 ## 整套环境

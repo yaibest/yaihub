@@ -173,6 +173,10 @@ func (s *Server) takeOver(ctx context.Context) (*leadership, error) {
 	if _, err := s.db.Exec(c, `UPDATE nodes SET busy='' WHERE busy<>''`); err != nil {
 		return nil, err
 	}
+	// 前任可能更新过目录。
+	if err := s.loadCatalog(c); err != nil {
+		return nil, err
+	}
 	s.epoch.Store(uint64(epoch)) //nolint:gosec // 纪元号由 NewEpoch 生成，不会是负数
 	s.settingsMu.Lock()
 	s.settings = settings

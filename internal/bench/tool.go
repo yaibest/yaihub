@@ -4,8 +4,8 @@ package bench
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io/fs"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -14,6 +14,7 @@ import (
 
 	catalogdata "github.com/yaibest/yaihub/catalog"
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/yamlx"
 )
 
@@ -43,28 +44,20 @@ type Tool struct {
 	TypeArgs    map[string][]string `json:"typeArgs"` // 某个类型专用的参数；有它就不用 synthetic
 }
 
-// Tools 加载内置的压测工具。
-func Tools() ([]Tool, error) {
-	files, err := fs.Glob(catalogdata.FS, "benchmarks/*.yaml")
-	if err != nil {
-		return nil, err
-	}
-	var out []Tool
-	for _, f := range files {
-		b, err := catalogdata.FS.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
+// Tools 读出目录里的压测工具。
+func Tools(files catalog.Files) (out []Tool, err error) {
+	err = files.Each(catalog.DirBenchmarks, func(text string) error {
 		var t Tool
-		if _, err := yamlx.Decode(b, &t); err != nil {
-			return nil, fmt.Errorf("%s：%w", f, err)
+		if _, err := yamlx.Decode([]byte(text), &t); err != nil {
+			return err
 		}
 		if t.Kind != "BenchmarkTool" || t.Name == "" || t.Image == "" || len(t.Types) == 0 || t.Result == "" || len(t.Concurrency) == 0 || len(t.Rate) == 0 {
-			return nil, fmt.Errorf("%s：缺少 kind、name、image、types、result、concurrency 或 rate", f)
+			return errors.New("缺少 kind、name、image、types、result、concurrency 或 rate")
 		}
 		out = append(out, t)
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 // ToolFor 选出能压这种模型的工具。

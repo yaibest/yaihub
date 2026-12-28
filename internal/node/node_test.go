@@ -394,11 +394,10 @@ func TestPullTrack(t *testing.T) {
 }
 
 func TestDiagnoseSharedCard(t *testing.T) {
-	rules, err := catalog.BuiltinRules()
-	if err != nil {
+	m := &member{a: &Agent{st: &store{}}}
+	if err := m.a.useRules(nil); err != nil {
 		t.Fatal(err)
 	}
-	m := &member{a: &Agent{rules: rules, st: &store{}}}
 	f := func() *failure {
 		return &failure{source: catalog.SourceContainer, lines: []string{"torch.OutOfMemoryError: CUDA out of memory"}}
 	}
@@ -408,6 +407,34 @@ func TestDiagnoseSharedCard(t *testing.T) {
 	m.spec.Resources.MemoryBudget = "8Gi"
 	if d := m.diagnose(f()); d.Suggestion.DevicesFactor != 0 || !strings.Contains(d.Advice, "调大显存预算（现在是 8Gi）") {
 		t.Errorf("共享卡的部署应建议调大预算：%s %+v", d.Advice, d.Suggestion)
+	}
+}
+
+// 清单里带来的诊断规则比自带的新才用；读不懂时退回自带的。
+func TestManifestRules(t *testing.T) { // 2-J1
+	built, err := catalog.Released()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{}
+	const mine = "kind: DiagnosisRules\nrules:\n  - code: mine\n    title: 我的规则\n    advice: 看日志\n    sources: [container]\n    patterns: ['boom']\n"
+	for name, c := range map[string]struct {
+		at    int64
+		rules []string
+		code  string
+		bad   bool
+	}{
+		"没有带":  {at: 0, code: "unknown"},
+		"带来的新": {at: built.Unix() + 1, rules: []string{mine}, code: "mine"},
+		"带来的旧": {at: built.Unix() - 1, rules: []string{mine}, code: "unknown"},
+		"读不懂":  {at: built.Unix() + 1, rules: []string{mine, "kind: DiagnosisRules\nnew: 1\n"}, code: "unknown", bad: true},
+	} {
+		if err := a.useRules(&pb.Manifest{DiagnosisReleased: c.at, Diagnosis: c.rules}); (err != nil) != c.bad {
+			t.Errorf("%s：%v", name, err)
+		}
+		if d := catalog.Diagnose(*a.rules.Load(), catalog.SourceContainer, "", []string{"boom"}); d.Code != c.code {
+			t.Errorf("%s：诊断成了 %s，应为 %s", name, d.Code, c.code)
+		}
 	}
 }
 

@@ -339,7 +339,7 @@ func (s *Server) fitAll(w *World, items []api.HubModel) {
 		m := &items[i]
 		m.Fit = hubFit(m, cards)
 		if m.Type == "" || m.Type == "chat" || m.Type == "image" {
-			if r := catalog.MatchRecipe(s.recipes, m.Id, ""); r != nil {
+			if r := catalog.MatchRecipe(s.catalog.Load().recipes, m.Id, ""); r != nil {
 				m.Recipe = r.Title
 			}
 		}

@@ -108,7 +108,9 @@ paths:
   /engines:
     get: { operationId: listEngines, tags: [engines], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Engine' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /engines/refresh:
-    post: { operationId: refreshEngines, tags: [engines], summary: 从签名过的远程目录刷新；默认关闭，确认后才生效, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CatalogRefresh' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/CatalogRefreshResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: refreshEngines, tags: [engines], summary: 从签名过的目录更新引擎版本、模型配方、诊断规则和压测工具；确认后才生效, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CatalogRefresh' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/CatalogRefreshResult' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /catalog:
+    get: { operationId: getCatalog, tags: [engines], summary: 目录现在是哪天的、远程目录里有没有新内容, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/CatalogStatus' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /engines/{engine}/versions:
     parameters: [{ $ref: '#/components/parameters/engineName' }]
     get: { operationId: listEngineVersions, tags: [engines], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/EngineVersion' } } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -222,6 +224,8 @@ paths:
     get: { operationId: getUpstreamRecipes, tags: [models], summary: 引擎官方配方的更新情况, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/UpstreamRecipes' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /recipes/upstream/refresh:
     post: { operationId: refreshUpstreamRecipes, tags: [models], summary: 立即更新官方配方；在后台进行，进度用 GET 查, responses: { '202': { description: 已经开始, content: { application/json: { schema: { $ref: '#/components/schemas/UpstreamRecipes' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /recipes/upstream/import:
+    post: { operationId: importUpstreamRecipes, tags: [models], summary: 导入官方配方的快照，用于没有外网的环境, requestBody: { required: true, content: { application/octet-stream: { schema: { type: string, format: binary } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/UpstreamRecipes' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /services:
     get: { operationId: listServices, tags: [services], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Service' } } } } }, default: { $ref: '#/components/responses/Error' } } }
     post: { operationId: createService, tags: [services], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Service' } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -813,8 +817,30 @@ components:
         input: { $ref: '#/components/schemas/DeploymentInput' }
         service: { type: string, description: 命令里写的对外模型名 }
         notes: { type: array, items: { type: string }, description: 没有带过来的，和需要确认的 }
-    CatalogRefresh: { type: object, properties: { confirm: { type: string, description: 上一次返回的摘要；带上它才会生效 } } }
-    CatalogRefreshResult: { type: object, required: [digest, changes, applied], properties: { digest: { type: string }, changes: { type: array, items: { type: string } }, applied: { type: boolean } } }
+    CatalogRefresh:
+      type: object
+      properties:
+        confirm: { type: string, description: 上一次返回的摘要；带上它才会生效 }
+        catalog: { type: string, description: 签名过的目录文件的原文，用于没有外网的环境；不填时从设置里的地址取 }
+    CatalogRefreshResult:
+      type: object
+      required: [digest, changes, applied]
+      properties:
+        digest: { type: string }
+        released: { type: string, format: date-time, description: 这份目录的发布时间 }
+        changes: { type: array, items: { type: string } }
+        applied: { type: boolean }
+    CatalogStatus:
+      type: object
+      required: [enabled, released, changes]
+      properties:
+        enabled: { type: boolean, description: 设置里填了远程目录的地址，每天检查一次 }
+        released: { type: string, format: date-time, description: 现在用的目录是什么时候发布的 }
+        updated: { type: boolean, description: 更新过；不填表示用的是安装包自带的 }
+        appliedAt: { type: string, format: date-time }
+        checkedAt: { type: string, format: date-time, description: 最近一次检查远程目录的时间 }
+        changes: { type: array, items: { type: string }, description: 最近一次检查时，远程目录里还没有生效的改动 }
+        problem: { type: string, description: 最近一次检查为什么失败 }
     Layout: { type: object, additionalProperties: false, properties: { tp: { type: integer }, pp: { type: integer }, dp: { type: integer }, ep: { type: boolean }, nodes: { type: integer, description: 固定拆到几台机器；不填时一台放不下才拆 } } }
     Resources:
       type: object
@@ -1040,8 +1066,8 @@ components:
         channels: { type: array, items: { $ref: '#/components/schemas/Channel' } }
         logSinks: { type: array, items: { $ref: '#/components/schemas/LogSink' } }
         identity: { $ref: '#/components/schemas/Identity' }
-        catalogUrl: { type: string, description: 远程引擎目录；空表示关闭 }
-        catalogPublicKey: { type: string, description: Ed25519 公钥，base64 }
+        catalogUrl: { type: string, description: 远程目录的地址；空表示关闭 }
+        catalogPublicKey: { type: string, description: 核对目录签名的 Ed25519 公钥，base64；只离线导入时也要填 }
         recipesOff: { type: boolean, description: 不联网更新引擎官方配方，只用现有的 }
         recipesUrl: { type: string, description: 引擎官方配方的镜像地址；空表示官网 }
     ChannelType: { type: string, enum: [webhook, wecom, dingtalk, feishu, email], x-enum-varnames: [ChannelWebhook, ChannelWecom, ChannelDingtalk, ChannelFeishu, ChannelEmail] }

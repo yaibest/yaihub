@@ -24,7 +24,6 @@ import (
 	"google.golang.org/grpc"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
-	"github.com/yaibest/yaihub/internal/bench"
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/objstore"
 	"github.com/yaibest/yaihub/internal/pb"
@@ -69,8 +68,7 @@ type Server struct {
 	db       *store.DB
 	ca       *pki.CA
 	box      *sealed.Box
-	rules    []catalog.Rule
-	recipes  []catalog.Recipe
+	catalog  atomic.Pointer[catalogSet]
 	presets  []api.Preset
 	hubPages hubCache
 	// 立即更新官方配方的信号，和是不是正在更新。
@@ -149,16 +147,10 @@ func (s *Server) init(ctx context.Context) (err error) {
 	if s.voices, err = objstore.Open(s.cfg.VoiceStore, filepath.Join(s.cfg.DataDir, "voices"), s.cfg.S3Keys); err != nil {
 		return fmt.Errorf("打开音色存储失败：%w", err)
 	}
-	if s.rules, err = catalog.BuiltinRules(); err != nil {
-		return err
-	}
-	if s.recipes, err = catalog.Recipes(); err != nil {
+	if err = s.loadCatalog(ctx); err != nil {
 		return err
 	}
 	if s.presets, err = catalog.Presets(); err != nil {
-		return err
-	}
-	if s.bench.tools, err = bench.Tools(); err != nil {
 		return err
 	}
 	if err = s.seedEngines(ctx); err != nil {
@@ -328,7 +320,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tc *tls.Config) err
 		BaseContext: func(net.Listener) context.Context { return ctx }, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug)}
 	var wg sync.WaitGroup
 	// 调和、清理、告警、指标都由主实例做。
-	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop}
+	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.catalogLoop}
 	wg.Go(func() { s.leaderLoop(ctx, jobs) })
 	wg.Go(func() { s.presenceLoop(ctx) })
 	go func() {

@@ -12,7 +12,7 @@ import (
 
 func builtin(t *testing.T, engine string) *api.EngineVersionSpec {
 	t.Helper()
-	all, err := Builtin()
+	all, err := Builtin().Engines()
 	if err != nil {
 		t.Fatal(err)
 	}
