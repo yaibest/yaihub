@@ -28,6 +28,19 @@ paths:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
     put: { operationId: updateUser, tags: [users], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }, default: { $ref: '#/components/responses/Error' } } }
     delete: { operationId: deleteUser, tags: [users], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /service-accounts:
+    get: { operationId: listServiceAccounts, tags: [users], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ServiceAccount' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: createServiceAccount, tags: [users], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceAccountInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceAccount' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /service-accounts/{name}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    put: { operationId: updateServiceAccount, tags: [users], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceAccountInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceAccount' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: deleteServiceAccount, tags: [users], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /service-accounts/{name}/tokens:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    post: { operationId: createServiceToken, tags: [users], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceTokenInput' } } } }, responses: { '201': { description: 明文只返回这一次, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceTokenCreated' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /service-accounts/{name}/tokens/{id}:
+    parameters: [{ $ref: '#/components/parameters/objectName' }, { $ref: '#/components/parameters/objectId' }]
+    delete: { operationId: deleteServiceToken, tags: [users], summary: 吊销令牌，马上失效, responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
   /projects:
     get: { operationId: listProjects, tags: [projects], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Project' } } } } }, default: { $ref: '#/components/responses/Error' } } }
     post: { operationId: createProject, tags: [projects], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInput' } } } }, responses: { '201': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -335,8 +348,13 @@ components:
     PasswordChange: { type: object, required: [oldPassword, newPassword], properties: { oldPassword: { type: string }, newPassword: { type: string } } }
     User: { type: object, required: [name, role], properties: { name: { type: string }, role: { $ref: '#/components/schemas/Role' }, source: { $ref: '#/components/schemas/UserSource' }, projects: { type: array, items: { type: string }, description: 所在的项目；管理员能看到全部项目，不必加入 }, disabled: { type: boolean }, mustChangePassword: { type: boolean }, createdAt: { type: string, format: date-time }, lastLoginAt: { type: string, format: date-time } } }
     Role: { type: string, enum: [admin, operator, viewer], x-enum-varnames: [RoleAdmin, RoleOperator, RoleViewer] }
-    UserSource: { type: string, enum: [local, oidc, ldap], x-enum-varnames: [UserLocal, UserOidc, UserLdap] }
+    UserSource: { type: string, enum: [local, oidc, ldap, service], x-enum-varnames: [UserLocal, UserOidc, UserLdap, UserService], description: service 是服务账号，只在 /me 里出现 }
     UserInput: { type: object, required: [name, role], properties: { name: { type: string }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string }, description: 由管理员指定的项目；不填时新用户加入 default，修改时保持不变 }, password: { type: string }, disabled: { type: boolean } } }
+    ServiceAccount: { type: object, required: [name, role, tokens, createdAt], properties: { name: { type: string }, description: { type: string }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string }, description: 能管哪些项目；allProjects 时为空 }, allProjects: { type: boolean, description: 能管全部项目，包括以后新建的 }, disabled: { type: boolean }, tokens: { type: array, items: { $ref: '#/components/schemas/ServiceToken' }, description: 包括过期不久的 }, createdAt: { type: string, format: date-time } } }
+    ServiceAccountInput: { type: object, additionalProperties: false, required: [name, role], description: projects 和 allProjects 必须写一样，没有默认值, properties: { name: { type: string }, description: { type: string }, role: { $ref: '#/components/schemas/Role' }, projects: { type: array, items: { type: string } }, allProjects: { type: boolean }, disabled: { type: boolean } } }
+    ServiceToken: { type: object, required: [id, createdAt, expiresAt], properties: { id: { type: string }, createdAt: { type: string, format: date-time }, expiresAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, description: 最近使用，精确到分钟 } } }
+    ServiceTokenInput: { type: object, additionalProperties: false, required: [days], properties: { days: { type: integer, description: 有效多少天，1–365 } } }
+    ServiceTokenCreated: { type: object, required: [id, token, expiresAt], properties: { id: { type: string }, token: { type: string }, expiresAt: { type: string, format: date-time } } }
     LoginMethods: { type: object, required: [ldap], properties: { oidc: { type: string, description: 单点登录按钮上的文字；空表示没有启用 }, ldap: { type: boolean, description: 用户名密码可以是 LDAP 账号 } } }
     OidcExchange: { type: object, required: [code], properties: { code: { type: string }, verifier: { type: string, description: 命令行登录时的随机数原文 } } }
     ProjectMember: { type: object, required: [user], properties: { user: { type: string }, role: { $ref: '#/components/schemas/Role' }, fromGroup: { type: boolean, description: 由用户组映射得到，登录时自动更新 } } }

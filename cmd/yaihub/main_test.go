@@ -16,9 +16,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/gateway"
 	"github.com/yaibest/yaihub/internal/testdb"
 	"github.com/yaibest/yaihub/test/simnode"
@@ -157,6 +159,7 @@ targets: [{ deployment: demo, weight: 100 }]
 	if out := must(t, "", "deploy", "logs", "demo"); !strings.Contains(out, "模拟日志") {
 		t.Fatalf("日志不对：%s", out)
 	}
+	t.Run("流水线", func(t *testing.T) { pipeline(t, yaml, addr, fp) })
 	must(t, "", "deploy", "scale", "demo", "2")
 	wait("2/2", "deploy", "ls")
 	must(t, "", "service", "split", "qwen", "demo=50")
@@ -223,6 +226,85 @@ func TestCommandLine(t *testing.T) {
 	yes := fs.Bool("yes", false, "")
 	if pos, err := parse(fs, []string{"a", "--yes", "--", "vllm", "--yes=no", "--", "-x"}, 1, -1); err != nil || !*yes || !slices.Equal(pos, []string{"a", "vllm", "--yes=no", "--", "-x"}) {
 		t.Fatalf("“--”后面应原样留着：%q %v", pos, err)
+	}
+}
+
+// pipeline 像发布流水线那样，没有登录，只靠环境变量反复 apply；中间连续换两次令牌，一次都不能失败。
+func pipeline(t *testing.T, yaml, addr, fp string) { // 2-K5
+	t.Helper()
+	admin, err := loadSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path string, in, out any) {
+		t.Helper()
+		if err := admin.call(t.Context(), method, path, in, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call("POST", "/service-accounts", api.ServiceAccountInput{Name: "ci", Role: api.RoleOperator, Projects: []string{"default"}}, nil)
+	t.Setenv("YAIHUB_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	if _, err := cli(t, "", "deploy", "ls"); err == nil || !strings.Contains(err.Error(), "YAIHUB_TOKEN") {
+		t.Fatalf("没有登录时应说明流水线怎么用：%v", err)
+	}
+	t.Setenv("YAIHUB_SERVER", "https://"+addr)
+	t.Setenv("YAIHUB_CA_SHA256", fp)
+	files := []string{filepath.Join(t.TempDir(), "a.yaml"), filepath.Join(t.TempDir(), "b.yaml")}
+	for i, w := range []string{"weight: 100", "weight: 60"} { // 轮流提交，每次都真的有改动
+		if err := os.WriteFile(files[i], []byte(strings.Replace(yaml, "weight: 100", w, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout := os.Stdout
+	defer func() { os.Stdout = stdout }()
+	if os.Stdout, err = os.OpenFile(os.DevNull, os.O_WRONLY, 0); err != nil { // 每次的差异不用看
+		t.Fatal(err)
+	}
+	var runs atomic.Int64
+	apply := func() {
+		if err := dispatch(t.Context(), []string{"apply", "--yes", "-f", files[runs.Load()%2]}); err != nil {
+			t.Errorf("第 %d 次 apply：%v", runs.Load()+1, err)
+		}
+		runs.Add(1)
+	}
+	var old string
+	stop, done := make(chan struct{}), make(chan struct{})
+	for i := range 3 { // 第一次是设置，后面两次是更换
+		var k api.ServiceTokenCreated
+		call("POST", "/service-accounts/ci/tokens", api.ServiceTokenInput{Days: 90}, &k)
+		t.Setenv("YAIHUB_TOKEN", k.Token)
+		if i == 0 {
+			go func() {
+				defer close(done)
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						apply()
+					}
+				}
+			}()
+		}
+		for n := runs.Load(); runs.Load() < n+3; time.Sleep(10 * time.Millisecond) { // 等用旧令牌的那一次结束，再用新的跑两次
+			if t.Failed() {
+				break
+			}
+		}
+		if old != "" {
+			call("DELETE", "/service-accounts/ci/tokens/"+old, nil, nil)
+		}
+		old = k.Id
+	}
+	for n := runs.Load(); runs.Load() < n+2 && !t.Failed(); time.Sleep(10 * time.Millisecond) {
+	}
+	close(stop)
+	<-done
+	t.Logf("apply %d 次，换了两次令牌", runs.Load())
+	var logs []api.AuditLog
+	call("GET", "/audit-logs?actor=ci", nil, &logs)
+	if len(logs) < 5 {
+		t.Errorf("审计日志里应当有服务账号的每一次修改：%d 条", len(logs))
 	}
 }
 

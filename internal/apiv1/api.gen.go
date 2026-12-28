@@ -1187,9 +1187,10 @@ func (e UpgradeNodeState) Valid() bool {
 
 // Defines values for UserSource.
 const (
-	UserLdap  UserSource = "ldap"
-	UserLocal UserSource = "local"
-	UserOidc  UserSource = "oidc"
+	UserLdap    UserSource = "ldap"
+	UserLocal   UserSource = "local"
+	UserOidc    UserSource = "oidc"
+	UserService UserSource = "service"
 )
 
 // Valid indicates whether the value is a known member of the UserSource enum.
@@ -1200,6 +1201,8 @@ func (e UserSource) Valid() bool {
 	case UserLocal:
 		return true
 	case UserOidc:
+		return true
+	case UserService:
 		return true
 	default:
 		return false
@@ -3598,6 +3601,33 @@ type Service struct {
 // ServiceState defines model for Service.State.
 type ServiceState string
 
+// ServiceAccount defines model for ServiceAccount.
+type ServiceAccount struct {
+	// AllProjects 能管全部项目，包括以后新建的
+	AllProjects bool      `json:"allProjects,omitempty,omitzero"`
+	CreatedAt   time.Time `json:"createdAt"`
+	Description string    `json:"description,omitempty,omitzero"`
+	Disabled    bool      `json:"disabled,omitempty,omitzero"`
+	Name        string    `json:"name"`
+
+	// Projects 能管哪些项目；allProjects 时为空
+	Projects []string `json:"projects,omitempty,omitzero"`
+	Role     Role     `json:"role"`
+
+	// Tokens 包括过期不久的
+	Tokens []ServiceToken `json:"tokens"`
+}
+
+// ServiceAccountInput projects 和 allProjects 必须写一样，没有默认值
+type ServiceAccountInput struct {
+	AllProjects bool     `json:"allProjects,omitempty,omitzero"`
+	Description string   `json:"description,omitempty,omitzero"`
+	Disabled    bool     `json:"disabled,omitempty,omitzero"`
+	Name        string   `json:"name"`
+	Projects    []string `json:"projects,omitempty,omitzero"`
+	Role        Role     `json:"role"`
+}
+
 // ServiceInput defines model for ServiceInput.
 type ServiceInput struct {
 	Name string `json:"name"`
@@ -3627,6 +3657,29 @@ type ServiceTarget struct {
 	Adapter    string `json:"adapter,omitempty,omitzero"`
 	Deployment string `json:"deployment"`
 	Weight     int    `json:"weight"`
+}
+
+// ServiceToken defines model for ServiceToken.
+type ServiceToken struct {
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Id        string    `json:"id"`
+
+	// LastUsedAt 最近使用，精确到分钟
+	LastUsedAt time.Time `json:"lastUsedAt,omitempty,omitzero"`
+}
+
+// ServiceTokenCreated defines model for ServiceTokenCreated.
+type ServiceTokenCreated struct {
+	ExpiresAt time.Time `json:"expiresAt"`
+	Id        string    `json:"id"`
+	Token     string    `json:"token"`
+}
+
+// ServiceTokenInput defines model for ServiceTokenInput.
+type ServiceTokenInput struct {
+	// Days 有效多少天，1–365
+	Days int `json:"days"`
 }
 
 // SettingTest defines model for SettingTest.
@@ -3826,9 +3879,11 @@ type User struct {
 	Name               string    `json:"name"`
 
 	// Projects 所在的项目；管理员能看到全部项目，不必加入
-	Projects []string   `json:"projects,omitempty,omitzero"`
-	Role     Role       `json:"role"`
-	Source   UserSource `json:"source,omitempty,omitzero"`
+	Projects []string `json:"projects,omitempty,omitzero"`
+	Role     Role     `json:"role"`
+
+	// Source service 是服务账号，只在 /me 里出现
+	Source UserSource `json:"source,omitempty,omitzero"`
 }
 
 // UserInput defines model for UserInput.
@@ -3842,7 +3897,7 @@ type UserInput struct {
 	Role     Role     `json:"role"`
 }
 
-// UserSource defines model for UserSource.
+// UserSource service 是服务账号，只在 /me 里出现
 type UserSource string
 
 // Voice defines model for Voice.
@@ -4185,6 +4240,15 @@ type MoveToProjectJSONRequestBody = ProjectMove
 // PutSecretJSONRequestBody defines body for PutSecret for application/json ContentType.
 type PutSecretJSONRequestBody = SecretInput
 
+// CreateServiceAccountJSONRequestBody defines body for CreateServiceAccount for application/json ContentType.
+type CreateServiceAccountJSONRequestBody = ServiceAccountInput
+
+// UpdateServiceAccountJSONRequestBody defines body for UpdateServiceAccount for application/json ContentType.
+type UpdateServiceAccountJSONRequestBody = ServiceAccountInput
+
+// CreateServiceTokenJSONRequestBody defines body for CreateServiceToken for application/json ContentType.
+type CreateServiceTokenJSONRequestBody = ServiceTokenInput
+
 // CreateServiceJSONRequestBody defines body for CreateService for application/json ContentType.
 type CreateServiceJSONRequestBody = ServiceInput
 
@@ -4484,6 +4548,24 @@ type ServerInterface interface {
 	// PutSecret 创建或轮换
 	// (PUT /secrets/{name})
 	PutSecret(w http.ResponseWriter, r *http.Request, name ObjectName)
+
+	// (GET /service-accounts)
+	ListServiceAccounts(w http.ResponseWriter, r *http.Request)
+
+	// (POST /service-accounts)
+	CreateServiceAccount(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /service-accounts/{name})
+	DeleteServiceAccount(w http.ResponseWriter, r *http.Request, name ObjectName)
+
+	// (PUT /service-accounts/{name})
+	UpdateServiceAccount(w http.ResponseWriter, r *http.Request, name ObjectName)
+
+	// (POST /service-accounts/{name}/tokens)
+	CreateServiceToken(w http.ResponseWriter, r *http.Request, name ObjectName)
+	// DeleteServiceToken 吊销令牌，马上失效
+	// (DELETE /service-accounts/{name}/tokens/{id})
+	DeleteServiceToken(w http.ResponseWriter, r *http.Request, name ObjectName, id ObjectId)
 
 	// (GET /services)
 	ListServices(w http.ResponseWriter, r *http.Request)
@@ -7086,6 +7168,147 @@ func (siw *ServerInterfaceWrapper) PutSecret(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ListServiceAccounts operation middleware
+func (siw *ServerInterfaceWrapper) ListServiceAccounts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListServiceAccounts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateServiceAccount operation middleware
+func (siw *ServerInterfaceWrapper) CreateServiceAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateServiceAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteServiceAccount operation middleware
+func (siw *ServerInterfaceWrapper) DeleteServiceAccount(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteServiceAccount(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateServiceAccount operation middleware
+func (siw *ServerInterfaceWrapper) UpdateServiceAccount(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateServiceAccount(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateServiceToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateServiceToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateServiceToken(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteServiceToken operation middleware
+func (siw *ServerInterfaceWrapper) DeleteServiceToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id ObjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteServiceToken(w, r, name, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListServices operation middleware
 func (siw *ServerInterfaceWrapper) ListServices(w http.ResponseWriter, r *http.Request) {
 
@@ -7828,6 +8051,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users", wrapper.CreateUser)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/users/{name}", wrapper.DeleteUser)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{name}", wrapper.UpdateUser)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/service-accounts", wrapper.ListServiceAccounts)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/service-accounts", wrapper.CreateServiceAccount)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/service-accounts/{name}", wrapper.DeleteServiceAccount)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/service-accounts/{name}", wrapper.UpdateServiceAccount)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/service-accounts/{name}/tokens", wrapper.CreateServiceToken)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/service-accounts/{name}/tokens/{id}", wrapper.DeleteServiceToken)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects", wrapper.ListProjects)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects", wrapper.CreateProject)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{name}", wrapper.DeleteProject)

@@ -170,6 +170,7 @@ const apiPrefix = "/api/v1"
 var permissions = map[string]api.Role{
 	"POST /login": "", "POST /logout": api.RoleViewer, "GET /me": api.RoleViewer, "POST /me/password": api.RoleViewer,
 	"GET /users": api.RoleAdmin, "POST /users": api.RoleAdmin, "PUT /users/{name}": api.RoleAdmin, "DELETE /users/{name}": api.RoleAdmin,
+	"GET /service-accounts": api.RoleAdmin, "POST /service-accounts": api.RoleAdmin, "PUT /service-accounts/{name}": api.RoleAdmin, "DELETE /service-accounts/{name}": api.RoleAdmin, "POST /service-accounts/{name}/tokens": api.RoleAdmin, "DELETE /service-accounts/{name}/tokens/{id}": api.RoleAdmin,
 	"GET /auth/methods": "", "GET /auth/oidc/login": "", "GET /auth/oidc/callback": "", "POST /auth/oidc/exchange": "",
 	"GET /projects": api.RoleViewer, "POST /projects": api.RoleAdmin, "GET /projects/{name}": api.RoleViewer, "PUT /projects/{name}": api.RoleAdmin, "DELETE /projects/{name}": api.RoleAdmin, "POST /projects/{name}/move": api.RoleAdmin,
 	"GET /pools": api.RoleViewer, "POST /pools": api.RoleAdmin, "GET /pools/{name}": api.RoleViewer, "PUT /pools/{name}": api.RoleAdmin, "DELETE /pools/{name}": api.RoleAdmin,
@@ -342,13 +343,51 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				writeError(sw, r, forbidden("需要“%s”角色，当前是“%s”", roleNames[need], roleNames[u.Role]))
 				return
 			}
+			if u.Source == api.UserService && op == "/playground/" { // 不然推理就绕过了密钥的限额和用量
+				writeError(sw, r, forbidden("体验页是给人用的。程序调用模型请用 API 密钥"))
+				return
+			}
 			if err := s.checkScope(r, op); err != nil {
 				writeError(sw, r, err)
 				return
 			}
+			if streams[op] {
+				var stop context.CancelFunc
+				r, stop = s.whileValid(r, u)
+				defer stop()
+			}
 		}
 		next.ServeHTTP(sw, r)
 	})
+}
+
+// streams 是可能开很久的接口。
+var streams = map[string]bool{"GET /events": true, "GET /deployments/{name}/logs": true, "/playground/": true}
+
+const defaultRecheck = 10 * time.Second
+
+// whileValid 让长连接在账号停用、令牌吊销或权限改变后断开。别的接口每次请求都会查，长连接只在打开时查过。
+func (s *Server) whileValid(r *http.Request, u *user) (*http.Request, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(r.Context())
+	token := bearer(r)
+	go func() {
+		t := time.NewTicker(s.cfg.Recheck)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				now, err := s.authenticate(ctx, token)
+				var denied *apiError // 数据库暂时连不上不算
+				if errors.As(err, &denied) || (err == nil && (now.Role != u.Role || !slices.Equal(now.Projects, u.Projects))) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return r.WithContext(ctx), cancel
 }
 
 // clientIP 是直接连接的对端地址；前面有反向代理时是代理的地址，不采信可伪造的请求头。

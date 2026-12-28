@@ -286,7 +286,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
     }
     if (root === 'playground') return playground(parts.slice(1).join('/'), req)
     const reading = method === 'GET' || path === '/deployments/preview' || path === '/deployments/recommend' || path === '/models/identify'
-    const adminOnly = ['users'].includes(root) || (!reading && ['secrets', 'settings', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
+    const adminOnly = ['users', 'service-accounts'].includes(root) || (!reading && ['secrets', 'settings', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
     const connectivity = root === 'nodes' && sub === 'actions'
     if (adminOnly) need('admin')
     else if (!reading && !connectivity) need('operator')
@@ -319,6 +319,34 @@ export function createMock(options: { delay?: number } = {}): Mock {
         const u = find(state.users, (x) => x.name === name, `用户 ${name}`)
         Object.assign(u, { role: input.role, disabled: input.disabled, projects: input.projects ?? u.projects, ...(input.password ? { password: input.password, mustChangePassword: true } : {}) })
         return json(visible(u))
+      }
+      case 'service-accounts': {
+        if (method === 'GET') return json(state.accounts)
+        if (sub === 'tokens') {
+          const a = find(state.accounts, (x) => x.name === name, `服务账号 ${name}`)
+          if (method === 'DELETE') {
+            a.tokens = a.tokens.filter((t) => t.id !== id)
+            return none()
+          }
+          const { days } = await body<{ days: number }>()
+          if (a.tokens.filter((t) => Date.parse(t.expiresAt) > Date.now()).length >= 2) throw new Fail(409, 'conflict', '已经有 2 个令牌在用。先吊销不用的那个，再建新的')
+          const t = { id: `st${++nextId}`, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + days * 86_400_000).toISOString() }
+          a.tokens.push(t)
+          return json({ id: t.id, token: 'ysa-5d1c9b0e4f7a2c8d6e3b1f0a9c8d7e6f', expiresAt: t.expiresAt }, 201)
+        }
+        if (method === 'DELETE') {
+          state.accounts = state.accounts.filter((x) => x.name !== name)
+          return none()
+        }
+        const input = await body<Omit<MockState['accounts'][number], 'tokens' | 'createdAt'>>()
+        if (method === 'POST') {
+          if ([...state.accounts, ...state.users].some((x) => x.name === input.name)) throw new Fail(409, 'conflict', `名字 ${input.name} 已被一个用户或服务账号占用`)
+          const a = { ...input, tokens: [], createdAt: new Date().toISOString() }
+          state.accounts.push(a)
+          return json(a, 201)
+        }
+        const a = find(state.accounts, (x) => x.name === name, `服务账号 ${name}`)
+        return json(Object.assign(a, { projects: undefined, allProjects: undefined, description: undefined }, input))
       }
       case 'audit-logs': {
         const rows = state.audit.filter((a) => a.actor.includes(q.get('actor') ?? '') && a.object.includes(q.get('object') ?? '') && a.time >= (q.get('since') ?? '') && a.time <= (q.get('until') ?? '9'))

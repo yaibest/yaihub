@@ -172,6 +172,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listServiceAccounts"];
+        put?: never;
+        post: operations["createServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateServiceAccount"];
+        post?: never;
+        delete: operations["deleteServiceAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{name}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createServiceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{name}/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+                id: components["parameters"]["objectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 吊销令牌，马上失效 */
+        delete: operations["deleteServiceToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -1456,8 +1528,11 @@ export interface components {
         };
         /** @enum {string} */
         Role: "admin" | "operator" | "viewer";
-        /** @enum {string} */
-        UserSource: "local" | "oidc" | "ldap";
+        /**
+         * @description service 是服务账号，只在 /me 里出现
+         * @enum {string}
+         */
+        UserSource: "local" | "oidc" | "ldap" | "service";
         UserInput: {
             name: string;
             role: components["schemas"]["Role"];
@@ -1465,6 +1540,51 @@ export interface components {
             projects?: string[];
             password?: string;
             disabled?: boolean;
+        };
+        ServiceAccount: {
+            name: string;
+            description?: string;
+            role: components["schemas"]["Role"];
+            /** @description 能管哪些项目；allProjects 时为空 */
+            projects?: string[];
+            /** @description 能管全部项目，包括以后新建的 */
+            allProjects?: boolean;
+            disabled?: boolean;
+            /** @description 包括过期不久的 */
+            tokens: components["schemas"]["ServiceToken"][];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description projects 和 allProjects 必须写一样，没有默认值 */
+        ServiceAccountInput: {
+            name: string;
+            description?: string;
+            role: components["schemas"]["Role"];
+            projects?: string[];
+            allProjects?: boolean;
+            disabled?: boolean;
+        };
+        ServiceToken: {
+            id: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description 最近使用，精确到分钟
+             */
+            lastUsedAt?: string;
+        };
+        ServiceTokenInput: {
+            /** @description 有效多少天，1–365 */
+            days: number;
+        };
+        ServiceTokenCreated: {
+            id: string;
+            token: string;
+            /** Format: date-time */
+            expiresAt: string;
         };
         LoginMethods: {
             /** @description 单点登录按钮上的文字；空表示没有启用 */
@@ -3968,6 +4088,149 @@ export interface operations {
             header?: never;
             path: {
                 name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listServiceAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAccountInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAccountInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createServiceToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceTokenInput"];
+            };
+        };
+        responses: {
+            /** @description 明文只返回这一次 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceTokenCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteServiceToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["objectName"];
+                id: components["parameters"]["objectId"];
             };
             cookie?: never;
         };

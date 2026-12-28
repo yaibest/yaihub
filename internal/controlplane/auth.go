@@ -41,10 +41,14 @@ type user struct {
 	Source   api.UserSource `db:"source"`
 	Subject  string         `db:"subject"`
 	Projects []string       `db:"projects"`
+
+	Description string `db:"description"` // 下面两项只有服务账号用
+	AllProjects bool   `db:"all_projects"`
 }
 
-// userQuery 读出用户和他所在的项目。
-const userQuery = `SELECT u.*, (SELECT coalesce(array_agg(DISTINCT m.project ORDER BY m.project), '{}') FROM project_members m WHERE m.user_name=u.name) AS projects FROM users u`
+// userQuery 读出用户和他所在的项目。能管全部项目的服务账号，每次都现查有哪些项目。
+const userQuery = `SELECT u.*, CASE WHEN u.all_projects THEN (SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM projects)
+	ELSE (SELECT coalesce(array_agg(DISTINCT m.project ORDER BY m.project), '{}') FROM project_members m WHERE m.user_name=u.name) END AS projects FROM users u`
 
 func (u *user) view() api.User {
 	return api.User{Name: u.Name, Role: u.Role, Source: u.Source, Projects: u.Projects, Disabled: u.Disabled, MustChangePassword: u.MustChange, CreatedAt: u.CreatedAt, LastLoginAt: deref(u.LastLogin)}
@@ -114,6 +118,9 @@ func (s *Server) authenticate(ctx context.Context, token string) (*user, error) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, store.Timeout)
 	defer cancel()
+	if strings.HasPrefix(token, serviceTokenPrefix) {
+		return s.authenticateService(ctx, token)
+	}
 	u, err := store.One[user](ctx, s.db, userQuery+` JOIN sessions s ON u.name=s.user_name WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.disabled`, wire.HashKey(token))
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errUnauthorized
@@ -237,7 +244,11 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		u := auditOf(r.Context()).user
 		auditOf(r.Context()).object = "user/" + u.Name
-		if u.Source != api.UserLocal {
+		switch u.Source {
+		case api.UserLocal:
+		case api.UserService:
+			return invalid("服务账号没有密码，只有令牌")
+		default:
 			return invalid("你用的是企业账号，请在企业身份系统里修改密码")
 		}
 		if bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(in.OldPassword)) != nil {
@@ -262,7 +273,7 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 // ListUsers 列出用户。
 func (s *Server) ListUsers(w http.ResponseWriter, r *http.Request) {
-	us, err := store.Many[user](r.Context(), s.db, userQuery+` ORDER BY u.name`)
+	us, err := store.Many[user](r.Context(), s.db, userQuery+` WHERE u.source<>'service' ORDER BY u.name`)
 	out := make([]api.User, len(us))
 	for i := range us {
 		out[i] = us[i].view()
@@ -300,7 +311,7 @@ func (s *Server) CreateUser(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			if tag.RowsAffected() == 0 {
-				return conflict("用户 %s 已存在", in.Name)
+				return conflict("名字 %s 已被一个用户或服务账号占用", in.Name)
 			}
 			return setProjects(r.Context(), tx, in.Name, in.Projects)
 		}); err != nil {
@@ -374,7 +385,7 @@ func (s *Server) UpdateUser(w http.ResponseWriter, r *http.Request, name string)
 			hash = h
 		}
 		err := s.locked(r.Context(), func(tx pgx.Tx) error {
-			old, err := store.One[user](r.Context(), tx, `SELECT * FROM users WHERE name=$1`, name)
+			old, err := store.One[user](r.Context(), tx, `SELECT * FROM users WHERE name=$1 AND source<>'service'`, name)
 			if err != nil {
 				return orNotFound(err, "用户", name)
 			}
@@ -411,7 +422,7 @@ func (s *Server) UpdateUser(w http.ResponseWriter, r *http.Request, name string)
 func (s *Server) DeleteUser(w http.ResponseWriter, r *http.Request, name string) {
 	auditOf(r.Context()).object = "user/" + name
 	noContent(w, r, s.locked(r.Context(), func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(), `DELETE FROM users WHERE name=$1`, name)
+		tag, err := tx.Exec(r.Context(), `DELETE FROM users WHERE name=$1 AND source<>'service'`, name)
 		if err != nil {
 			return err
 		}

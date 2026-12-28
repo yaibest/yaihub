@@ -57,6 +57,8 @@ type Config struct {
 	// ReconnectGrace 是控制面刚启动或刚恢复时，给还没重连上的节点多久。
 	ReconnectGrace time.Duration
 	Hub            *http.Client // 访问模型源
+	// Recheck 是事件、日志这类长连接开着的时候，多久重查一次账号。
+	Recheck time.Duration
 
 	// VoiceStore 是音色的存放位置，空表示数据目录；格式见 objstore.Open。
 	VoiceStore string
@@ -121,6 +123,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	if cfg.ReconnectGrace == 0 {
 		cfg.ReconnectGrace = defaultReconnectGrace
+	}
+	if cfg.Recheck == 0 {
+		cfg.Recheck = defaultRecheck
 	}
 	if cfg.AdvertiseURL == "" {
 		cfg.AdvertiseURL = cfg.PublicURL

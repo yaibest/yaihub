@@ -733,6 +733,7 @@ func (s *Server) cleanup(ctx context.Context) error {
 	s.purgeVoices(ctx)
 	for _, q := range []string{
 		`DELETE FROM sessions WHERE expires_at<now()`,
+		`DELETE FROM service_tokens WHERE expires_at<now()-interval '30 days'`, // 留一阵子，管理员看得出是过期了
 		`DELETE FROM node_tokens WHERE expires_at<now()-interval '7 days'`,
 		`DELETE FROM usage_batches WHERE time<now()-interval '1 day'`,
 		`DELETE FROM metric_minutes WHERE minute<now()-interval '7 days'`,
