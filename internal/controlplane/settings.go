@@ -270,8 +270,8 @@ func (s *Server) GetSettings(w http.ResponseWriter, r *http.Request) {
 	if out.GatewayAddress == "" {
 		out.GatewayAddress = s.cfg.GatewayPublicURL
 	}
-	if plainUser(r.Context()) != nil { // 使用者只需要写调用代码用的地址
-		out = api.GlobalSettings{Version: out.Version, GatewayAddress: out.GatewayAddress}
+	if plainUser(r.Context()) != nil { // 使用者只需要写调用代码用的地址，和成本的货币
+		out = api.GlobalSettings{Version: out.Version, GatewayAddress: out.GatewayAddress, Currency: out.Currency}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -347,6 +347,9 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return in, err
 		}
 		if err := s.checkZone(ctx, &in); err != nil {
+			return in, err
+		}
+		if err := checkCurrency(&in.Currency); err != nil {
 			return in, err
 		}
 		if in.GatewayAddress == s.cfg.GatewayPublicURL {

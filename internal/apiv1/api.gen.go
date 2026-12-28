@@ -2558,6 +2558,9 @@ type GlobalSettings struct {
 	CatalogUrl string    `json:"catalogUrl,omitempty,omitzero"`
 	Channels   []Channel `json:"channels,omitempty,omitzero"`
 
+	// Currency 成本后面写的货币，默认“元”。只是一个标签，不换算
+	Currency string `json:"currency,omitempty,omitzero"`
+
 	// Env 环境配置，按 全局 → 资源池 → 节点 → 部署 逐层覆盖
 	Env EnvSettings `json:"env"`
 
@@ -3519,6 +3522,9 @@ type PrometheusTarget struct {
 
 // Quota 一天或一个月一共能用多少；0 表示不限
 type Quota struct {
+	// Cost 成本，货币见设置里的 currency。没填单价的服务不计，也不受它限制
+	Cost float64 `json:"cost,omitempty,omitzero"`
+
 	// Images 图片张数
 	Images int64 `json:"images,omitempty,omitzero"`
 
@@ -3538,8 +3544,9 @@ type QuotaPeriod string
 
 // QuotaUsed 这个周期里已经用了多少
 type QuotaUsed struct {
-	Images   int64 `json:"images"`
-	Requests int64 `json:"requests"`
+	Cost     float64 `json:"cost,omitempty,omitzero"`
+	Images   int64   `json:"images"`
+	Requests int64   `json:"requests"`
 
 	// ResetsAt 什么时候重新开始算
 	ResetsAt time.Time `json:"resetsAt"`
@@ -3940,8 +3947,20 @@ type ServiceInput struct {
 	Version int64       `json:"version,omitempty,omitzero"`
 }
 
+// ServicePrice 内部核算用的单价，前三项按每百万 token，图片按张。只影响以后的请求
+type ServicePrice struct {
+	// CachedInput 命中缓存的输入，不写就和 input 一样
+	CachedInput *float64 `json:"cachedInput,omitzero"`
+	Image       float64  `json:"image,omitempty,omitzero"`
+	Input       float64  `json:"input,omitempty,omitzero"`
+	Output      float64  `json:"output,omitempty,omitzero"`
+}
+
 // ServiceSpec defines model for ServiceSpec.
 type ServiceSpec struct {
+	// Price 内部核算用的单价，前三项按每百万 token，图片按张。只影响以后的请求
+	Price *ServicePrice `json:"price,omitempty,omitzero"`
+
 	// RequestTimeout 默认 30m
 	RequestTimeout string `json:"requestTimeout,omitempty,omitzero"`
 
@@ -4157,6 +4176,9 @@ type UsageGroup string
 type UsageRow struct {
 	// CachedTokens 输入里命中缓存的，引擎给了才有
 	CachedTokens int64 `json:"cachedTokens,omitempty,omitzero"`
+
+	// Cost 按请求当时的单价算出的成本；服务没填单价时没有
+	Cost float64 `json:"cost,omitempty,omitzero"`
 
 	// EndUser 最终用户，按它汇总才有；空表示请求里没有写
 	EndUser string `json:"endUser,omitempty,omitzero"`

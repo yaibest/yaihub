@@ -38,6 +38,7 @@ type usageRow struct {
 	Out       int64     `db:"output_tokens"`
 	Reasoning int64     `db:"reasoning_tokens"`
 	Images    int64     `db:"images"`
+	Cost      int64     `db:"cost"`
 	Errors    int64     `db:"errors"`
 	Ttft      []int64   `db:"ttft"`
 	Latency   []int64   `db:"latency"`
@@ -50,7 +51,7 @@ func (x *usageRow) view(by func(api.UsageGroup) bool) api.UsageRow {
 		name, person = keyTitle(cmp.Or(x.Key, oldPlaygroundID), x.KeyName, x.Person)
 	}
 	out := api.UsageRow{Time: x.Time, Key: x.Key, KeyName: name, User: person, Service: x.Service, Project: x.Project, Target: x.Target, EndUser: x.EndUser, Requests: x.Requests, InputTokens: x.In, CachedTokens: x.Cached,
-		OutputTokens: x.Out, ReasoningTokens: x.Reasoning, Images: x.Images, Errors: x.Errors,
+		OutputTokens: x.Out, ReasoningTokens: x.Reasoning, Images: x.Images, Cost: wire.FromCost(x.Cost), Errors: x.Errors,
 		TtftP50: quantile(x.Ttft, .5), TtftP95: quantile(x.Ttft, .95), LatencyP50: quantile(x.Latency, .5), LatencyP95: quantile(x.Latency, .95)}
 	if x.EndUser == wire.OtherEndUsers {
 		out.EndUser, out.Others = "", true
@@ -114,7 +115,7 @@ func readUsageQuery(ctx context.Context, p api.GetUsageParams) (*usageQuery, err
 const usageFilter = `($4='' OR key_id=$4) AND ($5='' OR service=$5) AND ($6::text[] IS NULL OR project=ANY($6) OR key_id=ANY($8)) AND ($9::text[] IS NULL OR key_id=ANY($9)) AND ($7='' OR project=$7)`
 
 const usageSums = `sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(cached_tokens)::bigint AS cached_tokens, sum(output_tokens)::bigint AS output_tokens,
-	sum(reasoning_tokens)::bigint AS reasoning_tokens, sum(images)::bigint AS images, sum(errors)::bigint AS errors`
+	sum(reasoning_tokens)::bigint AS reasoning_tokens, sum(images)::bigint AS images, sum(cost)::bigint AS cost, sum(errors)::bigint AS errors`
 
 // column 是汇总用的一列；没有按它汇总时是空的，这样各种汇总方式用同一条语句。
 func (q *usageQuery) column(g api.UsageGroup, name string) string {
@@ -145,7 +146,7 @@ func (s *Server) usage(ctx context.Context, q *usageQuery) ([]usageRow, error) {
 	if q.byEndUser() {
 		// 天按额度的时区分，和这段时间沾边的日子都算。
 		return store.Many[usageRow](ctx, s.db, `WITH u AS (
-				SELECT CASE WHEN $1='total' THEN date_trunc('day', $2::timestamptz, $10) ELSE day::timestamp AT TIME ZONE $10 END AS t, `+columns+`, `+q.column(api.UsageByEndUser, "end_user")+`, requests, input_tokens, cached_tokens, output_tokens, reasoning_tokens, images, errors
+				SELECT CASE WHEN $1='total' THEN date_trunc('day', $2::timestamptz, $10) ELSE day::timestamp AT TIME ZONE $10 END AS t, `+columns+`, `+q.column(api.UsageByEndUser, "end_user")+`, requests, input_tokens, cached_tokens, output_tokens, reasoning_tokens, images, cost, errors
 				FROM end_user_days WHERE day>=($2::timestamptz AT TIME ZONE $10)::date AND day<=(($3::timestamptz-interval '1 microsecond') AT TIME ZONE $10)::date AND ($12='' OR end_user IN ($12, $13)) AND `+usageFilter+`),
 			g AS (SELECT t, key_id, service, project, end_user, `+usageSums+` FROM u GROUP BY t, key_id, service, project, end_user)
 			SELECT g.*, ''::text AS target, '{}'::bigint[] AS ttft, '{}'::bigint[] AS latency, coalesce(k.name,'') AS key_name, coalesce(k.person,'') AS person, (count(*) OVER())::int AS total FROM g LEFT JOIN api_keys k ON k.id=g.key_id`+q.order(),
@@ -159,12 +160,12 @@ func (s *Server) usage(ctx context.Context, q *usageQuery) ([]usageRow, error) {
 	const group = `t, key_id, service, project, person, target`
 	return store.Many[usageRow](ctx, s.db, `WITH u AS (
 			SELECT CASE WHEN $1='total' THEN $2::timestamptz ELSE date_trunc($1, minute, $10) END AS t, `+columns+`, `+q.column(api.UsageByUser, "person")+`, `+who+`, `+q.column(api.UsageByTarget, "target")+`,
-				requests, input_tokens, cached_tokens, output_tokens, reasoning_tokens, images, errors, ttft_hist, latency_hist
+				requests, input_tokens, cached_tokens, output_tokens, reasoning_tokens, images, cost, errors, ttft_hist, latency_hist
 			FROM usage_minutes WHERE minute>=$2 AND minute<$3 AND `+usageFilter+`),
 		h AS (SELECT `+group+`, i, sum(a) AS a, sum(b) AS b FROM u, unnest(ttft_hist, latency_hist) WITH ORDINALITY AS x(a,b,i) GROUP BY `+group+`, i),
 		hh AS (SELECT `+group+`, array_agg(a::bigint ORDER BY i) AS ttft, array_agg(b::bigint ORDER BY i) AS latency FROM h GROUP BY `+group+`),
 		g AS (SELECT `+group+`, max(who) AS who, `+usageSums+` FROM u GROUP BY `+group+`)
-		SELECT g.t, g.key_id, g.service, g.project, g.target, ''::text AS end_user, g.requests, g.input_tokens, g.cached_tokens, g.output_tokens, g.reasoning_tokens, g.images, g.errors, hh.ttft, hh.latency,
+		SELECT g.t, g.key_id, g.service, g.project, g.target, ''::text AS end_user, g.requests, g.input_tokens, g.cached_tokens, g.output_tokens, g.reasoning_tokens, g.images, g.cost, g.errors, hh.ttft, hh.latency,
 			coalesce(k.name,'') AS key_name, coalesce(nullif(g.person,''), g.who) AS person, (count(*) OVER())::int AS total FROM g JOIN hh USING (`+group+`) LEFT JOIN api_keys k ON k.id=g.key_id`+q.order(), args...)
 }
 
@@ -188,15 +189,15 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 		out[i], total = rows[i].view(q.by), rows[i].Total
 	}
 	if q.Format == "csv" {
-		writeCSV(w, "usage.csv", usageLines(q, out))
+		writeCSV(w, "usage.csv", usageLines(q, out, wire.Currency(s.globalSettings().Currency)))
 		return
 	}
 	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	writeJSON(w, http.StatusOK, out)
 }
 
-// usageLines 是 CSV 的内容。部署和最终用户只在按它们汇总时才有；最终用户没有延迟。
-func usageLines(q *usageQuery, rows []api.UsageRow) [][]string {
+// usageLines 是 CSV 的内容。部署和最终用户只在按它们汇总时才有；最终用户没有延迟；一行成本都没有时，不列成本。
+func usageLines(q *usageQuery, rows []api.UsageRow, currency string) [][]string {
 	ms := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	type column struct {
@@ -221,6 +222,9 @@ func usageLines(q *usageQuery, rows []api.UsageRow) [][]string {
 	all = append(all, column{"请求数", func(x *api.UsageRow) string { return n(x.Requests) }}, column{"输入 token", func(x *api.UsageRow) string { return n(x.InputTokens) }},
 		column{"缓存命中 token", func(x *api.UsageRow) string { return n(x.CachedTokens) }}, column{"输出 token", func(x *api.UsageRow) string { return n(x.OutputTokens) }},
 		column{"推理 token", func(x *api.UsageRow) string { return n(x.ReasoningTokens) }}, column{"图片张数", func(x *api.UsageRow) string { return n(x.Images) }}, column{"错误数", func(x *api.UsageRow) string { return n(x.Errors) }})
+	if slices.ContainsFunc(rows, func(x api.UsageRow) bool { return x.Cost > 0 }) {
+		all = append(all, column{"成本（" + currency + "）", func(x *api.UsageRow) string { return strconv.FormatFloat(x.Cost, 'f', -1, 64) }})
+	}
 	if !q.byEndUser() {
 		all = append(all, column{"首字延迟 P50(ms)", func(x *api.UsageRow) string { return ms(x.TtftP50) }}, column{"首字延迟 P95(ms)", func(x *api.UsageRow) string { return ms(x.TtftP95) }},
 			column{"总延迟 P50(ms)", func(x *api.UsageRow) string { return ms(x.LatencyP50) }}, column{"总延迟 P95(ms)", func(x *api.UsageRow) string { return ms(x.LatencyP95) }})

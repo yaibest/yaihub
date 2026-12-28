@@ -16,8 +16,13 @@ import (
 
 // 额度见设计 17“额度”：项目、个人、密钥三层，都要够。
 
-// maxQuota 是一份额度的上限，留够余量，加减都不会溢出。
-const maxQuota = 1_000_000_000_000_000
+const (
+	// maxQuota 是一份额度的上限，留够余量，加减都不会溢出。
+	maxQuota = 1_000_000_000_000_000
+	// maxCost 和 minCost 是成本额度的范围。太小的存成整数就是 0，会变成不限。
+	maxCost = 1_000_000_000
+	minCost = 0.000_001
+)
 
 // memberQuota 是单独给一个人定的额度。
 type memberQuota struct {
@@ -26,15 +31,18 @@ type memberQuota struct {
 	Quota   api.Quota `db:"quota"`
 }
 
-// checkQuota 检查一份额度。三个数都是 0 就是没有设，周期也不留。
+// checkQuota 检查一份额度。几个数都是 0 就是没有设，周期也不留。
 func checkQuota(q *api.Quota) error {
 	if q == nil {
 		return nil
 	}
-	if min(q.Tokens, q.Requests, q.Images) < 0 || max(q.Tokens, q.Requests, q.Images) > maxQuota {
+	if min(q.Tokens, q.Requests, q.Images) < 0 || max(q.Tokens, q.Requests, q.Images) > maxQuota || q.Cost < 0 || q.Cost > maxCost {
 		return invalid("额度不能是负数，也不能过大；0 表示不限")
 	}
-	if q.Tokens+q.Requests+q.Images == 0 {
+	if q.Cost > 0 && q.Cost < minCost {
+		return invalid("成本额度太小了，至少是 %f", minCost)
+	}
+	if q.Tokens+q.Requests+q.Images == 0 && q.Cost == 0 {
 		*q = api.Quota{}
 		return nil
 	}
@@ -48,7 +56,7 @@ func quotaPB(q api.Quota) *pb.GwQuota {
 	if q == (api.Quota{}) {
 		return nil
 	}
-	return &pb.GwQuota{Monthly: q.Period == api.QuotaMonth, Tokens: q.Tokens, Requests: q.Requests, Images: q.Images}
+	return &pb.GwQuota{Monthly: q.Period == api.QuotaMonth, Tokens: q.Tokens, Requests: q.Requests, Images: q.Images, Cost: wire.ToCost(q.Cost)}
 }
 
 func (s *Server) zone() *time.Location { return wire.Zone(s.globalSettings().TimeZone) }
@@ -75,7 +83,7 @@ func (s *Server) quotaView(q api.Quota, u quotaUse) *api.QuotaUsed {
 	}
 	monthly := q.Period == api.QuotaMonth
 	n := u.of(monthly)
-	return &api.QuotaUsed{Tokens: n[wire.InTokens], Requests: n[wire.InRequests], Images: n[wire.InImages], ResetsAt: wire.NextPeriod(time.Now().In(s.zone()), monthly)}
+	return &api.QuotaUsed{Tokens: n[wire.InTokens], Requests: n[wire.InRequests], Images: n[wire.InImages], Cost: wire.FromCost(n[wire.InCost]), ResetsAt: wire.NextPeriod(time.Now().In(s.zone()), monthly)}
 }
 
 // SetPersonQuota 定一个项目里每个人的默认额度。
@@ -195,6 +203,9 @@ func quotaText(q api.Quota) string {
 		if x.n > 0 {
 			out += " " + thousands(x.n) + x.unit
 		}
+	}
+	if q.Cost > 0 {
+		out += " 成本 " + wire.CostText(wire.ToCost(q.Cost))
 	}
 	return out
 }

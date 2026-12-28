@@ -452,14 +452,14 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
 	set := s.globalSettings()
 	all, away := s.gateways.fleet()
-	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(all, 1)), GatewaysAway: int32(away), TimeZone: wire.Zone(set.TimeZone).String(), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), EndUserKey: s.endUserKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(all, 1)), GatewaysAway: int32(away), TimeZone: wire.Zone(set.TimeZone).String(), Currency: wire.Currency(set.Currency), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), EndUserKey: s.endUserKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
 		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000)}
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	for _, v := range svcs {
-		g := &pb.GwService{Name: v.Name, Project: v.Project, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing}
+		g := &pb.GwService{Name: v.Name, Project: v.Project, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing, Price: pricePB(v.Spec.Price)}
 		for _, t := range v.Spec.Targets {
 			g.Targets = append(g.Targets, &pb.GwTarget{Deployment: t.Deployment, Weight: int32(t.Weight), Adapter: t.Adapter}) //nolint:gosec // 权重已校验上限
 		}

@@ -1878,6 +1878,11 @@ export interface components {
              * @description 图片张数
              */
             images?: number;
+            /**
+             * Format: double
+             * @description 成本，货币见设置里的 currency。没填单价的服务不计，也不受它限制
+             */
+            cost?: number;
         };
         /** @description 这个周期里已经用了多少 */
         QuotaUsed: {
@@ -1887,6 +1892,8 @@ export interface components {
             requests: number;
             /** Format: int64 */
             images: number;
+            /** Format: double */
+            cost?: number;
             /**
              * Format: date-time
              * @description 什么时候重新开始算
@@ -3160,6 +3167,20 @@ export interface components {
             /** @description 部署里的 LoRA 适配器名 */
             adapter?: string;
         };
+        /** @description 内部核算用的单价，前三项按每百万 token，图片按张。只影响以后的请求 */
+        ServicePrice: {
+            /** Format: double */
+            input?: number;
+            /**
+             * Format: double
+             * @description 命中缓存的输入，不写就和 input 一样
+             */
+            cachedInput?: number | null;
+            /** Format: double */
+            output?: number;
+            /** Format: double */
+            image?: number;
+        };
         ServiceSpec: {
             targets: components["schemas"]["ServiceTarget"][];
             /** @description 默认 5m */
@@ -3171,6 +3192,8 @@ export interface components {
              * @enum {string}
              */
             routing?: "least_inflight" | "least_load";
+            /** @description 不写就不算成本 */
+            price?: components["schemas"]["ServicePrice"];
         };
         ServiceInput: {
             /** @description 所属项目 */
@@ -3446,6 +3469,8 @@ export interface components {
             mediaDomains?: string[];
             /** @description 额度的一天从哪里的 0 点开始，例如 Asia/Shanghai（默认） */
             timeZone?: string;
+            /** @description 成本后面写的货币，默认“元”。只是一个标签，不换算 */
+            currency?: string;
             /** @description 默认 200 */
             auditRetentionDays?: number;
             /** @description 默认 7 */
@@ -3658,6 +3683,11 @@ export interface components {
              * @description 生成的图片张数
              */
             images?: number;
+            /**
+             * Format: double
+             * @description 按请求当时的单价算出的成本；服务没填单价时没有
+             */
+            cost?: number;
             /** Format: int64 */
             errors: number;
             /** Format: double */

@@ -227,7 +227,7 @@ func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
 func (p *Proxy) Apply(s *pb.GatewaySnapshot) {
 	p.bal.update(s.Deployments)
 	p.sessions.update(s.Deployments)
-	p.quotas.setZone(s.TimeZone)
+	p.quotas.setUnits(s.TimeZone, s.Currency)
 	c, deployments := newConfig(s), map[string]bool{}
 	for _, d := range s.Deployments {
 		deployments[d.Name] = true
@@ -418,8 +418,16 @@ func (x *exchange) limit() *apiError {
 
 // open 找到请求要去的服务。体验页的请求这时才知道该按哪个项目限流。
 func (x *exchange) open(service string) *apiError {
-	if e := x.route(service); e != nil || x.who.person == nil {
+	if e := x.route(service); e != nil {
 		return e
+	}
+	if x.price() != nil { // 没填单价的服务不花钱，成本额度用完了也能用
+		if e := x.checkQuota(amounts{wire.InCost: 1}); e != nil {
+			return e
+		}
+	}
+	if x.who.person == nil {
+		return nil
 	}
 	return x.limit()
 }
@@ -1115,6 +1123,7 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 		Status: int32(status), LatencyMs: ms(end.Sub(x.start)), Stream: stream, Endpoint: x.r.URL.Path, //nolint:gosec // HTTP 状态码
 	}
 	rec.EndUser, rec.ByEndUser = x.endUser()
+	rec.Cost = wire.Cost(x.price(), rec)
 	if stream && !x.firstByte.IsZero() { // 非流式请求生成完才有第一个字节，那是总时间，不是首 token
 		rec.TtftMs = ms(x.firstByte.Sub(x.start))
 	}
@@ -1131,5 +1140,8 @@ func (x *exchange) finish(status int, tk tokens, stream bool) {
 		panic(http.ErrAbortHandler)
 	}
 }
+
+// price 是请求开始时这个服务的单价，没有填时为空。
+func (x *exchange) price() *pb.GwPrice { return x.cfg.services[x.service].GetPrice() }
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }

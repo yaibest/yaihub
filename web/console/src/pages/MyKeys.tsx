@@ -3,12 +3,12 @@
 import { ExternalLink, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
-import { useProjects, useServices } from '../api/hooks.ts'
+import { useCurrency, useProjects, useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
 import type { ApiKey, MyQuota, Service } from '../api/types.ts'
 import { useNow } from '../lib/clock.ts'
 import { expiry, VALIDITY } from '../lib/expiry.ts'
-import { axis, kindLabel, num } from '../lib/format.ts'
+import { axis, kindLabel, money, num } from '../lib/format.ts'
 import { useUser } from '../lib/permissions.ts'
 import { href } from '../lib/router.ts'
 import { curlFor, pythonFor, useGatewayUrl, withKey } from '../lib/snippets.ts'
@@ -142,6 +142,7 @@ function Left() {
 /** 近 30 天用了多少，体验页的也算。 */
 function Used({ person }: { person: string }) {
   const query = useQuery('my-usage', () => api('get', '/usage', { query: { user: person, since: new Date(Date.now() - 30 * 86400_000).toISOString(), groupBy: ['project'], step: 'total' } }), 60_000)
+  const currency = useCurrency()
   if (!query.data) return null
   const total = sumUsage(query.data)
   return (
@@ -150,6 +151,7 @@ function Used({ person }: { person: string }) {
       <Metric label="失败" value={axis(total.errors)} unit="次" foot={<a href={href('requests')}>看原因</a>} />
       <Metric label="输入 token" value={axis(total.inputTokens)} unit="个" foot="近 30 天" />
       <Metric label="输出 token" value={axis(total.outputTokens)} unit="个" foot="近 30 天" />
+      {total.cost > 0 && <Metric label="成本" value={money(total.cost)} unit={currency} foot="近 30 天" />}
     </Metrics>
   )
 }

@@ -164,6 +164,14 @@ targets: [{ deployment: demo, weight: 100 }]
 	wait("2/2", "deploy", "ls")
 	must(t, "", "service", "split", "qwen", "demo=50")
 	wait("demo=50", "service", "ls")
+	if out := must(t, "", "service", "price", "qwen"); !strings.Contains(out, "没有填单价") {
+		t.Fatalf("还没有单价：%s", out)
+	}
+	must(t, "", "service", "price", "qwen", "--input", "2", "--cached-input", "0.5", "--output", "8")
+	if out := must(t, "", "service", "price", "qwen"); !strings.Contains(out, "输入 2，命中缓存的输入 0.5，输出 8") {
+		t.Fatalf("看不到单价：%s", out)
+	}
+	must(t, "", "service", "price", "qwen", "--none")
 	must(t, "secret-value\n", "secret", "set", "tok")
 	key := must(t, "", "key", "create", "app", "--services", "qwen", "--end-users", "hash")
 	if !strings.HasPrefix(key, "sk-") && len(key) < 20 {
@@ -187,7 +195,7 @@ targets: [{ deployment: demo, weight: 100 }]
 	if _, err := cli(t, "", "project", "set", "asr", "--usage-quota", "tokens=5"); err == nil || !strings.Contains(err.Error(), "month:") {
 		t.Fatalf("应说明额度怎么写：%v", err)
 	}
-	must(t, "", "project", "set", "asr", "--usage-quota", "month:tokens=5000,images=9", "--person-quota", "day:requests=7")
+	must(t, "", "project", "set", "asr", "--usage-quota", "month:tokens=5000,images=9,cost=12.5", "--person-quota", "day:requests=7")
 	must(t, "", "project", "set", "asr", "--description", "语音组")
 	wait("0 / 2", "project", "ls")
 	if out := must(t, "", "project", "ls"); !strings.Contains(out, "语音组") || !strings.Contains(out, "这个月 token 0/5000 图片 0/9") {

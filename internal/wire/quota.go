@@ -28,18 +28,19 @@ func Zone(name string) *time.Location {
 	return z
 }
 
-// Amounts 是额度的三种数量，下标是 InTokens、InRequests、InImages。
-type Amounts [3]int64
+// Amounts 是额度的几种数量，下标是 InTokens、InRequests、InImages、InCost。
+type Amounts [4]int64
 
 // Amounts 的下标。
 const (
 	InTokens = iota
 	InRequests
 	InImages
+	InCost // 单位见 CostUnit
 )
 
-// AmountNames 是三种数量给人看的名字。
-var AmountNames = [3]string{"token 额度", "请求数额度", "图片额度"}
+// AmountNames 是几种数量给人看的名字。
+var AmountNames = [4]string{"token 额度", "请求数额度", "图片额度", "成本额度"}
 
 // Plus 加上 times 倍的 b。
 func (a Amounts) Plus(b Amounts, times int64) Amounts {
@@ -67,17 +68,17 @@ func (a Amounts) Max(b Amounts) Amounts {
 
 // AmountsFrom 和 PB 在两种写法之间转换。
 func AmountsFrom(p *pb.QuotaAmount) Amounts {
-	return Amounts{p.GetTokens(), p.GetRequests(), p.GetImages()}
+	return Amounts{p.GetTokens(), p.GetRequests(), p.GetImages(), p.GetCost()}
 }
 
 // PB 见 AmountsFrom。
 func (a Amounts) PB() *pb.QuotaAmount {
-	return &pb.QuotaAmount{Tokens: a[InTokens], Requests: a[InRequests], Images: a[InImages]}
+	return &pb.QuotaAmount{Tokens: a[InTokens], Requests: a[InRequests], Images: a[InImages], Cost: a[InCost]}
 }
 
-// QuotaLimit 取出一份额度的三个上限，0 表示不限。
+// QuotaLimit 取出一份额度的几个上限，0 表示不限。
 func QuotaLimit(q *pb.GwQuota) Amounts {
-	return Amounts{q.GetTokens(), q.GetRequests(), q.GetImages()}
+	return Amounts{q.GetTokens(), q.GetRequests(), q.GetImages(), q.GetCost()}
 }
 
 // Spent 是一个请求算多少额度；没有成功的不算。
@@ -85,7 +86,7 @@ func Spent(r *pb.RequestRecord) Amounts {
 	if Failed(r.Status) {
 		return Amounts{}
 	}
-	return Amounts{r.InputTokens + r.OutputTokens, 1, r.Images}
+	return Amounts{r.InputTokens + r.OutputTokens, 1, r.Images, r.Cost}
 }
 
 // SamePeriod 判断两天是不是在同一个周期里。日子写成 YYYY-MM-DD。

@@ -3,7 +3,7 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
-import { useDeployments, usePools, useProjects, useSecrets, useServices, useVoices } from '../api/hooks.ts'
+import { useCurrency, useDeployments, usePools, useProjects, useSecrets, useServices, useVoices } from '../api/hooks.ts'
 import { useFreshQuery, useQuery } from '../api/query.ts'
 import type { Limits, Project, ProjectMember } from '../api/types.ts'
 import { NAME_RULE } from '../lib/deploymentForm.ts'
@@ -111,6 +111,7 @@ export function ProjectPage({ name }: { name: string }) {
 /** 成员和他们在这个项目里的标记。项目管理员也能改。 */
 function Members({ project }: { project: Project }) {
   const me = useUser()
+  const currency = useCurrency()
   const manages = useCan('member.write', project.name)
   const [adding, setAdding] = useState(false)
   const [quota, setQuota] = useState<ProjectMember | 'everyone'>()
@@ -134,7 +135,7 @@ function Members({ project }: { project: Project }) {
         const menu = { need: 'member.write', project: project.name } as const
         return (
           <div className="item" key={m.user}>
-            <span className="row min-w-0 flex-1"><b>{m.user}</b><span className="small muted">{m.role && ROLE_LABEL[m.role]}</span>{m.admin && <span className="tag">项目管理员</span>}{m.fromGroup && <span className="tag">来自用户组</span>}{m.disabled && <Status info={DISABLED} />}{m.quota && <span className="small muted">单独定的额度：{quotaText(m.quota)}</span>}</span>
+            <span className="row min-w-0 flex-1"><b>{m.user}</b><span className="small muted">{m.role && ROLE_LABEL[m.role]}</span>{m.admin && <span className="tag">项目管理员</span>}{m.fromGroup && <span className="tag">来自用户组</span>}{m.disabled && <Status info={DISABLED} />}{m.quota && <span className="small muted">单独定的额度：{quotaText(m.quota, currency)}</span>}</span>
             <QuotaUse quota={m.quota ?? project.personQuota} used={m.quotaUsed} label={`${m.user} `} column />
             <RowMenu name={m.user}>
               <MenuItem {...menu} disabled={self} title={locked} onClick={() => mark(m, { admin: !m.admin }, m.admin ? '已取消' : '已设为项目管理员')}>{m.admin ? '取消项目管理员' : '设为项目管理员'}</MenuItem>
@@ -148,7 +149,7 @@ function Members({ project }: { project: Project }) {
         )
       })}
       <div className="item">
-        <span className="min-w-0 flex-1">每个人的额度：{quotaText(project.personQuota)} <span className="muted">体验页和个人密钥合在一起算。单独定过的人按自己的算</span></span>
+        <span className="min-w-0 flex-1">每个人的额度：{quotaText(project.personQuota, currency)} <span className="muted">体验页和个人密钥合在一起算。单独定过的人按自己的算</span></span>
         <Btn small need="member.write" project={project.name} onClick={() => setQuota('everyone')}>修改</Btn>
       </div>
       <Check checked={project.selfService ?? false} disabled={!manages} onChange={setSelfService}>成员可以自己建个人密钥 <span className="muted">默认 90 天有效，人走了就停。关掉以后，已有的不受影响</span></Check>
@@ -160,6 +161,7 @@ function Members({ project }: { project: Project }) {
 
 /** 每个人的默认额度；给了 member 时，是单独给他定的。 */
 function PersonQuota({ project, member, onClose }: { project: Project; member?: ProjectMember; onClose: () => void }) {
+  const currency = useCurrency()
   const [own, setOwn] = useState<'default' | 'own'>(member && !member.quota ? 'default' : 'own')
   const [form, setForm] = useState(() => toQuotaForm(member ? (member.quota ?? project.personQuota) : project.personQuota))
   const save = async () => {
@@ -171,9 +173,9 @@ function PersonQuota({ project, member, onClose }: { project: Project; member?: 
   }
   return (
     <Modal title={member ? `${member.user} 在 ${project.name} 里的额度` : `${project.name} 里每个人的额度`} onClose={onClose}>
-      {member && <Choices label="用哪一份" value={own} onChange={setOwn} options={[{ value: 'default', title: '和大家一样', text: quotaText(project.personQuota) }, { value: 'own', title: '单独定' }]} />}
+      {member && <Choices label="用哪一份" value={own} onChange={setOwn} options={[{ value: 'default', title: '和大家一样', text: quotaText(project.personQuota, currency) }, { value: 'own', title: '单独定' }]} />}
       {own === 'own' && <QuotaFields form={form} onChange={setForm} />}
-      <p className="hint">0 为不限。{project.quota?.period && `整个项目还有自己的额度（${quotaText(project.quota)}），先用完的那个先停。`}</p>
+      <p className="hint">0 为不限。{project.quota?.period && `整个项目还有自己的额度（${quotaText(project.quota, currency)}），先用完的那个先停。`}</p>
       <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="member.write" project={project.name} onClick={save}>保存</Btn></ModalFoot>
     </Modal>
   )

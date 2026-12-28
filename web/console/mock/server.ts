@@ -188,11 +188,15 @@ export function createMock(options: { delay?: number } = {}): Mock {
         const own = state.keys.find((k) => k.id === key)
         const user = key.startsWith('playground/') ? key.slice('playground/'.length) : own?.person
         if (!is('key', key) || !is('service', service) || !is('project', project) || !is('user', user) || !mine({ key, project })) continue
-        const target = state.services.find((s) => s.name === service)?.spec.targets[0]?.deployment
+        const spec = state.services.find((s) => s.name === service)?.spec
+        const [target, price] = [spec?.targets[0]?.deployment, spec?.price]
         const all = Math.round((base * (size / 3600_000)) * (0.6 + 0.4 * Math.sin((t / 86400_000) * 2 * Math.PI - 1)))
         const add = (requests: number, more: Partial<UsageRow> = {}) => {
           const [inputTokens, outputTokens] = service === 'image' ? [0, 0] : [requests * 1840, service === 'embed' ? 0 : requests * 310]
-          rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, target, requests, inputTokens, outputTokens, cachedTokens: outputTokens && Math.round(inputTokens * 0.62), reasoningTokens: service === 'qwen4' ? Math.round(outputTokens * 0.4) : 0, images: service === 'image' ? requests * 2 : 0, errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400, ...more })
+          const cachedTokens = outputTokens && Math.round(inputTokens * 0.62)
+          const images = service === 'image' ? requests * 2 : 0
+          const cost = price ? ((inputTokens - cachedTokens) * (price.input ?? 0) + cachedTokens * (price.cachedInput ?? price.input ?? 0) + outputTokens * (price.output ?? 0)) / 1e6 + images * (price.image ?? 0) : 0
+          rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, target, requests, inputTokens, outputTokens, cachedTokens, reasoningTokens: service === 'qwen4' ? Math.round(outputTokens * 0.4) : 0, images, cost, errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400, ...more })
         }
         if (!people) add(all)
         else if (own?.endUsers && own.endUsers !== 'off') {
@@ -216,7 +220,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
       const id = JSON.stringify([total || time, names])
       const old = out.get(id)
       if (!old) out.set(id, { time: total ? (raw[0]?.time ?? time) : time, ...names, ...(by.includes('key') && { keyName, user }), ...numbers })
-      else for (const c of ['requests', 'inputTokens', 'outputTokens', 'cachedTokens', 'reasoningTokens', 'images', 'errors'] as const) old[c] = (old[c] ?? 0) + (row[c] ?? 0)
+      else for (const c of ['requests', 'inputTokens', 'outputTokens', 'cachedTokens', 'reasoningTokens', 'images', 'cost', 'errors'] as const) old[c] = (old[c] ?? 0) + (row[c] ?? 0)
     }
     const rows = [...out.values()]
     return total ? rows.sort((a, b) => b.inputTokens + b.outputTokens - a.inputTokens - a.outputTokens || b.requests - a.requests) : rows
@@ -638,7 +642,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
       }
       case 'services': {
         // 使用者看不到服务由哪些部署提供
-        const trim = (s: Service): Service => (plain ? { name: s.name, project: s.project, version: s.version, spec: { targets: [] }, state: s.state, kind: s.kind, vision: s.vision } : s)
+        const trim = (s: Service): Service => (plain ? { name: s.name, project: s.project, version: s.version, spec: { targets: [], price: s.spec.price }, state: s.state, kind: s.kind, vision: s.vision } : s)
         if (!name && method === 'GET') return json(state.services.filter((s) => !plain || sees(s.project)).map(trim))
         if (method === 'DELETE') {
           state.services = state.services.filter((s) => s.name !== name)

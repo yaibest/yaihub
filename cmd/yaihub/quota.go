@@ -6,17 +6,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
-// quotaFlag 是命令行里的一份额度：“month:tokens=1000000,requests=500”；none 表示不限。
+// quotaFlag 是命令行里的一份额度：“month:tokens=1000000,cost=500”；none 表示不限。
 type quotaFlag struct{ api.Quota }
 
-const quotaUsage = "额度，例如 month:tokens=1000000,requests=500,images=10；周期写 day 或 month，none 表示不限"
+const quotaUsage = "额度，例如 month:tokens=1000000,requests=500,images=10,cost=200；周期写 day 或 month，none 表示不限"
 
 func (q *quotaFlag) String() string { return "" }
 
@@ -31,11 +33,19 @@ func (q *quotaFlag) Set(s string) error {
 	to := map[string]*int64{"tokens": &q.Tokens, "requests": &q.Requests, "images": &q.Images}
 	for _, x := range strings.Split(rest, ",") {
 		k, v, _ := strings.Cut(x, "=")
-		n, err := strconv.ParseInt(v, 10, 64)
-		if to[k] == nil || err != nil || n <= 0 {
-			return fmt.Errorf("看不懂 %q，应写成 tokens=数量、requests=数量或 images=数量", x)
+		n, err := strconv.ParseFloat(v, 64)
+		ok := err == nil && n > 0 && n < 1e15
+		switch {
+		case k == "cost":
+			q.Cost = n
+		case to[k] != nil && n == math.Trunc(n):
+			*to[k] = int64(n)
+		default:
+			ok = false
 		}
-		*to[k] = n
+		if !ok {
+			return fmt.Errorf("看不懂 %q，应写成 tokens=数量、requests=数量、images=数量或 cost=金额", x)
+		}
 	}
 	return nil
 }
@@ -54,7 +64,25 @@ func quotaCell(q api.Quota, u *api.QuotaUsed) string {
 			out += fmt.Sprintf(" %s %d/%d", x.unit, x.used, x.limit)
 		}
 	}
+	if q.Cost > 0 {
+		out += fmt.Sprintf(" 成本 %s/%s", money(u.Cost), money(q.Cost))
+	}
 	return out
+}
+
+// money 写一个金额，最多六位小数，不带货币名。
+func money(v float64) string { return wire.CostText(wire.ToCost(v)) }
+
+// priceText 把服务的单价写成一行。
+func priceText(p *api.ServicePrice) string {
+	if p == nil {
+		return "没有填单价，不算成本"
+	}
+	cached := p.Input
+	if p.CachedInput != nil {
+		cached = *p.CachedInput
+	}
+	return fmt.Sprintf("每百万 token：输入 %v，命中缓存的输入 %v，输出 %v；每张图片 %v", p.Input, cached, p.Output, p.Image)
 }
 
 func init() {

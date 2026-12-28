@@ -9,6 +9,10 @@ const COMPACT = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFra
 /** 坐标轴刻度：五位以上写成“万”“亿”，避免超出刻度区。 */
 export const axis = (value: number): string => (Math.abs(value) >= 10_000 ? COMPACT.format(value) : trim(value, 2))
 
+/** 金额，不带货币：一元以上写到分，更小的写三位有效数字，免得都成了 0。 */
+export const money = (value: number): string =>
+  Math.abs(value) >= 1 ? axis(value) : value.toLocaleString('zh-CN', { maximumSignificantDigits: 3 })
+
 function scale(value: number, base: number, units: readonly string[]): string {
   let at = 0
   while (value >= base && at < units.length - 1) {
