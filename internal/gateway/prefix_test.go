@@ -282,7 +282,7 @@ func TestPrefixTalk(t *testing.T) { // 2-M3
 		return len(slices.DeleteFunc(slices.Clone(homes), func(n int) bool { return n == 1 }))
 	}
 	t.Logf("命中的占比：按前缀 %.0f%%，默认 %.0f%%；换过副本的对话：%d 段，%d 段", hit*100, plain*100, moved(homes), moved(spread))
-	if hit < plain+0.1 || moved(homes) > 4 || moved(spread) < 10 {
+	if hit < 0.8 || hit < plain || moved(homes)*2 >= moved(spread) {
 		t.Error("按前缀应当明显更好")
 	}
 }
