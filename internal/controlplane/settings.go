@@ -353,6 +353,9 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if err := checkCurrency(&in.Currency); err != nil {
 			return in, err
 		}
+		if err := s.checkBackup(ctx, &in.Backup); err != nil {
+			return in, err
+		}
 		if in.GatewayAddress == s.cfg.GatewayPublicURL {
 			in.GatewayAddress = "" // 和默认值相同就不存，以后改安装配置才会跟着变
 		}

@@ -96,21 +96,43 @@ cp ca.crt /etc/docker/certs.d/<仓库地址:端口>/ca.crt
 
 ## 备份与恢复
 
+**每天自动备份**，在“系统设置 → 备份”里打开，三步：
+
+1. 在自己的电脑上生成一对密钥。没有装 `yaihub` 命令时，用镜像也行：
+
+   ```bash
+   yaihub backup key -o backup.key
+   docker run --rm ghcr.io/yaibest/yaihub-server:<版本> backup key > backup.key
+   ```
+
+2. 把屏幕上的公钥填进设置。`backup.key` 是私钥，存到控制节点以外的地方，最好存两份。**丢了它，备份就谁也解不开了。**
+3. 选存到哪里。推荐对象存储；存在控制节点的目录里时，机器坏了备份也就没了。保存后会马上备份一次，在同一页能看到结果。
+
+备份失败会发事件、每 10 分钟再试，成功了再发一条。备份是标准的 [age](https://age-encryption.org) 格式，不用 yaihub 也能解开：`age -d -i backup.key 备份文件 | tar tz`。担心以后的量子计算机时，用 `age-keygen -pq` 生成密钥，公钥照样填进去。
+
+**手动备份一次**，加 `--public-key <公钥>` 就是加密的：
+
 ```bash
 docker compose exec -T server /yaihub backup -o - > yaihub-$(date +%F).tar.gz
 ```
 
-备份里有数据库、CA 和加密凭据用的主密钥，**要当作机密保管**。模型缓存、用量明细和最终用户的统计不在里面。
+备份里有数据库、CA 和加密凭据用的主密钥，没有加密的**要当作机密保管**。模型缓存、请求记录和最终用户的统计不在里面。
 
-恢复：
+**恢复：**
 
 ```bash
 docker compose stop server
+# 没有加密的
 docker compose run --rm -T --no-deps server restore --force - < yaihub-2026-12-23.tar.gz
+# 加密的。容器没有特权，要加 DAC_READ_SEARCH 才读得到你自己的私钥文件
+docker compose run --rm -T --no-deps --cap-add DAC_READ_SEARCH -v "$PWD/backup.key:/backup.key:ro" \
+  server restore --force --key /backup.key - < yaihub-….tar.gz.age
 docker compose up -d
 ```
 
-恢复后所有人要重新登录。备份之后才启动的副本会继续运行，并出现在事件里；确认不需要后，在节点详情里“清理旧容器”。
+恢复后所有人要重新登录。备份之后才启动的副本会继续运行，并出现在事件里；确认不需要后，在节点详情里“清理旧容器”。恢复以前的旧备份不再自动删除，要自己清理。
+
+备份要试过能恢复才算数，见 [恢复演练](ha.md#恢复演练)。
 
 ## 升级
 

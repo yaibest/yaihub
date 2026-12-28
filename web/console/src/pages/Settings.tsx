@@ -15,12 +15,13 @@ import { EnvSettingsForm, fromEnvForm, toEnvForm } from '../ui/EnvSettingsForm.t
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
 import { ENABLED, NOTE, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
+import { BackupTab } from './SettingsBackup.tsx'
 import { DeliveryTab } from './SettingsDelivery.tsx'
 import { ExternalTab } from './SettingsExternal.tsx'
 import { GlobalSettingsForm, saveSettings as save, type TabProps } from './settingsTab.tsx'
 import { FormPage, FormSection } from '../ui/form-page.tsx'
 
-const TABS = [['platform', '平台'], ['environment', '环境配置'], ['secrets', '凭据'], ['external', '外部来源'], ['delivery', '通知与外送']] as const
+const TABS = [['platform', '平台'], ['environment', '环境配置'], ['secrets', '凭据'], ['external', '外部来源'], ['delivery', '通知与外送'], ['backup', '备份']] as const
 /** 以前的地址，收藏过的链接还能用。 */
 const MOVED: Record<string, string> = { appearance: href('settings', 'platform'), channels: href('settings', 'delivery'), logs: href('settings', 'delivery'), identity: href('users', 'identity') }
 
@@ -38,6 +39,7 @@ export function SettingsPage({ tab }: { tab: string }) {
       {tab === 'secrets' && <Secrets />}
       {tab === 'external' && <ExternalTab />}
       {tab === 'delivery' && <GlobalSettingsForm key={tab} view={DeliveryTab} />}
+      {tab === 'backup' && <GlobalSettingsForm key={tab} view={BackupTab} />}
     </>
   )
 }

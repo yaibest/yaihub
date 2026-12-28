@@ -1655,6 +1655,53 @@ type Autoscaling struct {
 	Short string `json:"short,omitempty,omitzero"`
 }
 
+// BackupSettings 定时备份。备份里有主密钥和内部 CA，所以一定加密
+type BackupSettings struct {
+	// AccessKey 对象存储的访问密钥；空表示用控制面的环境变量 YAIHUB_S3_ACCESS_KEY、YAIHUB_S3_SECRET_KEY
+	AccessKey string `json:"accessKey,omitempty,omitzero"`
+
+	// AccessSecret 对象存储的私有密钥，写凭据的名字
+	AccessSecret string `json:"accessSecret,omitempty,omitzero"`
+
+	// At 每天几点，例如 03:00，按 timeZone；空表示不定时备份
+	At string `json:"at,omitempty,omitzero"`
+
+	// Keep 保留最近几份；0 表示不自动删除旧的
+	Keep int `json:"keep,omitempty,omitzero"`
+
+	// Location 存到哪里：空表示控制面数据目录里的 backups；/ 开头的是控制节点上的目录；对象存储写成 s3://桶/前缀?endpoint=https://主机&region=区域
+	Location string `json:"location,omitempty,omitzero"`
+
+	// PublicKey 加密用的公钥，age1 开头。平台没有私钥，解不开自己做的备份
+	PublicKey string `json:"publicKey,omitempty,omitzero"`
+}
+
+// BackupStatus defines model for BackupStatus.
+type BackupStatus struct {
+	// Error 最近一次失败的原因；之后成功了就没有
+	Error   string     `json:"error,omitempty,omitzero"`
+	ErrorAt *time.Time `json:"errorAt,omitzero"`
+
+	// LastAt 上次成功的是什么时候开始做的
+	LastAt    *time.Time `json:"lastAt,omitzero"`
+	LastBytes int64      `json:"lastBytes,omitempty,omitzero"`
+
+	// LastName 文件名
+	LastName string `json:"lastName,omitempty,omitzero"`
+
+	// LastSeconds 用了多久
+	LastSeconds float64 `json:"lastSeconds,omitempty,omitzero"`
+
+	// NextAt 下一次什么时候备份；没有打开时不返回
+	NextAt *time.Time `json:"nextAt,omitzero"`
+
+	// Note 备份成功了，但有别的问题，例如旧的删不掉
+	Note string `json:"note,omitempty,omitzero"`
+
+	// Running 正在备份
+	Running bool `json:"running"`
+}
+
 // Benchmark defines model for Benchmark.
 type Benchmark struct {
 	Bottleneck Bottleneck `json:"bottleneck,omitempty,omitzero"`
@@ -2765,6 +2812,9 @@ type Gateway struct {
 type GlobalSettings struct {
 	// AuditRetentionDays 默认 200
 	AuditRetentionDays int `json:"auditRetentionDays,omitempty,omitzero"`
+
+	// Backup 定时备份。备份里有主密钥和内部 CA，所以一定加密
+	Backup BackupSettings `json:"backup,omitempty,omitzero"`
 
 	// CapacitySafetyPercent 扩容建议按安全容量的百分之多少计算，默认 80
 	CapacitySafetyPercent int `json:"capacitySafetyPercent,omitempty,omitzero"`
@@ -5001,6 +5051,12 @@ type ServerInterface interface {
 	// OidcLogin 跳转到企业身份系统
 	// (GET /auth/oidc/login)
 	OidcLogin(w http.ResponseWriter, r *http.Request, params OidcLoginParams)
+	// GetBackup 定时备份上一次的结果和下一次的时间
+	// (GET /backup)
+	GetBackup(w http.ResponseWriter, r *http.Request)
+	// RunBackup 按已保存的设置马上备份一次。在后台做，结果用 GET 看
+	// (POST /backup)
+	RunBackup(w http.ResponseWriter, r *http.Request)
 	// ListBenchmarks 压测记录，新的在前；不含时间轴
 	// (GET /benchmarks)
 	ListBenchmarks(w http.ResponseWriter, r *http.Request, params ListBenchmarksParams)
@@ -5753,6 +5809,34 @@ func (siw *ServerInterfaceWrapper) OidcLogin(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.OidcLogin(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBackup operation middleware
+func (siw *ServerInterfaceWrapper) GetBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunBackup operation middleware
+func (siw *ServerInterfaceWrapper) RunBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunBackup(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9399,6 +9483,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/settings", wrapper.UpdateSettings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/settings/test", wrapper.TestSetting)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/settings/deliveries", wrapper.ListDeliveries)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backup", wrapper.GetBackup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backup", wrapper.RunBackup)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/events", wrapper.ListEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/usage", wrapper.GetUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/requests", wrapper.ListRequests)

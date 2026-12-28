@@ -87,6 +87,7 @@ type Server struct {
 	bench       benchManager
 	tune        tuneManager
 	scaler      *scaler
+	backup      backupJob
 	started     time.Time
 	reconciled  prometheus.Histogram
 	metricsPort func() int32
@@ -138,7 +139,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, db: db, started: time.Now(), scaler: newScaler(cfg.ScaleMinute), kick: make(chan struct{}, 1), recipesKick: make(chan struct{}, 1), recipesFast: recipesFast, blocked: map[string]string{}, hub: cfg.Hub, reconciled: prometheus.NewHistogram(reconcileDuration), metricsPort: func() int32 { return 0 }}
+	s := &Server{cfg: cfg, db: db, started: time.Now(), scaler: newScaler(cfg.ScaleMinute), kick: make(chan struct{}, 1), backup: backupJob{kick: make(chan struct{}, 1)}, recipesKick: make(chan struct{}, 1), recipesFast: recipesFast, blocked: map[string]string{}, hub: cfg.Hub, reconciled: prometheus.NewHistogram(reconcileDuration), metricsPort: func() int32 { return 0 }}
 	if err := s.init(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -160,7 +161,7 @@ func (s *Server) init(ctx context.Context) (err error) {
 	if s.box, err = sealed.LoadOrCreate(s.cfg.DataDir, !used); err != nil {
 		return err
 	}
-	if s.voices, err = objstore.Open(s.cfg.VoiceStore, filepath.Join(s.cfg.DataDir, "voices"), s.cfg.S3Keys); err != nil {
+	if s.voices, err = objstore.Open(s.cfg.VoiceStore, filepath.Join(s.cfg.DataDir, "voices"), s.cfg.S3Keys, nil); err != nil {
 		return fmt.Errorf("打开音色存储失败：%w", err)
 	}
 	if err = s.loadCatalog(ctx); err != nil {
@@ -333,7 +334,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tc *tls.Config) err
 		BaseContext: func(net.Listener) context.Context { return ctx }, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug)}
 	var wg sync.WaitGroup
 	// 调和、清理、告警、指标都由主实例做。
-	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.directoryLoop, s.catalogLoop, s.watchSnapshots, s.quotaLoop}
+	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.directoryLoop, s.catalogLoop, s.watchSnapshots, s.quotaLoop, s.backupLoop}
 	wg.Go(func() { s.leaderLoop(ctx, jobs) })
 	if m := s.listenMetrics(ctx); m != nil {
 		wg.Go(func() {

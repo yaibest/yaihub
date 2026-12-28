@@ -904,6 +904,16 @@ export function createMock(options: { delay?: number } = {}): Mock {
         }
         return json(state.settings)
       }
+      case 'backup': {
+        if (method === 'POST') {
+          if (!state.settings.backup?.publicKey) throw new Fail(400, 'invalid', '请先设置公钥和存放的位置')
+          state.backup = { ...state.backup, running: true }
+          setTimeout(() => {
+            state.backup = { ...state.backup, running: false, lastAt: new Date().toISOString(), error: undefined, errorAt: undefined }
+          }, 1500)
+        }
+        return json(state.backup)
+      }
       case 'events': {
         if (q.get('watch') !== 'true') return json(state.events)
         let own: ReadableStreamDefaultController<Uint8Array> | undefined

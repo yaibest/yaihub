@@ -41,6 +41,8 @@
    ```
 
    音频先加密再上传。改设置不会搬走已有的音色，要自己把 `data/server` 里的音色文件传上去，或重新上传音色。
+
+   [定时备份](install.md#备份与恢复) 也要存到对象存储：只有主实例备份，存在本机目录里的话，换主以后就分散在两台上。
 4. **第二台控制面。** 在 B 上用同样的配置启动，`YAIHUB_ADVERTISE_URL` 改成 `https://10.0.0.2:8080`。
 5. **网关。** 两台各起一个。`YAIHUB_SERVER` 写两个地址，逗号分隔。
 6. **负载均衡。** 参考 `haproxy.cfg`。
@@ -83,6 +85,27 @@ curl -k https://10.0.0.2:8080/healthz/leader
 4. 坏掉的那台修好后，清空它的 `data/postgres`，改成 `PG_ROLE=standby`、`PG_PRIMARY_HOST` 指向新主库，再启动。
 
 复制是异步的：主库突然断电时，最后不到一秒的管理操作可能丢失。正在运行的副本不受影响。
+
+## 恢复演练
+
+打开 [定时备份](install.md#备份与恢复) 之后做一遍，之后每季度一次。找一台**不是控制节点**的机器，恢复出另外一套，看完就删，不影响正在用的那一套。
+
+1. 从对象存储取一份最新的备份，和私钥 `backup.key` 一起放到这台机器的安装目录里。
+2. 装一套空的，再把备份恢复进去：
+
+   ```bash
+   ./install.sh --address <这台机器的地址>
+   docker compose stop server gateway
+   docker compose run --rm -T --no-deps --cap-add DAC_READ_SEARCH -v "$PWD/backup.key:/backup.key:ro" \
+     server restore --force --drill --key /backup.key - < yaihub-….tar.gz.age
+   docker compose up -d --wait server
+   ```
+
+   `--drill` 会关掉这一套的推送、日志外送和定时备份，不会惊动值班的人，也不会动真的备份。
+3. 用原来的账号和密码登录这台机器的控制台，核对部署、服务、密钥、凭据、用户都在。节点会显示失联，这是对的：它们连的还是真的那一套。
+4. 记下用了多久，然后删掉：`docker compose down -v`，再删掉安装目录和私钥。
+
+真的要恢复时，步骤一样，在原来的机器上做，不加 `--drill`。有多个控制面时，先把它们都停掉，在一台上恢复，再把 `data/server` 复制到其他几台，最后一起启动。
 
 ## 升级
 

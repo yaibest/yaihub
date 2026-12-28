@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package backup 备份和恢复控制面：数据库、CA、凭据主密钥和各种令牌。
-// 备份文件里有解开凭据所需的全部密钥，必须和密码一样保管。
+// 备份文件里有解开凭据所需的全部密钥。没有加密的，必须和密码一样保管。
 package backup
 
 import (
@@ -45,6 +45,9 @@ type Meta struct {
 	Time    time.Time `json:"time"`
 }
 
+// Dir 是数据目录里存放定时备份的子目录。它自己不进备份，恢复时也不清空。
+const Dir = "backups"
+
 // Create 把数据库和数据目录写成一个压缩包。数据库部分取自同一个快照，控制面可以照常运行。
 func Create(ctx context.Context, db *store.DB, dataDir string, out io.Writer) error {
 	gz := gzip.NewWriter(out)
@@ -74,33 +77,18 @@ func Create(ctx context.Context, db *store.DB, dataDir string, out io.Writer) er
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	for _, t := range Tables {
-		// 表可能很大，先落到临时文件，tar 需要提前知道长度。
-		if err := func() error {
-			f, err := os.CreateTemp("", "yaihub-backup-*")
-			if err != nil {
-				return err
-			}
-			defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
-			if _, err := tx.Conn().PgConn().CopyTo(ctx, f, `COPY `+pgx.Identifier{t}.Sanitize()+` TO STDOUT (FORMAT csv, HEADER)`); err != nil {
-				return fmt.Errorf("导出 %s 失败：%w", t, err)
-			}
-			n, err := f.Seek(0, io.SeekEnd)
-			if err != nil {
-				return err
-			}
-			if _, err = f.Seek(0, io.SeekStart); err != nil {
-				return err
-			}
-			if err := tw.WriteHeader(&tar.Header{Name: "db/" + t + ".csv", Mode: 0o600, Size: n, ModTime: time.Now()}); err != nil {
-				return err
-			}
-			_, err = io.Copy(tw, f)
-			return err
-		}(); err != nil {
+		c := chunks{put: func(b []byte) error { return put("db/"+t+".csv", b) }}
+		if _, err := tx.Conn().PgConn().CopyTo(ctx, &c, `COPY `+pgx.Identifier{t}.Sanitize()+` TO STDOUT (FORMAT csv, HEADER)`); err != nil {
+			return fmt.Errorf("导出 %s 失败：%w", t, err)
+		}
+		if err := c.flush(); err != nil {
 			return err
 		}
 	}
 	err = filepath.WalkDir(dataDir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && p == filepath.Join(dataDir, Dir) {
+			return filepath.SkipDir
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
@@ -118,6 +106,38 @@ func Create(ctx context.Context, db *store.DB, dataDir string, out io.Writer) er
 		return fmt.Errorf("读取数据目录失败：%w", err)
 	}
 	return errors.Join(tw.Close(), gz.Close())
+}
+
+// chunkSize 是一段最多攒多少字节。测试里会改小。
+var chunkSize = 8 << 20
+
+// chunks 把一张表切成几段写进压缩包，每段都带表头，可以单独导入。
+// tar 要先知道长度，而用量这样的表可能有几个 GB，不能整张放进内存或临时文件：容器里的 /tmp 也在内存里。
+// PostgreSQL 保证 COPY 时每行（包括表头）单独发一次，所以一次 Write 就是完整的一行。
+type chunks struct {
+	put       func([]byte) error
+	head, buf []byte
+}
+
+func (c *chunks) Write(row []byte) (int, error) {
+	if c.head == nil {
+		c.head = bytes.Clone(row)
+		c.buf = bytes.Clone(row)
+		return len(row), nil
+	}
+	if len(c.buf) > len(c.head) && len(c.buf)+len(row) > chunkSize {
+		if err := c.flush(); err != nil {
+			return 0, err
+		}
+	}
+	c.buf = append(c.buf, row...)
+	return len(row), nil
+}
+
+func (c *chunks) flush() error {
+	err := c.put(c.buf)
+	c.buf = append(c.buf[:0], c.head...)
+	return err
 }
 
 // Done 记下备份成功的时间，用来发现很久没有备份。
@@ -155,6 +175,7 @@ func Restore(ctx context.Context, db *store.DB, dataDir string, in io.Reader, fo
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return m, err
 	}
+	old = slices.DeleteFunc(old, func(e os.DirEntry) bool { return e.Name() == Dir })
 	if (used || len(old) > 0) && !force {
 		return m, fmt.Errorf("数据库或数据目录 %s 不是空的。确认要覆盖时加 --force，原有内容会被删除", dataDir)
 	}
@@ -186,6 +207,11 @@ func Restore(ctx context.Context, db *store.DB, dataDir string, in io.Reader, fo
 		return m, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	for _, t := range []string{"projects", "pools"} { // 迁移时已经建好默认的那一条，以备份为准
+		if _, err := tx.Exec(ctx, `DELETE FROM `+pgx.Identifier{t}.Sanitize()); err != nil {
+			return m, err
+		}
+	}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -223,7 +249,7 @@ func Restore(ctx context.Context, db *store.DB, dataDir string, in io.Reader, fo
 		if !slices.Contains(Tables, t) {
 			continue
 		}
-		if err := load(ctx, tx, t, tr); err != nil {
+		if err := load(ctx, tx, t, tr); err != nil { // 大的表分成几段，同一个名字会出现几次
 			return m, fmt.Errorf("恢复 %s 失败：%w", t, err)
 		}
 	}
@@ -265,11 +291,6 @@ func load(ctx context.Context, tx pgx.Tx, table string, r io.Reader) error {
 	var cols []string
 	for c := range strings.SplitSeq(strings.TrimSpace(head.String()), ",") {
 		cols = append(cols, pgx.Identifier{strings.Trim(c, `"`)}.Sanitize())
-	}
-	if table == "projects" || table == "pools" { // 迁移时已经建好默认的那一条，以备份为准
-		if _, err := tx.Exec(ctx, `DELETE FROM `+pgx.Identifier{table}.Sanitize()); err != nil {
-			return err
-		}
 	}
 	_, err := tx.Conn().PgConn().CopyFrom(ctx, r, `COPY `+pgx.Identifier{table}.Sanitize()+` (`+strings.Join(cols, ",")+`) FROM STDIN (FORMAT csv)`)
 	return err

@@ -243,11 +243,26 @@ targets: [{ deployment: demo, weight: 100 }]
 	failedRequest(t, addr, dir)
 
 	// 备份；换一个数据库和目录恢复；用原来的密码登录，节点自己连回来。
-	b := filepath.Join(t.TempDir(), "b.tar.gz")
-	must(t, "", "backup", "--database", db, "--data", dir, "-o", b)
+	b, private := filepath.Join(t.TempDir(), "b.tar.gz.age"), filepath.Join(t.TempDir(), "backup.key")
+	must(t, "", "backup", "key", "-o", private) // 2-K6
+	if _, err := cli(t, "", "backup", "key", "-o", private); err == nil {
+		t.Fatal("覆盖了已有的私钥")
+	}
+	text, err := os.ReadFile(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := regexp.MustCompile(`age1\w+`).FindString(string(text))
+	if _, err := cli(t, "", "backup", "--database", db, "--data", dir, "-o", b, "--public-key", "age1x"); err == nil {
+		t.Fatal("接受了写错的公钥")
+	}
+	must(t, "", "backup", "--database", db, "--data", dir, "-o", b, "--public-key", public)
 	stop()
 	db2, dir2 := testdb.URL(t), filepath.Join(t.TempDir(), "restored")
-	must(t, "", "restore", "--database", db2, "--data", dir2, b)
+	if _, err := cli(t, "", "restore", "--database", db2, "--data", dir2, b); err == nil || !strings.Contains(err.Error(), "--key") {
+		t.Fatalf("加密的备份没有私钥时应说明：%v", err)
+	}
+	must(t, "", "restore", "--database", db2, "--data", dir2, "--key", private, "--drill", b)
 	stop = start(t, addr, db2, dir2)
 	defer stop()
 	must(t, "new-password-1\n", "login", "https://"+addr, "--ca-sha256", fp)

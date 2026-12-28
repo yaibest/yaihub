@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +25,10 @@ type Store interface {
 	Put(ctx context.Context, name string, data []byte) error
 	Get(ctx context.Context, name string) ([]byte, error)
 	Delete(ctx context.Context, name string) error // 不存在时不算错
+	// Write 边写边存，大小不限，内存里最多放一段。write 出错或中断时什么都不留下。
+	Write(ctx context.Context, name string, write func(io.Writer) error) error
+	// List 按名字顺序列出以 prefix 开头的对象。
+	List(ctx context.Context, prefix string) ([]string, error)
 }
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -38,8 +44,8 @@ func check(name string) error {
 type Keys struct{ Access, Secret string }
 
 // Open 按地址打开存储：空或目录路径用本地目录；
-// s3://桶/前缀?endpoint=https://主机&region=区域 用对象存储。
-func Open(location, defaultDir string, k Keys) (Store, error) {
+// s3://桶/前缀?endpoint=https://主机&region=区域 用对象存储。client 为空时用默认的。
+func Open(location, defaultDir string, k Keys, client *http.Client) (Store, error) {
 	if location == "" {
 		location = defaultDir
 	}
@@ -78,13 +84,20 @@ func Open(location, defaultDir string, k Keys) (Store, error) {
 	if prefix != "" {
 		prefix += "/"
 	}
-	return &s3{endpoint: e, bucket: u.Host, prefix: prefix, region: region, keys: k, client: newClient()}, nil
+	if client == nil {
+		client = &http.Client{Timeout: s3Timeout}
+	}
+	return &s3{endpoint: e, bucket: u.Host, prefix: prefix, region: region, keys: k, client: client}, nil
 }
 
 // dir 把每个对象存成目录里的一个文件，只有控制面自己能读。
 type dir string
 
-func (d dir) Put(_ context.Context, name string, data []byte) error {
+func (d dir) Put(ctx context.Context, name string, data []byte) error {
+	return d.Write(ctx, name, func(w io.Writer) error { _, err := w.Write(data); return err })
+}
+
+func (d dir) Write(_ context.Context, name string, write func(io.Writer) error) error {
 	if err := check(name); err != nil {
 		return err
 	}
@@ -92,7 +105,7 @@ func (d dir) Put(_ context.Context, name string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(data)
+	err = write(f)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -104,6 +117,17 @@ func (d dir) Put(_ context.Context, name string, data []byte) error {
 		_ = os.Remove(f.Name())
 	}
 	return err
+}
+
+func (d dir) List(_ context.Context, prefix string) ([]string, error) {
+	es, err := os.ReadDir(string(d)) // 已经按名字排好
+	var out []string
+	for _, e := range es {
+		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), prefix) && nameRe.MatchString(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out, err
 }
 
 func (d dir) Get(_ context.Context, name string) ([]byte, error) {
