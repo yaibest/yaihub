@@ -32,9 +32,14 @@ import (
 	"github.com/yaibest/yaihub/internal/scrape"
 )
 
+// 采集间隔，见设计 13“采集什么”。变量形式便于测试改短。
+var (
+	sampleEvery = 5 * time.Second
+	fastEvery   = time.Second // 节点上有副本在压测时
+	statsEvery  = 15 * time.Second
+)
+
 const (
-	sampleEvery  = 5 * time.Second
-	statsEvery   = 15 * time.Second
 	ringSize     = 720 // 一小时
 	scrapeLimit  = 8 << 20
 	scrapeTime   = 3 * time.Second
@@ -83,12 +88,17 @@ type memberUsage struct {
 	mem int64
 }
 
-// sampleInterval 是采样间隔；节点上有副本在压测时每秒一次。
+// due 判断离上次是否满了 every。循环每隔 tick 才看一次，前后差几毫秒就会整整晚一轮，所以留半轮的余地。
+func due(last, now time.Time, every, tick time.Duration) bool {
+	return now.Sub(last) >= every-tick/2
+}
+
+// sampleInterval 是采样间隔。
 func (a *Agent) sampleInterval() time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.manifest != nil && a.manifest.FastMetrics {
-		return time.Second
+		return fastEvery
 	}
 	return sampleEvery
 }
@@ -140,7 +150,7 @@ func (a *Agent) metricsLoop(ctx context.Context) {
 				slog.Warn("读取加速卡指标失败", "err", err)
 			}
 		}
-		refresh := now.Sub(statsAt) >= statsEvery
+		refresh := due(statsAt, now, statsEvery, every)
 		if refresh {
 			statsAt = now
 		}

@@ -31,10 +31,10 @@ import (
 	"github.com/yaibest/yaihub/internal/wire"
 )
 
-const (
-	rpcTimeout  = 20 * time.Second
-	joinRetries = 10
-)
+const joinRetries = 10
+
+// rpcTimeout 是一次请求等控制面回答的时间。变量形式便于测试改短。
+var rpcTimeout = 20 * time.Second
 
 // serverAddr 把控制面网址变成 host:port。
 func serverAddr(server string) (hostport, host string, err error) {

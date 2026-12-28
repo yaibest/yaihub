@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/moby/moby/client"
-
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/bench"
 	"github.com/yaibest/yaihub/internal/node/launch"
@@ -244,11 +242,7 @@ func (a *Agent) leave(ctx context.Context, cleanCache bool) error {
 func (a *Agent) leaveNow() {
 	slog.Info("节点已被移除，节点代理停止工作")
 	if a.self != "" {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), dockerSlow)
-			defer cancel()
-			_, _ = a.dk.c.ContainerStop(ctx, a.self, client.ContainerStopOptions{})
-		}()
+		go func() { _ = a.dk.stop(context.Background(), a.self, 10) }()
 		time.Sleep(3 * time.Second)
 	}
 	a.quit(nil)
