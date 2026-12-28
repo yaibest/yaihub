@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -51,13 +50,14 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// fromContainer 是从本机的容器里访问网关的地址。
+func (s *stack) fromContainer() string {
+	return "http://host.docker.internal" + s.url[strings.LastIndex(s.url, ":"):]
+}
+
 // between 用 OpenAI 的 SDK 访问前面的网关，再看我们这边记下的用量：每个请求都分得出最终用户。
 func between(ctx context.Context, s *stack, kind string, f front) error {
-	_, port, err := net.SplitHostPort(strings.TrimPrefix(s.url, "http://"))
-	if err != nil {
-		return err
-	}
-	upstream, master := "http://host.docker.internal:"+port, wire.NewSecret("sk-")
+	upstream, master := s.fromContainer(), wire.NewSecret("sk-")
 	fmt.Println("启动", f.image)
 	id, err := docker(ctx, append([]string{"create", "--rm", "--label", "yaihub.compat=1", "--add-host", "host.docker.internal:host-gateway", "-p", "127.0.0.1::" + f.port,
 		"-e", "YAIHUB_KEY=" + s.key, "-e", "LITELLM_MASTER_KEY=" + master, f.image}, f.args...)...)

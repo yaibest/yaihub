@@ -68,7 +68,7 @@
 | 2-F1 | Responses 与 Messages 接口 | G1b | 两个接口经网关可用，统计用量；带 `previous_response_id` 的请求回到原来的副本 | [05](../design/05-gateway.md#识别服务名)、[07](../design/07-api.md) | 完成 |
 | 2-F2 | 模型配方 | G1b | 按模型推荐工具调用和推理解析参数，只预填、不拦截；配方是 `catalog/` 里的数据 | [12](../design/12-design-review.md#三第-2-阶段补的) | 完成 |
 | 2-F3 | LoRA | G1b | 一个部署加载多个适配器，每个适配器可以作为服务的目标 | [12](../design/12-design-review.md#三第-2-阶段补的) | 完成 |
-| 2-F4 | 兼容测试 | F1 | OpenAI Agents SDK、Claude Code、Dify 各有一个可重复执行的测试 | [12](../design/12-design-review.md#三第-2-阶段补的) | 部分完成。`test/compat`：Agents SDK 0.29.0 和 Claude Code 2.1.355 通过；Dify 只测了官方插件 0.0.93 的模型代码，没有跑整套 Dify |
+| 2-F4 | 兼容测试 | F1 | OpenAI Agents SDK、Claude Code、Dify 各有一个可重复执行的测试 | [12](../design/12-design-review.md#三第-2-阶段补的) | 完成 |
 
 ### G 其他
 
