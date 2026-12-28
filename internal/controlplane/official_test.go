@@ -156,6 +156,40 @@ func TestEveryDifferenceIsListed(t *testing.T) { // 2-J3
 	t.Logf("核对了 %d 种情况", checked)
 }
 
+// 官方推荐的命令原样粘贴进来，至少 95% 认得出引擎和模型。
+func TestOfficialCommandsImport(t *testing.T) { // 2-J7
+	snap, err := bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := []*api.EngineVersionSpec{builtinEngine(t, "sglang"), builtinEngine(t, "vllm")}
+	all, known := 0, 0
+	for _, e := range snap.Recipes {
+		r, err := recipes.Parse(e.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Recommended == nil || len(r.Recommended.Words()) == 0 {
+			continue
+		}
+		all++
+		var words []string
+		for _, w := range r.Recommended.Words() {
+			words = append(words, shellWord(w))
+		}
+		m, err := catalog.ImportCommand(strings.Join(words, " "), evs)
+		if err != nil || m.Engine.Engine != "vllm" || m.Model.Id != official(r.Recommended.Words()) {
+			t.Logf("%s：%v %q", e.ID, err, words)
+			continue
+		}
+		known++
+	}
+	t.Logf("%d 条官方命令，认得出 %d 条", all, known)
+	if all < 300 || known*100 < all*95 {
+		t.Errorf("应至少认得出 95%%")
+	}
+}
+
 const everyKind = `{"hf_id":"o/m","meta":{"title":"M","date_updated":"2026-12-23"},
  "model":{"model_id":"o/m","base_args":["--trust-remote-code","--tokenizer-mode","special","--max-model-len","262144","--gpu-memory-utilization","0.95","--brand-new-flag","x",
    "--tool-parser-plugin","/p.py","--allowed-local-media-path","/","--host","0.0.0.0","--hf-overrides","{\"a\": 1}"],
