@@ -208,7 +208,7 @@ func (s *Server) fenced(ctx context.Context, tx pgx.Tx) error {
 func (s *Server) presenceLoop(ctx context.Context) {
 	for {
 		c, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err := s.db.Exec(c, `INSERT INTO controllers (url) VALUES ($1) ON CONFLICT (url) DO UPDATE SET last_seen=now()`, s.cfg.AdvertiseURL)
+		_, err := s.db.Exec(c, `INSERT INTO controllers (url, metrics_port) VALUES ($1,$2) ON CONFLICT (url) DO UPDATE SET metrics_port=excluded.metrics_port, last_seen=now()`, s.cfg.AdvertiseURL, s.metricsPort())
 		if err == nil {
 			_, err = s.db.Exec(c, `DELETE FROM controllers WHERE last_seen < now()-interval '7 days'`)
 		}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaibest/yaihub/internal/pb"
@@ -82,6 +83,8 @@ func (c *counter) elsewhere() counts {
 type limiter struct {
 	now  func() time.Time
 	kick chan struct{} // 请上报协程马上上报
+
+	waiting atomic.Int32 // 正在等名额的请求数
 
 	mu       sync.Mutex
 	counters map[string]*counter
@@ -276,6 +279,8 @@ func (l *limiter) wait(ctx context.Context, d time.Duration, early bool) {
 	}
 	l.mu.Unlock()
 	defer l.mu.Lock()
+	l.waiting.Add(1)
+	defer l.waiting.Add(-1)
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {

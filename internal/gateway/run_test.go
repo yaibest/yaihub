@@ -36,6 +36,7 @@ type control struct {
 	mu      sync.Mutex
 	noAck   bool
 	hello   *pb.GatewayHello
+	hellos  int // 连过几次
 	stats   *pb.GatewayStats
 	batches []string
 	records int
@@ -70,6 +71,7 @@ func (c *control) Sync(s grpc.BidiStreamingServer[pb.GatewayMessage, pb.GatewayU
 		switch k := m.Kind.(type) {
 		case *pb.GatewayMessage_Hello:
 			c.hello = k.Hello
+			c.hellos++
 		case *pb.GatewayMessage_Stats:
 			c.stats = k.Stats
 		case *pb.GatewayMessage_Probe:

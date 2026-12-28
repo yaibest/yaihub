@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
@@ -60,6 +61,9 @@ type Config struct {
 	// VoiceStore 是音色的存放位置，空表示数据目录；格式见 objstore.Open。
 	VoiceStore string
 	S3Keys     objstore.Keys
+
+	// MetricsListen 是 Prometheus 指标端点的监听地址，空表示不提供。
+	MetricsListen string
 }
 
 // Server 是控制面实例。
@@ -78,6 +82,8 @@ type Server struct {
 	bench       benchManager
 	tune        tuneManager
 	started     time.Time
+	reconciled  prometheus.Histogram
+	metricsPort func() int32
 
 	nodes    *nodeHub
 	gateways *gatewayHub
@@ -122,7 +128,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1), recipesKick: make(chan struct{}, 1), recipesFast: recipesFast, blocked: map[string]string{}, hub: cfg.Hub}
+	s := &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1), recipesKick: make(chan struct{}, 1), recipesFast: recipesFast, blocked: map[string]string{}, hub: cfg.Hub, reconciled: prometheus.NewHistogram(reconcileDuration), metricsPort: func() int32 { return 0 }}
 	if err := s.init(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -320,8 +326,16 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tc *tls.Config) err
 		BaseContext: func(net.Listener) context.Context { return ctx }, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug)}
 	var wg sync.WaitGroup
 	// 调和、清理、告警、指标都由主实例做。
-	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.catalogLoop}
+	jobs := []func(context.Context){s.watch.loop, s.reconcileLoop, s.upgradeLoop, s.housekeeping, s.notifyLoop, s.shipLoop, s.metricsLoop, s.benchLoop, s.recipesLoop, s.catalogLoop, s.watchSnapshots}
 	wg.Go(func() { s.leaderLoop(ctx, jobs) })
+	if m := s.listenMetrics(ctx); m != nil {
+		wg.Go(func() {
+			m.Run(ctx, func(err error) {
+				slog.Warn("指标端口无法监听，Prometheus 暂时抓取不到", "address", s.cfg.MetricsListen, "err", err)
+			})
+		})
+		s.metricsPort = m.Port
+	}
 	wg.Go(func() { s.presenceLoop(ctx) })
 	go func() {
 		<-ctx.Done()

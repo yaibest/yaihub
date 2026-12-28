@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/yaibest/yaihub/internal/scrape"
 )
 
 const (
@@ -34,12 +36,16 @@ type Config struct {
 	TLSCert   string // 对外证书，和 TLSKey 都为空时提供 HTTP
 	TLSKey    string
 
+	MetricsListen string // Prometheus 指标端点，空表示不提供
+
 	// OnListen 在开始监听后调用，供测试得到实际地址。
 	OnListen func(net.Addr)
 	// CertCheck 是检查证书文件变化的间隔，默认 10 秒。
 	CertCheck time.Duration
 	// VoiceSweep 是清理已删除音色的间隔，默认 1 分钟。
 	VoiceSweep time.Duration
+	// QuietFor 是多久没听到控制面的消息就重新连接，默认 30 秒。
+	QuietFor time.Duration
 }
 
 // Run 启动网关，直到 ctx 结束。退出时先停止接收新请求，等进行中的请求最多 30 秒。
@@ -67,7 +73,17 @@ func Run(ctx context.Context, cfg Config) error {
 	proxy := NewProxy(spoolDir, usage.add)
 	proxy.log = usage.log
 	defer proxy.transport.CloseIdleConnections()
+	if cfg.QuietFor <= 0 {
+		cfg.QuietFor = quietFor
+	}
 	l := &link{cfg: cfg, proxy: proxy, usage: usage}
+	var metrics *scrape.Endpoint
+	if cfg.MetricsListen != "" { // 先监听，连上控制面时要报端口
+		g := scrape.NewRegistry()
+		g.MustRegister(l, proxy.meters.requests, proxy.meters.tokens, proxy.meters.first, proxy.meters.total)
+		metrics = scrape.Listen(ctx, cfg.MetricsListen, l.metricsToken, g)
+	}
+	l.port = metrics.Port
 	proxy.voices.fetch = l.voice
 	if cfg.VoiceSweep <= 0 {
 		cfg.VoiceSweep = voiceSweep
@@ -97,6 +113,13 @@ func Run(ctx context.Context, cfg Config) error {
 		srv.TLSConfig, scheme = cert.config(), "https"
 	}
 	wg.Go(func() { l.run(background) })
+	if metrics != nil {
+		wg.Go(func() {
+			metrics.Run(background, func(err error) {
+				slog.Warn("指标端口无法监听，Prometheus 暂时抓取不到", "address", cfg.MetricsListen, "error", err)
+			})
+		})
+	}
 	wg.Go(func() { proxy.watchLoad(background) })
 	wg.Go(func() { proxy.watchVoices(background, cfg.VoiceSweep, l.connected) })
 	wg.Go(func() {

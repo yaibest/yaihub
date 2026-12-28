@@ -27,6 +27,7 @@
 | 网关 | GPU 节点 | 20000–24999 |
 | GPU 节点之间（跨节点副本） | GPU 节点 | 25000–29999 |
 | Prometheus（可选） | GPU 节点 | 19091 |
+| Prometheus（可选） | 控制节点 | 19092（网关）、19093（控制面） |
 
 副本端口由节点代理在主机防火墙上限制为只允许网关访问，不需要手工配置。节点上有别的程序在用这两段端口时，接入前检查会给出一段能用的，在加入命令末尾加上 `--replica-ports` 和 `--dist-ports` 即可。
 
@@ -126,7 +127,7 @@ yaihub node resume gpu-01
 
 ## 监控
 
-- Prometheus 用控制面做服务发现，新加入的节点会自动出现。把 `<数据目录>/server/` 里的 `metrics.token` 和 `gateway/ca.crt` 复制过去，让运行 Prometheus 的用户能读到，再加上这一段：
+- Prometheus 用控制面做服务发现，节点、网关、控制面都会自动出现，新加入的也一样。把 `<数据目录>/server/` 里的 `metrics.token` 和 `gateway/ca.crt` 复制过去，让运行 Prometheus 的用户能读到，再加上这一段：
 
   ```yaml
   scrape_configs:
@@ -138,7 +139,7 @@ yaihub node resume gpu-01
           tls_config: { ca_file: /etc/prometheus/ca.crt }   # 控制面用企业证书时去掉这一行
   ```
 
-  这个令牌只能读指标，不能访问别的管理接口。
+  这个令牌只能读指标，不能访问别的管理接口。有哪些指标见 [指标](../design/19-observability.md#1-指标)。端口被占用时，在 `.env` 里用 `YAIHUB_METRICS_PORT`（控制面）和 `YAIHUB_GATEWAY_METRICS_PORT`（网关）换掉。
 - 重要事件可以推送到企业微信、钉钉、飞书、邮件或 webhook，在“设置 → 推送渠道”里配置。先把机器人地址存成凭据。
 - 事件、审计日志和请求记录可以外送到 Loki、OTLP 或 syslog，在“设置 → 日志外送”里配置。
 - 平台自己的日志用 `docker compose logs`，已限制大小：每个文件 50 MB，最多 5 个。

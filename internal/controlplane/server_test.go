@@ -513,19 +513,61 @@ var opRe = regexp.MustCompile(`(?m)^  (/\S*):$|^    (get|post|put|delete):`)
 // Prometheus 用抓取指标的令牌做服务发现，不用人的账号；这个令牌不能访问别的接口。
 func TestPrometheusDiscovery(t *testing.T) {
 	t.Parallel()
-	c := newCluster(t, nil)
+	c := newCluster(t, func(cfg *Config) { cfg.MetricsListen = "127.0.0.1:0" })
 	c.node(simnode.Config{Name: "gpu-01", Devices: 1})
+	c.gatewayAt("gw-1", c.addr)
 	b, err := os.ReadFile(filepath.Join(c.dir, "metrics.token"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := *c.admin
 	p.token = strings.TrimSpace(string(b))
-	eventually(t, 5*time.Second, "列出节点的指标地址", func() bool {
+	at := map[string]string{} // 节点、网关、控制面各一个
+	eventually(t, 5*time.Second, "列出节点、网关、控制面的指标地址", func() bool {
 		var ts []api.PrometheusTarget
 		p.ok("GET", "/prometheus/targets", nil, &ts)
-		return len(ts) == 1 && slices.Equal(ts[0].Targets, []string{"127.0.0.1:19091"}) && ts[0].Labels["node"] == "gpu-01"
+		clear(at)
+		for _, x := range ts {
+			for k, v := range x.Labels {
+				at[k+"="+v] = strings.Join(x.Targets, ",")
+			}
+		}
+		return len(ts) == 3 && at["node=gpu-01"] == "127.0.0.1:19091" && at["gateway=gw-1"] != "" && at["server=127.0.0.1"] != ""
 	})
+	scrape := func(address, token string) (int, string) {
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", "http://"+address+"/metrics", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	c.admin.ok("PUT", "/settings", func() (g api.GlobalSettings) { // 2-K3：积压要看得出是 0
+		c.admin.ok("GET", "/settings", nil, &g)
+		g.Channels = []api.Channel{{Name: "ops", Type: api.ChannelWebhook, Url: "http://127.0.0.1:1"}}
+		g.LogSinks = []api.LogSink{{Name: "loki", Type: api.SinkLoki, Address: "http://127.0.0.1:1", Requests: true}}
+		return g
+	}(), nil)
+	for who, want := range map[string][]string{
+		"gateway=gw-1":     {"yaihub_gateway_connected 1", "yaihub_gateway_snapshot_timestamp_seconds 1", "yaihub_gateway_waiting_requests 0", "go_goroutines "},
+		"server=127.0.0.1": {"yaihub_server_leader 1", "yaihub_server_database_up 1", "yaihub_server_database_seconds ", "yaihub_server_snapshot_timestamp_seconds 1", `yaihub_server_node_online{node="gpu-01"} 1`, "yaihub_server_gateways_online 1", `yaihub_server_push_backlog{channel="ops"} 0`, `yaihub_server_ship_backlog{sink="loki",stream="requests"} 0`, "yaihub_server_reconcile_seconds_count ", "go_goroutines "},
+	} {
+		if code, _ := scrape(at[who], "ym-wrong"); code != http.StatusUnauthorized {
+			t.Errorf("%s：令牌不对应当拒绝，得到 %d", who, code)
+		}
+		eventually(t, 10*time.Second, who+" 的指标都有", func() bool {
+			_, out := scrape(at[who], p.token)
+			for _, x := range want {
+				if !strings.Contains(out, "\n"+x) {
+					return false
+				}
+			}
+			return true
+		})
+	}
 	if code, b := p.do("GET", "/nodes", nil); code != http.StatusUnauthorized {
 		t.Errorf("指标令牌不应当能访问别的接口：%d %s", code, b)
 	}

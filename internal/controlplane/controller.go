@@ -25,7 +25,9 @@ func (s *Server) reconcileLoop(ctx context.Context) {
 		if err := s.reconcile(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("调和失败，稍后重试", "err", err)
 		}
-		if d := time.Since(start); d > time.Second {
+		d := time.Since(start)
+		s.reconciled.Observe(d.Seconds())
+		if d > time.Second {
 			slog.Warn("调和耗时过长", "duration", d)
 		}
 		select {

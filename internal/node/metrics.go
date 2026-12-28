@@ -4,7 +4,6 @@ package node
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
@@ -29,6 +29,7 @@ import (
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/pb"
+	"github.com/yaibest/yaihub/internal/scrape"
 )
 
 const (
@@ -397,39 +398,22 @@ func (h *hostCounters) sample(dir string) *pb.NodeSample {
 
 // serveMetrics 提供 Prometheus 端点。令牌由控制面下发，没有收到之前拒绝抓取。
 func (a *Agent) serveMetrics(ctx context.Context) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+	token := func() string {
 		a.mu.Lock()
-		token := ""
-		if a.manifest != nil {
-			token = a.manifest.MetricsToken
+		defer a.mu.Unlock()
+		if a.manifest == nil {
+			return ""
 		}
-		a.mu.Unlock()
-		if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "需要指标令牌", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", string(expfmt.NewFormat(expfmt.TypeTextPlain)))
-		for _, f := range a.gather() {
-			if _, err := expfmt.MetricFamilyToText(w, f); err != nil {
-				return
-			}
-		}
-	})
-	srv := &http.Server{Addr: a.opt.MetricsListen, Handler: mux, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second}
-	go func() { <-ctx.Done(); _ = srv.Close() }()
-	for ctx.Err() == nil {
-		if err := srv.ListenAndServe(); errors.Is(err, http.ErrServerClosed) {
-			return
-		} else if err != nil {
-			a.event(api.LevelWarn, "", "MetricsPortBusy", fmt.Sprintf("指标端口 %s 无法监听，Prometheus 暂时抓取不到：%v", a.opt.MetricsListen, err))
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(30 * time.Second):
-		}
+		return a.manifest.MetricsToken
 	}
+	self := scrape.NewRegistry()
+	g := prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) {
+		own, err := self.Gather()
+		return a.gather(own), err
+	})
+	scrape.Listen(ctx, a.opt.MetricsListen, token, g).Run(ctx, func(err error) {
+		a.event(api.LevelWarn, "", "MetricsPortBusy", fmt.Sprintf("指标端口 %s 无法监听，Prometheus 暂时抓取不到：%v", a.opt.MetricsListen, err))
+	})
 }
 
 type labelSet []*dto.LabelPair
@@ -442,9 +426,12 @@ func lbl(kv ...string) labelSet {
 	return out
 }
 
-// gather 汇总设备、节点、副本和引擎指标。引擎原有的指标保留名字，加上部署、副本、成员标签。
-func (a *Agent) gather() []*dto.MetricFamily {
+// gather 汇总节点代理自己的、设备、节点、副本和引擎的指标。引擎原有的指标保留名字，加上部署、副本、成员标签。
+func (a *Agent) gather(own []*dto.MetricFamily) []*dto.MetricFamily {
 	fams := map[string]*dto.MetricFamily{}
+	for _, f := range own {
+		fams[f.GetName()] = f
+	}
 	gauge := func(name, help string, v float64, l labelSet) {
 		f := fams[name]
 		if f == nil {
