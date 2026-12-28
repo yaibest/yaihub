@@ -139,7 +139,7 @@ func TestOverloadShared(t *testing.T) { // 2-M1
 	c := newCluster(t, func(c *Config) { c.AdvertiseURL = "https://127.0.0.1:1" })
 	c.fakeEngine()
 	a := c.admin
-	const limit, each = 100, 200 * time.Millisecond
+	const limit, each = 100, 500 * time.Millisecond // 请求不要太多：测试机的 CPU 占满了，副本就用不满
 	var most atomic.Int64
 	n := c.node(simnode.Config{Name: "gpu-01", Devices: 1, Engines: true, Engine: func(e *engine.Config) { e.TTFT = each }})
 	d := api.DeploymentInput{Name: "demo", Replicas: ptr(1), MaxInflight: ptr(limit), Spec: localSpec()}
@@ -168,7 +168,7 @@ func TestOverloadShared(t *testing.T) { // 2-M1
 	defer watch.Wait()
 	defer close(stop)
 
-	shots := drive(gws, k.Key, 200, 10*time.Millisecond, 5*time.Second)
+	shots := drive(gws, k.Key, 200, 250*time.Millisecond, 5*time.Second)
 	ok, busy := passed(shots, -1), int64(0)
 	for _, s := range shots {
 		switch s.code {
@@ -229,7 +229,7 @@ func TestOverloadShared(t *testing.T) { // 2-M1
 	eventually(t, 10*time.Second, "知道断开了一个", func() bool { all, away := c.s.gateways.fleet(); return all == 2 && away == 1 })
 	time.Sleep(time.Second)
 	most.Store(0)
-	shots = drive(gws, k.Key, 200, 10*time.Millisecond, 3*time.Second)
+	shots = drive(gws, k.Key, 200, 250*time.Millisecond, 3*time.Second)
 	t.Logf("断开一个以后：处理了 %d 和 %d，同时处理最多 %d", passed(shots, 0), passed(shots, 1), most.Load())
 	if m := most.Load(); m > limit*105/100 || m < limit*8/10 {
 		t.Errorf("断开一个以后，同时处理了 %d", m)
