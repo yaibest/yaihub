@@ -50,6 +50,7 @@
 | 官方配方是公开仓库，被人改成恶意的启动方式 | 只当作建议，全部内容在部署前显示；只自动用引擎官方的镜像仓库，比较完整的地址；去掉会加载别的程序的环境变量，引擎版本已经设好的安全设置改不了；执行仓库代码、加载别的代码的参数都要勾选信任；节点本地策略照常检查；`TestRecommendFromOfficial`、`TestLaunchImage`。细则见 [15](../design/15-easy-deploy.md#安全) |
 | 从取配方的请求里，看出公司在用什么模型 | 每天取全部配方，在本地匹配，不按用户的选择去取；可以关掉，或改成内部的镜像地址；`TestUpstreamRecipes` |
 | 请求记录里有敏感内容 | 不记提示词和回答；按项目分，使用者只看得到自己的；保留 7 天；`TestRequestLog`、`TestRequestLogs`、`TestUserRequestsHideReplicas` |
+| 访问日志、追踪把内容带出平台 | 默认关，只有管理员能打开；没有提示词、回答、最终用户和密钥；没有密钥的人写不进收集器；外部来源收不到追踪的编号；`TestAccessLog`、`TestTrace`、`TestTraceSessionsAndExternal` |
 | 最终用户的标识是手机号、邮箱 | 默认不记；可以只记哈希，拿到数据库也不能一个个号码去试；不转给引擎，不进日志、请求记录、指标和备份；只有看得到这把密钥用量的人能查；保留 90 天；`TestEndUser`、`TestEndUserUsage` |
 | 业务数据发给外部模型 | 默认关；只有管理员能接，服务和密钥所在的项目都要放行，体验页也一样；自己的卡忙不过来时不会自动转去；请求头重新写，去掉最终用户标识，让对方不要保存；界面、响应头、用量都标明；`TestExternalApproval`、`TestExternalOverload`、`TestExternalRequest`、`TestExternalTraffic`。细则见 [17](../design/17-distribution.md#外部来源) |
 | 用外部来源的地址探测内网 | 只有管理员能填；只支持 https，不跟随跳转；`TestExternalProviders`、`TestExternalFails` |
