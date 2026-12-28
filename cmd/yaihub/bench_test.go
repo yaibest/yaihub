@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -62,7 +63,7 @@ func TestBenchCommands(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- gateway.Run(ctx, gateway.Config{ID: "gw-1", Listen: gw, Server: "https://" + addr, CAFile: filepath.Join(dir, "gateway", "ca.crt"), TokenFile: filepath.Join(dir, "gateway", "token"), DataDir: t.TempDir(), OnListen: func(net.Addr) {}})
+		done <- gateway.Run(ctx, gateway.Config{ID: "gw-1", AccessLog: io.Discard, Listen: gw, Server: "https://" + addr, CAFile: filepath.Join(dir, "gateway", "ca.crt"), TokenFile: filepath.Join(dir, "gateway", "token"), DataDir: t.TempDir(), OnListen: func(net.Addr) {}})
 	}()
 	defer func() {
 		cancel()
