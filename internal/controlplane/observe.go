@@ -505,7 +505,7 @@ func (s *Server) overview(ctx context.Context) (api.Overview, error) {
 		if !sees(ctx, d.Project) {
 			continue
 		}
-		v := s.depView(d, by[d.Name], nil)
+		v := s.depView(d, by[d.Name], usedBy{})
 		out.ReplicasWanted += d.Want
 		out.ReplicasReady += min(v.Ready, d.Want)
 		switch {
@@ -517,6 +517,16 @@ func (s *Server) overview(ctx context.Context) (api.Overview, error) {
 			add(api.LevelWarn, depObj(d.Name), fmt.Sprintf("部署 %s 只有 %d/%d 个副本就绪", d.Name, v.Ready, d.Want), v.Message, d.UpdatedAt)
 		case v.NearLimit:
 			add(api.LevelWarn, depObj(d.Name), "部署 "+d.Name+" 接近上限", v.NearLimitReason, time.Time{})
+		}
+	}
+	using, err := s.usingFallbacks(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, u := range using {
+		if sees(ctx, u.Project) {
+			title, msg := u.text()
+			add(u.level(), "service/"+u.Service, title, msg, u.Since)
 		}
 	}
 	if _, n := s.gateways.inflight(); n == 0 && time.Since(s.startedAt()) > 30*time.Second {

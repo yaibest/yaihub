@@ -24,6 +24,7 @@ type World struct {
 	Projects map[string]*Project
 	// ServiceProject 是服务所在的项目，生成网关快照时填。
 	ServiceProject map[string]string
+	Services       []service
 
 	reserved map[string]reservation // 设备 → 预留它的等待中副本
 }

@@ -30,6 +30,9 @@ import (
 // headerReplica 是回给体验页的响应头，写着是哪个副本回答的。
 const headerReplica = "X-Yaihub-Replica"
 
+// headerTarget 是回给所有调用方的响应头，写着请求由哪个目标处理。用了备用目标时，看它就知道。
+const headerTarget = "X-Yaihub-Target"
+
 // headerEndUser 写着请求是替哪个最终用户发的，只用来统计，不转给引擎。
 const headerEndUser = "X-Yaihub-End-User"
 
@@ -170,7 +173,7 @@ func newConfig(s *pb.GatewaySnapshot) *config {
 	}
 	for _, x := range s.Services {
 		c.services[x.Name] = x
-		for _, t := range x.Targets {
+		for _, t := range slices.Concat(x.Targets, x.Fallback) {
 			if x.Routing == routingLeastLoad {
 				c.byLoad[t.Deployment] = true
 			}
@@ -198,6 +201,7 @@ type Proxy struct {
 	meters    *meters
 
 	limits   *limiter
+	fallback *fallbackBook
 	quotas   *quotaBook
 	sessions *sessionBook
 	voices   *voiceBook
@@ -207,7 +211,7 @@ const routingLeastLoad = "least_load"
 
 // NewProxy 新建处理器。spoolDir 存放上传中的大文件，record 接收用量记录。
 func NewProxy(spoolDir string, record func(*pb.RequestRecord)) *Proxy {
-	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), quotas: newQuotaBook(""), sessions: newSessionBook(), meters: newMeters()}
+	p := &Proxy{bal: newBalancer(), spoolDir: spoolDir, record: record, now: time.Now, limits: newLimiter(), fallback: newFallbackBook(), quotas: newQuotaBook(""), sessions: newSessionBook(), meters: newMeters()}
 	// 副本所在的机器突然断网时，对端不会关闭连接。空闲 5 秒后每 3 秒探测一次，3 次没有回应就断开，
 	// 调用方在 15 秒左右收到错误，而不是一直等到超时。
 	d := &net.Dialer{Timeout: dialTimeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 3 * time.Second, Count: 3}, Control: limitUnacked}
@@ -499,11 +503,15 @@ type exchange struct {
 	code     string // 错误代码，成功时为空
 	stream   bool
 
-	model   string // 请求里写的服务名
-	service string
-	targets []target
-	idle    time.Duration
-	total   time.Duration
+	model    string // 请求里写的服务名
+	service  string
+	targets  []target
+	fallback []target // 备用目标，按顺序
+	tier     int      // 现在用的是第几个备用目标，0 是还在用 targets
+	tries    int      // 在这一层试过几个副本
+	busy     bool     // 用备用目标是因为接不下，不是坏了
+	idle     time.Duration
+	total    time.Duration
 
 	wrote     bool // 已开始向调用方返回内容
 	firstByte time.Time
@@ -678,6 +686,9 @@ func (x *exchange) route(service string) *apiError {
 	for _, t := range s.Targets {
 		x.targets = append(x.targets, target{t.Deployment, t.Weight, t.Adapter})
 	}
+	for _, t := range s.Fallback {
+		x.fallback = append(x.fallback, target{t.Deployment, 1, t.Adapter})
+	}
 	x.byLoad = s.Routing == routingLeastLoad
 	if s.StreamIdleMs > 0 {
 		x.idle = time.Duration(s.StreamIdleMs) * time.Millisecond
@@ -706,18 +717,43 @@ func (x *exchange) pin(model, replica string) *apiError {
 	return nil
 }
 
+// pick 选一个副本。分流的目标都用不了时，依次换到备用目标；换过去就不再回头。tried 是已经试过的。
 func (x *exchange) pick(tried map[string]bool, estimate int64) (*lease, *apiError) {
-	c := choice{targets: x.targets, path: x.r.URL.Path, tried: tried, estimate: estimate, byLoad: x.byLoad}
+	c := choice{path: x.r.URL.Path, tried: tried, estimate: estimate, byLoad: x.byLoad}
 	switch {
 	case x.benchmark != "":
 		c.only, c.benchmark = x.benchmark, true
-	case x.sticky != "":
+	case x.sticky != "": // 之前的响应可能就是备用目标给的
 		c.only, c.sticky, c.endpoint = x.sticky, true, x.endpoint
 	}
 	if isUpgrade(x.r) {
 		c.sessions = x.p.limits.sessions
 	}
-	l, err := x.p.bal.pick(c)
+	var err error
+	for {
+		c.targets, c.voice = x.targets, x.tier > 0 && x.voice != nil
+		if c.sticky {
+			c.targets = slices.Concat(x.targets, x.fallback)
+		} else if x.tier > 0 {
+			c.targets = x.fallback[x.tier-1 : x.tier]
+		}
+		failed := errNoReplica
+		if x.tries <= maxRetries {
+			var l *lease
+			if l, failed = x.p.bal.pick(c); failed == nil {
+				return l, nil
+			}
+		}
+		if err == nil {
+			err = failed
+		}
+		// 分流的目标还好好的，只是不支持这个接口，那是请求写错了，不转。
+		if c.only != "" || x.tier == len(x.fallback) || x.tier == 0 && errors.Is(failed, errNoPath) {
+			break
+		}
+		x.busy = x.busy || errors.Is(failed, errFull)
+		x.tier, x.tries = x.tier+1, 0
+	}
 	what := "服务 " + x.service
 	if x.service == "" {
 		what = "部署 " + x.targets[0].deployment
@@ -727,12 +763,10 @@ func (x *exchange) pick(tried map[string]bool, estimate int64) (*lease, *apiErro
 		return nil, &apiError{status: http.StatusNotFound, typ: "invalid_request_error", code: "endpoint_not_supported", text: fmt.Sprintf("%s 不支持接口 %s。请换用支持它的服务，或在引擎版本的 endpoints 里声明这个接口", what, x.r.URL.Path)}
 	case errors.Is(err, errFull):
 		return nil, sessionsFull(what)
-	case err != nil && x.sticky != "" && !x.serves(x.sticky):
+	case x.sticky != "" && !x.serves(x.sticky):
 		return nil, previousNotFound()
-	case err != nil:
-		return nil, unavailable("no_available_replica", "%s 暂时没有可用的副本。请稍后重试，或在控制台查看部署状态", what)
 	}
-	return l, nil
+	return nil, unavailable("no_available_replica", "%s 暂时没有可用的副本。请稍后重试，或在控制台查看部署状态", what)
 }
 
 func sessionsFull(what string) *apiError {
@@ -740,10 +774,18 @@ func sessionsFull(what string) *apiError {
 		text: what + " 的实时会话已满。请等其他会话结束后重试，或让管理员增加副本、调大部署的 maxSessions"}
 }
 
+// answered 表示副本接住了请求：恢复它，用的是备用目标时记一笔。
+func (x *exchange) answered(l *lease) {
+	l.ok()
+	if x.tier > 0 {
+		x.p.fallback.use(x.service, l.deployment, x.busy, x.p.now())
+	}
+}
+
 // serves 判断副本还在，并且属于当前服务。
 func (x *exchange) serves(replica string) bool {
 	d, _ := x.p.bal.find(replica)
-	return slices.ContainsFunc(x.targets, func(t target) bool { return t.deployment == d })
+	return slices.ContainsFunc(slices.Concat(x.targets, x.fallback), func(t target) bool { return t.deployment == d })
 }
 
 var hopHeaders = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
@@ -872,20 +914,27 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 		return x.reject(e), tokens{}
 	}
 	defer func() { l.release() }()
-	for attempt := 0; ; attempt++ {
+	for {
 		x.lease = l
 		x.attempts++
+		x.tries++
 		tried[l.replicaID] = true
+		var resp *http.Response
+		var sent bool
+		var err error
 		if x.voice != nil {
 			x.enter(stageConnect)
-			if e := x.p.voices.ensure(ctx, l, x.voice.Id); e != nil {
+			var e *apiError
+			if e, err = x.p.voices.ensure(ctx, l, x.voice.Id); e != nil {
 				if ctx.Err() != nil {
 					return x.aborted(context.Cause(ctx)), tokens{}
 				}
 				return x.reject(e), tokens{}
 			}
 		}
-		resp, sent, err := x.send(ctx, l, pl)
+		if err == nil {
+			resp, sent, err = x.send(ctx, l, pl)
+		}
 		if err == nil && x.voice != nil && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound) && x.p.voices.restore(ctx, l, x.voice.Id) {
 			_ = resp.Body.Close() // 副本重启过，音色没了；补上之后再发一次
 			resp, sent, err = x.send(ctx, l, pl)
@@ -896,7 +945,7 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 		case err != nil:
 			l.fail()
 			slog.Warn("转发失败，已暂时摘除副本", "request", x.id, "deployment", l.deployment, "replica", l.index, "address", l.addr, "sent", sent, "error", err)
-			if !sent && attempt < maxRetries {
+			if !sent {
 				if n, _ := x.pick(tried, pl.estimate); n != nil {
 					l.release()
 					l = n
@@ -911,7 +960,7 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 		case resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusBadGateway:
 			l.fail()
 			slog.Warn("副本返回错误，已暂时摘除", "request", x.id, "deployment", l.deployment, "replica", l.index, "status", resp.StatusCode)
-			if resp.StatusCode == http.StatusServiceUnavailable && attempt < maxRetries {
+			if resp.StatusCode == http.StatusServiceUnavailable {
 				if n, _ := x.pick(tried, pl.estimate); n != nil {
 					_ = resp.Body.Close()
 					l.release()
@@ -920,7 +969,7 @@ func (x *exchange) forward(pl *payload) (int, tokens) {
 				}
 			}
 		default:
-			l.ok()
+			x.answered(l)
 		}
 		tk, err := x.relay(resp, pl, dog)
 		_ = resp.Body.Close()
@@ -1001,6 +1050,7 @@ func (x *exchange) relay(resp *http.Response, pl *payload, dog *watchdog) (token
 	}
 	h.Del(headerReplica)
 	h.Set(headerRequest, x.id) // 有的引擎也会返回编号，以网关的为准
+	h.Set(headerTarget, x.lease.deployment)
 	if x.who.person != nil {
 		h.Set(headerReplica, x.lease.title())
 	}

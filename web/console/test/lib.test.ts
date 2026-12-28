@@ -137,6 +137,7 @@ describe('其他', () => {
     expect(parseHash(href('models', 'a/b'))).toMatchObject({ page: 'models', args: ['a/b'] })
     expect(parseHash('#/playground?service=qwen4').query.get('service')).toBe('qwen4')
     expect(objectHref('node/gpu-01')).toBe('#/nodes/gpu-01')
+    expect(objectHref('service/a b')).toBe('#/services?q=a%20b')
   })
   it('拼地址', () => expect(buildUrl('/nodes/{name}', { name: 'a/b' }, { x: undefined, y: 1 })).toBe('/api/v1/nodes/a%2Fb?y=1'))
   it('日志子协议', () => expect(logProtocols('t')).toEqual(['yaihub', 'bearer.t']))

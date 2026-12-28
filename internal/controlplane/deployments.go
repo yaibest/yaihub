@@ -425,7 +425,7 @@ func (s *Server) DeleteDeployment(w http.ResponseWriter, r *http.Request, name s
 	auditOf(ctx).object = depObj(name)
 	err := s.locked(ctx, func(tx pgx.Tx) error {
 		var svc []string
-		if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(name), '{}') FROM services WHERE spec->'targets' @> jsonb_build_array(jsonb_build_object('deployment', $1::text))`, name).Scan(&svc); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM services WHERE spec->'targets' || coalesce(spec->'fallback', '[]') @> jsonb_build_array(jsonb_build_object('deployment', $1::text))`, name).Scan(&svc); err != nil {
 			return err
 		}
 		if len(svc) > 0 {
@@ -551,10 +551,10 @@ func (s *Server) deploymentView(ctx context.Context, name string) (api.Deploymen
 	return s.depView(w.Deployments[0], w.Replicas, svc[name]), err
 }
 
-func (s *Server) depView(d *Deployment, reps []*Replica, services []string) api.Deployment {
+func (s *Server) depView(d *Deployment, reps []*Replica, by usedBy) api.Deployment {
 	out := api.Deployment{Name: d.Name, Project: d.Project, Version: d.Version, Replicas: d.Want, Revision: d.Revision, Color: d.Color, Kind: d.Kind, Vision: d.Vision,
 		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
-		Services: services, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+		Services: by.services, FallbackFor: by.fallback, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if v := d.Revisions[d.Revision]; v != nil {
 		out.Spec = v.Input
 	}

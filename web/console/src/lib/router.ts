@@ -123,7 +123,7 @@ export function objectHref(object: string): string | undefined {
     case 'model':
       return href('models', name)
     case 'service':
-      return href('services')
+      return `${href('services')}?q=${encodeURIComponent(name)}`
     case 'engine':
       return href('engines')
     case 'project':

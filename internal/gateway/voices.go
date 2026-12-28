@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -68,45 +69,57 @@ func (v *voiceBook) state(l *lease) *voiceState {
 	return s
 }
 
-// ensure 确认副本里有这个音色，没有就注册。
-func (v *voiceBook) ensure(ctx context.Context, l *lease, id string) *apiError {
+// unreachable 是连不上副本，和副本不接受区分开。
+type unreachable struct{ error }
+
+func (u unreachable) Unwrap() error { return u.error }
+
+// ensure 确认副本里有这个音色，没有就注册。error 不为空表示连不上，应换一个副本。
+func (v *voiceBook) ensure(ctx context.Context, l *lease, id string) (*apiError, error) {
 	if l.voices == nil {
-		return &apiError{status: http.StatusBadRequest, typ: "invalid_request_error", code: "voice_not_supported", text: "部署 " + l.deployment + " 的引擎不支持上传的音色。请换用支持它的服务，或使用引擎自带的音色"}
+		return &apiError{status: http.StatusBadRequest, typ: "invalid_request_error", code: "voice_not_supported", text: "部署 " + l.deployment + " 的引擎不支持上传的音色。请换用支持它的服务，或使用引擎自带的音色"}, nil
 	}
 	s := v.state(l)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	name := engineVoice(id)
 	if s.known[name] {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, voiceTimeout)
 	defer cancel()
 	if !s.listed {
 		// 网关重启过，或其他网关已经注册过。
-		if known, err := v.list(ctx, voiceSpot{l.addr, l.engineKey}, l.voices); err == nil {
+		known, err := v.list(ctx, voiceSpot{l.addr, l.engineKey}, l.voices)
+		if err == nil {
 			s.known, s.listed = known, true
 			if known[name] {
-				return nil
+				return nil, nil
 			}
+		}
+		if errors.As(err, &unreachable{}) {
+			return nil, err
 		}
 	}
 	return v.register(ctx, l, s, id)
 }
 
-func (v *voiceBook) register(ctx context.Context, l *lease, s *voiceState, id string) *apiError {
+func (v *voiceBook) register(ctx context.Context, l *lease, s *voiceState, id string) (*apiError, error) {
 	c, err := v.fetch(ctx, id)
 	if err != nil {
 		slog.Warn("取音色失败", "voice", id, "error", err)
-		return unavailable("voice_unavailable", "暂时取不到这个音色的参考音频。请稍后重试；一直失败时请检查网关与控制面的连接和音色存储")
+		return unavailable("voice_unavailable", "暂时取不到这个音色的参考音频。请稍后重试；一直失败时请检查网关与控制面的连接和音色存储"), nil
 	}
 	if err := v.upload(ctx, l, engineVoice(id), c); err != nil {
 		slog.Warn("向副本注册音色失败", "voice", id, "deployment", l.deployment, "replica", l.index, "error", err)
-		return &apiError{status: http.StatusBadGateway, typ: "server_error", code: "voice_register_failed", text: "副本没有接受这个音色：" + err.Error()}
+		if errors.As(err, &unreachable{}) {
+			return nil, err
+		}
+		return &apiError{status: http.StatusBadGateway, typ: "server_error", code: "voice_register_failed", text: "副本没有接受这个音色：" + err.Error()}, nil
 	}
 	s.known[engineVoice(id)] = true
 	slog.Info("已向副本注册音色", "voice", id, "deployment", l.deployment, "replica", l.index)
-	return nil
+	return nil, nil
 }
 
 // restore 在引擎说请求有问题时，检查是不是音色丢了；是就补上并返回真。
@@ -121,7 +134,11 @@ func (v *voiceBook) restore(ctx context.Context, l *lease, id string) bool {
 		return false
 	}
 	s.known, s.listed = known, true
-	return !known[engineVoice(id)] && v.register(ctx, l, s, id) == nil
+	if known[engineVoice(id)] {
+		return false
+	}
+	e, err := v.register(ctx, l, s, id)
+	return e == nil && err == nil
 }
 
 func (v *voiceBook) call(ctx context.Context, spot voiceSpot, method, path, kind string, body io.Reader) ([]byte, error) {
@@ -135,7 +152,7 @@ func (v *voiceBook) call(ctx context.Context, spot voiceSpot, method, path, kind
 	}
 	resp, err := v.transport.RoundTrip(req)
 	if err != nil {
-		return nil, err
+		return nil, unreachable{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxVoiceAnswer))

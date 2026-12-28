@@ -339,14 +339,22 @@ func init() {
 			for _, v := range vs {
 				var ts []string
 				for _, t := range v.Spec.Targets {
-					ts = append(ts, fmt.Sprintf("%s=%d", t.Deployment, t.Weight))
+					ts = append(ts, fmt.Sprintf("%s=%d", targetText(t.Deployment, t.Adapter), t.Weight))
 				}
-				add(v.Name, v.Project, v.State, v.ReadyReplicas, strings.Join(ts, " "), fmt.Sprintf("%.1f", v.RequestsPerMinute), fmt.Sprintf("%.0f ms", v.TtftP95))
+				split := strings.Join(ts, " ")
+				if len(v.Spec.Fallback) > 0 {
+					split += "，备用 " + fallbackText(v.Spec.Fallback)
+				}
+				state := string(v.State)
+				if u := v.UsingFallback; u != nil {
+					state += "，正在用备用目标 " + u.Target
+				}
+				add(v.Name, v.Project, state, v.ReadyReplicas, split, fmt.Sprintf("%.1f", v.RequestsPerMinute), fmt.Sprintf("%.0f ms", v.TtftP95))
 			}
 		})
 		return nil
 	})})
-	register(command{"service split", "名称 部署=权重 [部署=权重…]", "调整分流", remote(2, -1, nil, func(ctx context.Context, s *session, p []string) error {
+	register(command{"service split", "名称 部署[:适配器]=权重 [部署=权重…]", "调整分流", remote(2, -1, nil, func(ctx context.Context, s *session, p []string) error {
 		var v api.Service
 		if err := s.call(ctx, "GET", "/services/"+esc(p[0]), nil, &v); err != nil {
 			return err
@@ -358,9 +366,45 @@ func init() {
 			if !ok || err != nil {
 				return errUsage
 			}
-			v.Spec.Targets = append(v.Spec.Targets, api.ServiceTarget{Deployment: d, Weight: n})
+			d, a, _ := strings.Cut(d, ":")
+			v.Spec.Targets = append(v.Spec.Targets, api.ServiceTarget{Deployment: d, Adapter: a, Weight: n})
 		}
 		return s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, nil)
+	})})
+	var alone bool
+	register(command{"service fallback", "名称 [部署[:适配器]…]", "看或改备用目标：分流的部署都用不了时，按写的顺序试", remote(1, -1, func(f *flag.FlagSet) {
+		f.BoolVar(&alone, "none", false, "去掉备用目标")
+	}, func(ctx context.Context, s *session, p []string) error {
+		if alone && len(p) > 1 {
+			return errUsage
+		}
+		var v api.Service
+		if err := s.call(ctx, "GET", "/services/"+esc(p[0]), nil, &v); err != nil {
+			return err
+		}
+		if alone || len(p) > 1 {
+			v.Spec.Fallback = nil
+			for _, x := range p[1:] {
+				d, a, _ := strings.Cut(x, ":")
+				v.Spec.Fallback = append(v.Spec.Fallback, api.ServiceFallback{Deployment: d, Adapter: a})
+			}
+			if err := s.call(ctx, "PUT", "/services/"+esc(p[0]), api.ServiceInput{Name: p[0], Version: v.Version, Spec: v.Spec}, &v); err != nil {
+				return err
+			}
+		}
+		if len(v.Spec.Fallback) == 0 {
+			fmt.Println("没有备用目标")
+			return nil
+		}
+		fmt.Println("备用目标，按顺序试：" + fallbackText(v.Spec.Fallback))
+		if u := v.UsingFallback; u != nil {
+			why := "分流的部署都用不了"
+			if u.Busy {
+				why = "分流的部署忙不过来"
+			}
+			fmt.Printf("%s，正在用 %s，从 %s 开始\n", why, u.Target, u.Since.Local().Format(time.DateTime))
+		}
+		return nil
 	})})
 
 	var price api.ServicePrice
@@ -707,4 +751,17 @@ func events(ctx context.Context, s *session, object string, watch bool) error {
 			show(e)
 		}
 	})
+}
+
+// targetText 是命令里写目标的格式：部署，或者部署:适配器。
+func targetText(deployment, adapter string) string {
+	return strings.TrimSuffix(deployment+":"+adapter, ":")
+}
+
+func fallbackText(fs []api.ServiceFallback) string {
+	var out []string
+	for _, f := range fs {
+		out = append(out, targetText(f.Deployment, f.Adapter))
+	}
+	return strings.Join(out, " ")
 }

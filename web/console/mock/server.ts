@@ -159,6 +159,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
     ...state.replicas.filter((r) => r.state === 'failed').map((r): Attention => ({ level: 'critical', object: `deployment/${r.deployment}`, title: '失败', message: `副本 #${r.index} 启动失败：${r.diagnosis?.title}。${r.diagnosis?.advice ?? ''}`, since: r.diagnosis?.at })),
     ...state.deployments.filter((d) => d.state === 'waiting').map((d): Attention => ({ level: 'warn', object: `deployment/${d.name}`, title: '等待资源', message: d.message ?? '' , since: d.updatedAt })),
     ...state.deployments.filter((d) => d.nearLimit).map((d): Attention => ({ level: 'warn', object: `deployment/${d.name}`, title: '接近上限', message: d.nearLimitReason ?? '' })),
+    ...state.services.flatMap((s): Attention[] => (s.usingFallback ? [{ level: s.usingFallback.busy ? 'warn' : 'serious', object: `service/${s.name}`, title: '正在用备用目标', message: `分流的部署都用不了，请求转给了 ${s.usingFallback.target}`, since: s.usingFallback.since }] : [])),
   ]
 
   const metrics = (minutes: number, kind: 'deployment' | 'node', names: string[]): MetricSeries[] => {

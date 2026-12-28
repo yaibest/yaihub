@@ -332,6 +332,13 @@ message GatewayStats {
   int64 limits_seq = 7;                    // 大于 0 时控制面要用 LimitShare 应答
   bool limits_full = 8;                    // limits 是全部计数，替换之前上报的
   bool backlog = 9;                        // 上次断开期间攒下的用量还没有交完
+  repeated FallbackUse fallbacks = 10;     // 正在用备用目标的服务
+}
+// 一个服务的请求正转给备用目标。
+message FallbackUse {
+  string service = 1;
+  string target = 2;              // 最近一次转给了谁
+  bool busy = 3;                  // 分流的目标是好的，只是接不下了
 }
 // 一个限流对象的计数。请求数和 token 数只在 minute 这一分钟内有效。
 message LimitCount {
@@ -448,6 +455,7 @@ message GwService {
   string routing = 6;             // 空或 least_inflight、least_load
   string project = 7;
   GwPrice price = 8;              // 没填单价时为空
+  repeated GwTarget fallback = 9; // 备用目标：targets 都用不了时依次试，weight 不用
 }
 // 单价：前三项按每百万 token，图片按张。
 message GwPrice {

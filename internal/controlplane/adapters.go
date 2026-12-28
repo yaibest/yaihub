@@ -87,7 +87,7 @@ func commitAdapters(ctx context.Context, tx pgx.Tx, c *change) error {
 		}
 	}
 	var used []string
-	if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT s.name || ' 用着 ' || (t->>'adapter')), '{}') FROM services s, jsonb_array_elements(s.spec->'targets') t
+	if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT s.name || ' 用着 ' || (t->>'adapter')), '{}') FROM services s, jsonb_array_elements(s.spec->'targets' || coalesce(s.spec->'fallback', '[]')) t
 		WHERE t->>'deployment'=$1 AND coalesce(t->>'adapter','')<>'' AND NOT (t->>'adapter')=ANY($2)`, c.in.Name, names).Scan(&used); err != nil {
 		return err
 	}

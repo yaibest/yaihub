@@ -203,12 +203,16 @@ func checkService(ctx context.Context, q store.Querier, name string, sp *api.Ser
 		if t.Weight < 0 || t.Weight > 10000 {
 			return invalid("分流权重应在 0–10000 之间")
 		}
-		id := strings.TrimSuffix(t.Deployment+" 的适配器 "+t.Adapter, " 的适配器 ")
-		if seen[id] {
-			return invalid("部署 %s 重复出现", id)
+		if seen[targetTitle(t)] {
+			return invalid("部署 %s 重复出现", targetTitle(t))
 		}
-		seen[id] = true
+		seen[targetTitle(t)] = true
 		total += t.Weight
+	}
+	if err := checkFallback(sp); err != nil {
+		return err
+	}
+	for _, t := range targetsOf(sp) {
 		if slices.Contains(also, t.Deployment) {
 			continue
 		}
@@ -309,7 +313,11 @@ func (s *Server) emitService(ctx context.Context, name string, sp api.ServiceSpe
 	if create {
 		reason, verb = "ServiceCreated", "创建了服务，分流 "
 	}
-	s.emit(ctx, api.LevelInfo, "service/"+name, reason, verb+strings.Join(parts, "、"))
+	msg := verb + strings.Join(parts, "、")
+	if len(sp.Fallback) > 0 {
+		msg += "，备用 " + strings.Join(fallbackTitles(&sp), "、")
+	}
+	s.emit(ctx, api.LevelInfo, "service/"+name, reason, msg)
 }
 
 // CreateService 新建服务。
@@ -374,6 +382,10 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 	for _, d := range ds {
 		info[d.Name] = d
 	}
+	using, err := s.usingFallbacks(ctx)
+	if err != nil {
+		return nil, err
+	}
 	_, sessions := s.gateways.sessions()
 	out := make([]api.Service, 0, len(vs))
 	for _, v := range vs {
@@ -396,10 +408,13 @@ func (s *Server) serviceViews(ctx context.Context, name string) ([]api.Service, 
 				}
 			}
 		}
-		if down == weighted {
+		if spare := slices.ContainsFunc(v.Spec.Fallback, func(t api.ServiceFallback) bool { return info[t.Deployment].Ready > 0 }); down == weighted && !spare {
 			x.State = "unavailable"
 		} else if down > 0 {
 			x.State = "partial"
+		}
+		if u, ok := using[v.Name]; ok {
+			x.UsingFallback = &api.UsingFallback{Target: u.Target, Busy: u.Busy, Since: u.Since}
 		}
 		x.RequestsPerMinute, x.TtftP95 = s.metrics.serviceRecent(v.Name)
 		if plainUser(ctx) != nil { // 使用者看不到它由哪些部署提供
@@ -421,12 +436,22 @@ func (s *Server) serviceView(ctx context.Context, name string) (api.Service, err
 	return vs[0], nil
 }
 
-func (s *Server) servicesByDeployment(ctx context.Context) (map[string][]string, error) {
+// usedBy 是用着一个部署的服务：分流给它的，和把它当备用的。
+type usedBy struct{ services, fallback []string }
+
+func (s *Server) servicesByDeployment(ctx context.Context) (map[string]usedBy, error) {
 	vs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
-	out := map[string][]string{}
+	out := map[string]usedBy{}
 	for _, v := range vs {
 		for _, t := range v.Spec.Targets {
-			out[t.Deployment] = append(out[t.Deployment], v.Name)
+			u := out[t.Deployment]
+			u.services = append(u.services, v.Name)
+			out[t.Deployment] = u
+		}
+		for _, t := range v.Spec.Fallback {
+			u := out[t.Deployment]
+			u.fallback = append(u.fallback, v.Name)
+			out[t.Deployment] = u
 		}
 	}
 	return out, err
