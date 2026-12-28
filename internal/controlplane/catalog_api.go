@@ -463,11 +463,12 @@ type apiKey struct {
 	TPM         int64      `db:"tpm"`
 	IPM         int64      `db:"ipm"`
 	MaxSessions int        `db:"max_sessions"`
+	Quota       api.Quota  `db:"quota"`
 }
 
 func (k *apiKey) view(idle int) api.ApiKey {
 	return api.ApiKey{Person: k.Person, Paused: k.pausedText(idle), Id: k.ID, Name: k.Name, Project: k.Project, Version: k.Version, Prefix: k.Prefix, Services: k.Services, Owner: k.Owner, ExpiresAt: k.ExpiresAt,
-		MaxInflight: k.MaxInflight, Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: k.MaxSessions, Revoked: k.Revoked, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, RequestsToday: k.Today}
+		MaxInflight: k.MaxInflight, Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: k.MaxSessions, Quota: k.Quota, Revoked: k.Revoked, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, RequestsToday: k.Today}
 }
 
 func checkKey(ctx context.Context, q store.Querier, in *api.ApiKeyInput) error {
@@ -479,6 +480,9 @@ func checkKey(ctx context.Context, q store.Querier, in *api.ApiKeyInput) error {
 	}
 	if in.Rpm < 0 || in.Rpm > 1e9 || in.Tpm < 0 || in.Tpm > 1e12 || in.Ipm < 0 || in.Ipm > 1e9 || in.MaxSessions < 0 || in.MaxSessions > 1_000_000 {
 		return invalid("限流的上限不能是负数，也不能过大；0 表示不限")
+	}
+	if err := checkQuota(&in.Quota); err != nil {
+		return err
 	}
 	for _, n := range in.Services {
 		var ok bool
@@ -536,12 +540,19 @@ func otherServices(ctx context.Context, q store.Querier, project string, service
 // ListApiKeys 列出 API 密钥，不含明文。
 func (s *Server) ListApiKeys(w http.ResponseWriter, r *http.Request) { //nolint:revive // 名字由规范生成
 	ks, err := store.Many[apiKey](r.Context(), s.db, s.keyQuery()+` WHERE $1::text[] IS NULL OR k.project=ANY($1) ORDER BY k.created_at DESC`, managedScope(r.Context()))
-	reply(w, r, http.StatusOK, s.keyViews(ks), err)
+	s.replyKeys(w, r, ks, err)
 }
 
 func (s *Server) keyView(ctx context.Context, id string) (api.ApiKey, error) {
 	k, err := store.One[apiKey](ctx, s.db, s.keyQuery()+` WHERE k.id=$1`, id)
-	return k.view(s.idle()), orNotFound(err, "API 密钥", id)
+	if err != nil {
+		return api.ApiKey{}, orNotFound(err, "API 密钥", id)
+	}
+	vs, err := s.keyViews(ctx, []apiKey{k})
+	if err != nil {
+		return api.ApiKey{}, err
+	}
+	return vs[0], nil
 }
 
 // CreateApiKey 新建密钥，明文只返回这一次。
@@ -576,8 +587,8 @@ func (s *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) { //nolint
 		}
 		id, key := wire.ReplicaID(), wire.NewSecret("yk-")
 		auditOf(ctx).object, auditOf(ctx).detail = "api-key/"+id, "名称 "+in.Name
-		if _, err := s.db.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, expires_at, max_inflight, project, rpm, tpm, max_sessions, ipm) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-			id, in.Name, wire.HashKey(key), key[:9], nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, project, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm); err != nil {
+		if _, err := s.db.Exec(ctx, `INSERT INTO api_keys (id, name, hash, prefix, services, owner, expires_at, max_inflight, project, rpm, tpm, max_sessions, ipm, quota) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+			id, in.Name, wire.HashKey(key), key[:9], nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, project, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm, store.JSON(in.Quota)); err != nil {
 			return api.ApiKeyCreated{}, err
 		}
 		s.emit(ctx, api.LevelInfo, "api-key/"+id, "ApiKeyCreated", "创建了 API 密钥 "+in.Name)
@@ -628,8 +639,8 @@ func (s *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, id string)
 		if err != nil {
 			return api.ApiKey{}, err
 		}
-		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, ipm=$11, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,
-			id, in.Version, in.Name, nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm)
+		tag, err := s.db.Exec(ctx, `UPDATE api_keys SET name=$3, services=$4, owner=$5, expires_at=$6, max_inflight=$7, rpm=$8, tpm=$9, max_sessions=$10, ipm=$11, quota=$12, version=version+1 WHERE id=$1 AND version=$2 AND NOT revoked`,
+			id, in.Version, in.Name, nonNil(in.Services), in.Owner, in.ExpiresAt, in.MaxInflight, in.Rpm, in.Tpm, in.MaxSessions, in.Ipm, store.JSON(in.Quota))
 		if err != nil {
 			return api.ApiKey{}, err
 		}

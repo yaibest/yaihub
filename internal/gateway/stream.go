@@ -36,7 +36,11 @@ func (t *tokens) add(u *usageJSON) {
 	t.in, t.out = max(t.in, in), max(t.out, out)
 }
 
-var usageKey = []byte(`"usage"`)
+var (
+	usageKey  = []byte(`"usage"`)
+	dataField = []byte("data:")
+	doneEvent = []byte("data: [DONE]")
+)
 
 // maxEvent 是单个流式事件的上限，超过后不再缓冲，原样转发。
 const maxEvent = 4 << 20
@@ -47,12 +51,14 @@ type sseFilter struct {
 	edit    func(event []byte) []byte // 不为空时逐个改写事件
 	tokens  tokens
 	pending []byte
-	raw     bool // 遇到过长的事件，放弃解析
+	raw     bool  // 遇到过长的事件，放弃解析
+	chunks  int64 // 返回了多少块；大多数引擎一块就是一个 token
 }
 
 // feed 处理一段数据，返回可以立即转发的部分。返回值在下一次调用前有效。
 func (f *sseFilter) feed(p []byte) []byte {
 	if f.raw {
+		f.chunks += int64(len(p) / bytesPerToken)
 		return p
 	}
 	hold := f.strip || f.edit != nil // 要等事件完整才能转发
@@ -90,6 +96,9 @@ func (f *sseFilter) scan(b []byte, out *[]byte) []byte {
 			break
 		}
 		ev := b[start : start+n]
+		if bytes.Contains(ev, dataField) && !bytes.Contains(ev, doneEvent) {
+			f.chunks++
+		}
 		if bytes.Contains(ev, usageKey) && f.event(ev) && f.strip && out != nil {
 			*out = append(*out, b[keep:start]...)
 			keep = start + n
@@ -172,9 +181,13 @@ func (f *sseFilter) rest() []byte {
 const edgeSize = 64 << 10
 
 // edges 保留响应的开头和结尾，用来从很大的非流式响应里找用量，而不必缓存整个响应。
-type edges struct{ head, tail []byte }
+type edges struct {
+	head, tail []byte
+	size       int64
+}
 
 func (e *edges) write(p []byte) {
+	e.size += int64(len(p))
 	if n := edgeSize - len(e.head); n > 0 {
 		n = min(n, len(p))
 		e.head = append(e.head, p[:n]...)

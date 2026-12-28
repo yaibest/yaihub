@@ -5,6 +5,7 @@
 | 命令 | 测什么 | 需要 |
 |---|---|---|
 | `go run ./test/compat agents` | OpenAI Agents SDK 0.29.0：Responses 和对话接口的非流式、流式、工具调用；`previous_response_id` 回到原副本 | `uv`，首次运行要联网 |
+| `go run ./test/compat quota` | OpenAI SDK 2.38.0，重试次数用默认值：额度用完时立刻报错，不重试 | `uv`，首次运行要联网 |
 | `go run ./test/compat claude` | Claude Code：普通对话，读文件并复述（工具调用），两种传密钥的方式 | 已安装 `claude` |
 | `go run ./test/compat dify` | Dify 官方插件 OpenAI-API-compatible 0.0.93 的模型代码：凭据校验、非流式、流式、工具调用 | `uv`，要联网 |
 | `go run ./test/compat serve 0.0.0.0:8000` | 只启动服务，手工用其他客户端测试 | |

@@ -134,7 +134,7 @@ describe('项目管理员', () => {
     openApp('mei', '#/projects/speech')
     await item('mei')
     await user.click(await screen.findByRole('button', { name: 'mei 的操作' }))
-    for (const m of await screen.findAllByRole('menuitem')) expect(m.getAttribute('aria-disabled')).toBe('true')
+    expect((await screen.findAllByRole('menuitem')).filter((m) => m.getAttribute('aria-disabled') !== 'true').map((m) => m.textContent)).toEqual(['单独定额度'])
     await user.keyboard('{Escape}')
     await user.click(await screen.findByRole('button', { name: 'lin 的操作' }))
     const out = await screen.findByRole('menuitem', { name: '移出项目' })

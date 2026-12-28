@@ -177,6 +177,11 @@ func (s *Server) takeOver(ctx context.Context) (*leadership, error) {
 	if err := s.loadCatalog(c); err != nil {
 		return nil, err
 	}
+	away, err := s.loadAway(c)
+	if err != nil {
+		return nil, err
+	}
+	s.gateways.ledger.reset(away)
 	s.epoch.Store(uint64(epoch)) //nolint:gosec // 纪元号由 NewEpoch 生成，不会是负数
 	s.settingsMu.Lock()
 	s.settings = settings

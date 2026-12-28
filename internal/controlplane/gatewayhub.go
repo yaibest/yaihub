@@ -42,6 +42,7 @@ type gatewayHub struct {
 	s           *Server
 	version     atomic.Int64
 	limits      *limitBook
+	ledger      *ledger
 	statusEvery time.Duration
 	built       atomic.Int64 // 最近一次成功生成快照的时间，Unix 毫秒
 
@@ -56,10 +57,13 @@ type gatewayView struct {
 }
 
 type gatewayConn struct {
-	id   string
-	pool string
-	out  chan *pb.GatewayUpdate
-	stop context.CancelFunc
+	id     string
+	pool   string
+	quotas bool // 认得额度，退出前会告别
+	out    chan *pb.GatewayUpdate
+	stop   context.CancelFunc
+	last   atomic.Int64         // 最近一次收到消息，Unix 纳秒
+	told   map[string]sentQuota // 最近一次告诉它的额度，空表示还没有告诉过；由账本的锁保护
 
 	mu       sync.Mutex
 	inflight map[string]int32
@@ -69,7 +73,7 @@ type gatewayConn struct {
 }
 
 func newGatewayHub(s *Server) *gatewayHub {
-	h := &gatewayHub{s: s, limits: newLimitBook(), statusEvery: statusEvery, conns: map[string]*gatewayConn{}, views: map[string]*gatewayView{}}
+	h := &gatewayHub{s: s, limits: newLimitBook(), ledger: newLedger(), statusEvery: statusEvery, conns: map[string]*gatewayConn{}, views: map[string]*gatewayView{}}
 	h.version.Store(time.Now().UnixMilli()) // 重启后仍然比之前的大
 	return h
 }
@@ -158,11 +162,12 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
-	if _, err := h.s.db.Exec(ctx, `INSERT INTO gateways (id, addresses, version, pool, metrics_address) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET addresses=excluded.addresses, version=excluded.version, pool=excluded.pool, metrics_address=excluded.metrics_address, last_seen=now()`,
-		hello.Id, addrs, hello.Version, hello.Pool, h.s.metricsAddress(peerHost(ctx), hello.MetricsPort)); err != nil {
+	if _, err := h.s.db.Exec(ctx, `INSERT INTO gateways (id, addresses, version, pool, metrics_address, farewell) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO UPDATE SET addresses=excluded.addresses, version=excluded.version, pool=excluded.pool, metrics_address=excluded.metrics_address, farewell=excluded.farewell, away_since=NULL, last_seen=now()`,
+		hello.Id, addrs, hello.Version, hello.Pool, h.s.metricsAddress(peerHost(ctx), hello.MetricsPort), hello.Quotas); err != nil {
 		return status.Error(codes.Unavailable, "数据库不可用")
 	}
-	c := &gatewayConn{id: hello.Id, pool: hello.Pool, out: make(chan *pb.GatewayUpdate, 64), stop: cancel, inflight: map[string]int32{}, probes: map[string]chan *pb.ProbeResult{}}
+	c := &gatewayConn{id: hello.Id, pool: hello.Pool, quotas: hello.Quotas, out: make(chan *pb.GatewayUpdate, 64), stop: cancel, inflight: map[string]int32{}, probes: map[string]chan *pb.ProbeResult{}}
+	c.last.Store(time.Now().UnixNano())
 	h.mu.Lock()
 	old := h.conns[c.id]
 	h.conns[c.id] = c
@@ -171,20 +176,25 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 	}
 	h.mu.Unlock()
 	if old != nil {
-		old.stop()
-	}
-	defer func() {
-		h.mu.Lock()
-		if h.conns[c.id] == c {
-			delete(h.conns, c.id)
+		h.ledger.mu.Lock()
+		shares := old.shares()
+		h.ledger.mu.Unlock()
+		if old.stop(); old.quotas { // 没等发现断开就连回来了，中间可能已经按自己的那一份用了一阵
+			h.ledger.leave(c.id, shares)
 		}
-		h.mu.Unlock()
-		h.s.wake()
-	}()
+	}
+	if c.quotas {
+		h.ledger.back(c.id)
+	} else {
+		h.ledger.settled(c.id)
+	}
+	h.ledger.hurry()
+	bye := false
+	defer func() { h.depart(c, bye, term.ctx.Err() == nil) }()
 	slog.Info("网关已连接", "gateway", c.id, "version", hello.Version, "addresses", addrs)
 	h.s.wake() // 网关数量和放行地址变了
 	limits := h.limits.join(c.id)
-	defer h.limits.leave(limits)
+	defer func() { h.limits.leave(limits, c.quotas) }()
 	go func() {
 		status := time.NewTimer(0)
 		defer status.Stop()
@@ -207,8 +217,6 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			}
 		}
 	}()
-	var last atomic.Int64
-	last.Store(time.Now().UnixNano())
 	go func() { // 网关至少每 5 秒上报一次；太久没有消息就断开，让它重连
 		for t := time.NewTicker(5 * time.Second); ; {
 			select {
@@ -217,7 +225,7 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 				return
 			case <-t.C:
 				h.limits.expire(time.Now())
-				if time.Since(time.Unix(0, last.Load())) > 20*time.Second {
+				if time.Since(time.Unix(0, c.last.Load())) > 20*time.Second {
 					cancel()
 				}
 			}
@@ -236,19 +244,38 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			slog.Info("网关连接断开", "gateway", c.id, "err", x.err)
 			return nil
 		}
-		last.Store(time.Now().UnixNano())
+		c.last.Store(time.Now().UnixNano())
 		switch k := x.m.Kind.(type) {
 		case *pb.GatewayMessage_Stats:
 			c.mu.Lock()
 			c.inflight, c.sessions, c.services = k.Stats.Inflight, k.Stats.Sessions, k.Stats.ServiceSessions
 			c.mu.Unlock()
 			h.limits.report(limits, k.Stats)
-		case *pb.GatewayMessage_Usage:
-			if err := h.s.saveUsage(ctx, hello.Id, k.Usage); err != nil {
-				slog.Error("保存用量失败，网关会重发", "err", err)
-				continue
+			if c.quotas && !k.Stats.Backlog && h.ledger.settled(c.id) { // 断开期间的用量都进了账，不用再替它留着
+				if _, err := h.s.db.Exec(ctx, `UPDATE gateways SET shares=NULL WHERE id=$1`, c.id); err != nil {
+					slog.Warn("更新网关的记录失败", "gateway", c.id, "err", err)
+				}
+				h.ledger.hurry()
 			}
-			c.send(&pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Ack{Ack: &pb.UsageAck{BatchId: k.Usage.BatchId}}})
+		case *pb.GatewayMessage_Usage:
+			ack := &pb.UsageAck{BatchId: k.Usage.BatchId, Retry: c.quotas && !h.told(c)}
+			if !ack.Retry {
+				rows, err := h.s.saveUsage(ctx, hello.Id, k.Usage)
+				if err != nil {
+					slog.Error("保存用量失败，网关会重发", "err", err)
+					if !c.quotas {
+						continue
+					}
+					ack.Retry = true
+				} else if c.quotas {
+					ack.Used = h.settle(c, rows)
+				}
+			}
+			c.send(&pb.GatewayUpdate{Kind: &pb.GatewayUpdate_Ack{Ack: ack}})
+		case *pb.GatewayMessage_Bye:
+			slog.Info("网关正常退出", "gateway", c.id)
+			bye = true
+			return nil
 		case *pb.GatewayMessage_Probe:
 			c.mu.Lock()
 			ch := c.probes[k.Probe.Id]
@@ -263,6 +290,37 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 	}
 }
 
+// depart 处理一条断开的连接。没有告别的网关可能还在服务，限流和额度都要替它留着一份，直到它回来或被移除。
+func (h *gatewayHub) depart(c *gatewayConn, bye, leading bool) {
+	h.mu.Lock()
+	current := h.conns[c.id] == c
+	h.mu.Unlock()
+	if current && leading && c.quotas { // 不再是主实例时，由下一任重新认
+		h.ledger.mu.Lock()
+		shares := c.shares()
+		h.ledger.mu.Unlock()
+		q, args := `UPDATE gateways SET farewell=false, shares=NULL WHERE id=$1`, []any{c.id}
+		if bye {
+			h.ledger.settled(c.id)
+		} else {
+			h.ledger.leave(c.id, shares)
+			q, args = `UPDATE gateways SET away_since=now(), shares=$2 WHERE id=$1`, []any{c.id, store.JSON(shares)}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), store.Timeout)
+		if _, err := h.s.db.Exec(ctx, q, args...); err != nil {
+			slog.Warn("更新网关的记录失败", "gateway", c.id, "err", err)
+		}
+		cancel()
+	}
+	h.mu.Lock()
+	if h.conns[c.id] == c {
+		delete(h.conns, c.id)
+	}
+	h.mu.Unlock()
+	h.s.wake()
+	h.ledger.hurry()
+}
+
 func (c *gatewayConn) send(m *pb.GatewayUpdate) {
 	select {
 	case c.out <- m:
@@ -273,6 +331,9 @@ func (c *gatewayConn) send(m *pb.GatewayUpdate) {
 
 // push 在内容变化时把快照推给网关。资源池自己的网关只拿到这个池的部分。
 func (h *gatewayHub) push(w *World, full *pb.GatewaySnapshot) error {
+	if h.ledger.limit(full) {
+		h.retell()
+	}
 	now := time.Now().UnixMilli()
 	h.mu.Lock()
 	pools := map[string]bool{"": true}
@@ -390,7 +451,8 @@ func gatewayFeatures(x *pb.GwReplica, served string, rev *Revision, r *Replica) 
 // buildSnapshot 从集群状态生成网关快照。
 func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapshot, error) {
 	set := s.globalSettings()
-	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(w.Gateways, 1)), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
+	all, away := s.gateways.fleet()
+	snap := &pb.GatewaySnapshot{GatewayCount: int32(max(all, 1)), GatewaysAway: int32(away), TimeZone: wire.Zone(set.TimeZone).String(), MetricsToken: s.metricsToken, TokenKey: s.gateways.tokenKey(), MediaDomains: set.MediaDomains, //nolint:gosec // 数量很小
 		SlowFirstTokenMs: int64(set.SlowFirstTokenSeconds * 1000), SlowRequestMs: int64(set.SlowRequestSeconds * 1000)}
 	svcs, err := store.Many[service](ctx, s.db, `SELECT * FROM services ORDER BY name`)
 	if err != nil {
@@ -456,7 +518,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		return nil, err
 	}
 	for _, k := range keys {
-		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions)} //nolint:gosec // 已校验上限
+		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions), Quota: quotaPB(k.Quota), Person: k.Person} //nolint:gosec // 已校验上限
 		if k.ExpiresAt != nil {
 			g.ExpiresUnix = k.ExpiresAt.Unix()
 		}
@@ -465,7 +527,11 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		}
 		snap.Keys = append(snap.Keys, g)
 	}
-	scopeKeys(w, snap, svcs, keys)
+	people, err := store.Many[memberQuota](ctx, s.db, `SELECT project, user_name, quota FROM member_settings WHERE quota IS NOT NULL ORDER BY project, user_name`)
+	if err != nil {
+		return nil, err
+	}
+	scopeKeys(w, snap, svcs, keys, people)
 	snap.Keys = append(snap.Keys, s.bench.keys()...)
 	return snap, nil
 }

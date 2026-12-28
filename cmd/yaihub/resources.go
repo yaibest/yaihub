@@ -370,6 +370,7 @@ func init() {
 	var svcs, owner, project string
 	var mine bool
 	var days int
+	var usage quotaFlag
 	own := func(f *flag.FlagSet) { f.BoolVar(&mine, "mine", false, "自己的个人密钥") }
 	keys := func() string {
 		if mine {
@@ -377,23 +378,24 @@ func init() {
 		}
 		return "/api-keys"
 	}
-	register(command{"key create", "名称 [--mine [--days 90]] [--project 项目] [--services 服务,服务]", "创建 API 密钥，明文只显示一次", remote(1, 1, func(f *flag.FlagSet) {
+	register(command{"key create", "名称 [--mine [--days 90]] [--project 项目] [--services 服务,服务] [--usage-quota 额度]", "创建 API 密钥，明文只显示一次", remote(1, 1, func(f *flag.FlagSet) {
 		own(f)
 		f.IntVar(&days, "days", 0, "个人密钥多少天有效，最多 365，默认 90")
 		f.StringVar(&svcs, "services", "", "能访问哪些服务，默认是项目里的全部服务")
 		f.StringVar(&project, "project", "", "所属项目")
 		f.StringVar(&owner, "owner", "", "归属人；个人密钥就是自己，不用写")
+		f.Var(&usage, "usage-quota", "这把密钥的"+quotaUsage)
 	}, func(ctx context.Context, s *session, p []string) error {
 		var services []string
 		if svcs != "" {
 			services = strings.Split(svcs, ",")
 		}
-		var in any = api.ApiKeyInput{Name: p[0], Project: project, Owner: owner, Services: services}
+		var in any = api.ApiKeyInput{Name: p[0], Project: project, Owner: owner, Services: services, Quota: usage.Quota}
 		switch {
 		case mine && owner != "":
 			return errors.New("个人密钥归你自己，不能写 --owner")
 		case mine:
-			in = api.MyApiKeyInput{Name: p[0], Project: project, Services: services, Days: days}
+			in = api.MyApiKeyInput{Name: p[0], Project: project, Services: services, Days: days, Quota: usage.Quota}
 		case days != 0:
 			return errors.New("--days 只用在个人密钥上，要和 --mine 一起写")
 		}
@@ -409,7 +411,7 @@ func init() {
 		if err := s.call(ctx, "GET", keys(), nil, &ks); err != nil {
 			return err
 		}
-		table("编号\t名称\t项目\t前缀\t服务\t归属人\t种类\t状态\t有效期\t今日请求\t最近使用", func(add func(...any)) {
+		table("编号\t名称\t项目\t前缀\t服务\t归属人\t种类\t状态\t有效期\t今日请求\t已用额度\t最近使用", func(add func(...any)) {
 			for _, k := range ks {
 				kind, state, until, used := "应用", "可用", "长期", ""
 				if k.Person != "" {
@@ -429,7 +431,7 @@ func init() {
 				case k.Paused != "":
 					state = "已暂停：" + k.Paused
 				}
-				add(k.Id, k.Name, k.Project, k.Prefix, strings.Join(k.Services, ","), k.Owner, kind, state, until, k.RequestsToday, used)
+				add(k.Id, k.Name, k.Project, k.Prefix, strings.Join(k.Services, ","), k.Owner, kind, state, until, k.RequestsToday, quotaCell(k.Quota, k.QuotaUsed), used)
 			}
 		})
 		return nil

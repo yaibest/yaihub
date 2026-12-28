@@ -59,6 +59,9 @@ paths:
   /projects/{name}/self-service:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
     put: { operationId: setSelfService, tags: [projects], summary: 打开或关掉密钥自助。项目管理员也能用, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SelfService' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /projects/{name}/person-quota:
+    parameters: [{ $ref: '#/components/parameters/objectName' }]
+    put: { operationId: setPersonQuota, tags: [projects], summary: 定这个项目里每个人的默认额度。项目管理员也能用, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Quota' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /projects/{name}/move:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
     post: { operationId: moveToProject, tags: [projects], summary: 把对象移到这个项目, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectMove' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -283,12 +286,22 @@ paths:
   /me/api-keys/{id}/renew:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     post: { operationId: renewMyApiKey, tags: [keys], summary: 续期，从现在算起。密钥不变, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyRenew' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKey' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /me/api-keys/{id}/quota:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    put: { operationId: setMyApiKeyQuota, tags: [keys], summary: 改自己这把密钥的额度, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Quota' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ApiKey' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /me/usage:
+    get: { operationId: getMyUsage, tags: [keys], summary: 自己还剩多少额度：所在的项目、个人、每把个人密钥，没有设额度的不列, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/MyQuota' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /secrets:
     get: { operationId: listSecrets, tags: [secrets], responses: { '200': { description: 只有名字，没有值, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Secret' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /secrets/{name}:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
     put: { operationId: putSecret, tags: [secrets], summary: 创建或轮换, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SecretInput' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Secret' } } } }, default: { $ref: '#/components/responses/Error' } } }
     delete: { operationId: deleteSecret, tags: [secrets], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
+  /gateways:
+    get: { operationId: listGateways, tags: [settings], summary: 连着的网关，和断开了但还替它留着限流和额度的网关, responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Gateway' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /gateways/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    delete: { operationId: removeGateway, tags: [settings], summary: 移除不会再回来的网关，不再替它留着限流和额度, responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
   /settings:
     get: { operationId: getSettings, tags: [settings], responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, default: { $ref: '#/components/responses/Error' } } }
     put: { operationId: updateSettings, tags: [settings], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/GlobalSettings' } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -378,7 +391,7 @@ components:
     ServiceTokenCreated: { type: object, required: [id, token, expiresAt], properties: { id: { type: string }, token: { type: string }, expiresAt: { type: string, format: date-time } } }
     LoginMethods: { type: object, required: [ldap], properties: { oidc: { type: string, description: 单点登录按钮上的文字；空表示没有启用 }, ldap: { type: boolean, description: 用户名密码可以是 LDAP 账号 } } }
     OidcExchange: { type: object, required: [code], properties: { code: { type: string }, verifier: { type: string, description: 命令行登录时的随机数原文 } } }
-    ProjectMember: { type: object, required: [user], properties: { user: { type: string }, role: { $ref: '#/components/schemas/Role' }, fromGroup: { type: boolean, description: 由用户组映射得到，登录时自动更新 }, admin: { type: boolean, description: 项目管理员，可以管这个项目的成员和 API 密钥 }, disabled: { type: boolean, description: 在这个项目里停用了，和移出一样；别的项目不受影响 } } }
+    ProjectMember: { type: object, required: [user], properties: { user: { type: string }, role: { $ref: '#/components/schemas/Role' }, fromGroup: { type: boolean, description: 由用户组映射得到，登录时自动更新 }, admin: { type: boolean, description: 项目管理员，可以管这个项目的成员和 API 密钥 }, disabled: { type: boolean, description: 在这个项目里停用了，和移出一样；别的项目不受影响 }, quota: { $ref: '#/components/schemas/Quota', nullable: true, x-go-type: '*Quota', description: 单独给他定的额度；没有就是用项目里的默认值 }, quotaUsed: { $ref: '#/components/schemas/QuotaUsed', nullable: true, x-go-type: '*QuotaUsed' } } }
     SelfService: { type: object, required: [keys], additionalProperties: false, properties: { keys: { type: boolean, description: 成员能不能自己建个人密钥。关掉以后，已有的不受影响 } } }
     DirectoryCheckRun: { type: object, additionalProperties: false, properties: { confirm: { type: array, items: { type: string }, description: 确认可以停掉的人。上次因为人太多没有动时，把 held 里的名字写上 } } }
     DirectoryCheck:
@@ -391,7 +404,22 @@ components:
         changed: { type: integer, description: 改了多少人 }
         held: { type: array, items: { $ref: '#/components/schemas/DirectoryChange' }, description: 要停掉的人太多，等管理员确认的。这时谁都没有动 }
     DirectoryChange: { type: object, required: [user, reason], properties: { user: { type: string }, reason: { type: string } } }
-    ProjectMemberInput: { type: object, additionalProperties: false, properties: { admin: { type: boolean }, disabled: { type: boolean } } }
+    ProjectMemberInput: { type: object, additionalProperties: false, properties: { admin: { type: boolean }, disabled: { type: boolean }, quota: { $ref: '#/components/schemas/Quota', nullable: true, x-go-type: '*Quota', description: 单独给他定的额度；不写就用项目里的默认值 } } }
+    QuotaPeriod: { type: string, enum: [day, month], x-enum-varnames: [QuotaDay, QuotaMonth], description: 自然日或自然月，时区见设置里的 timeZone }
+    Quota: { type: object, additionalProperties: false, description: 一天或一个月一共能用多少；0 表示不限, properties: { period: { $ref: '#/components/schemas/QuotaPeriod' }, tokens: { type: integer, format: int64, description: 输入加输出 }, requests: { type: integer, format: int64 }, images: { type: integer, format: int64, description: 图片张数 } } }
+    QuotaUsed: { type: object, required: [tokens, requests, images, resetsAt], description: 这个周期里已经用了多少, properties: { tokens: { type: integer, format: int64 }, requests: { type: integer, format: int64 }, images: { type: integer, format: int64 }, resetsAt: { type: string, format: date-time, description: 什么时候重新开始算 } } }
+    QuotaLayer: { type: string, enum: [project, person, key], x-enum-varnames: [QuotaProject, QuotaPerson, QuotaKey] }
+    MyQuota: { type: object, required: [layer, project, quota, used], description: 三层都要够，哪一层先用完就停在哪一层, properties: { layer: { $ref: '#/components/schemas/QuotaLayer' }, project: { type: string }, key: { type: string, description: 密钥编号，只有 key 这一层有 }, keyName: { type: string }, quota: { $ref: '#/components/schemas/Quota' }, used: { $ref: '#/components/schemas/QuotaUsed' } } }
+    Gateway:
+      type: object
+      required: [id, version, online]
+      properties:
+        id: { type: string }
+        version: { type: string }
+        pool: { type: string, description: 只服务这个资源池；空表示共用 }
+        addresses: { type: array, items: { type: string } }
+        online: { type: boolean }
+        awaySince: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time', description: 什么时候断开的。没有正常退出，所以限流和额度一直替它留着一份 }
     Limits: { type: object, additionalProperties: false, description: 0 表示不限, properties: { rpm: { type: integer, format: int64, description: 每分钟请求数 }, tpm: { type: integer, format: int64, description: 每分钟 token 数 }, ipm: { type: integer, format: int64, description: 每分钟图片张数 }, maxSessions: { type: integer, description: 同时进行的实时语音会话数 }, maxInflight: { type: integer, description: 在途请求数 } } }
     Project:
       type: object
@@ -404,6 +432,9 @@ components:
         devicesUsed: { type: integer, description: 副本正占着的卡数 }
         pools: { type: array, items: { type: string }, description: 允许使用的资源池，空表示全部 }
         limits: { $ref: '#/components/schemas/Limits' }
+        quota: { $ref: '#/components/schemas/Quota' }
+        quotaUsed: { $ref: '#/components/schemas/QuotaUsed', nullable: true, x-go-type: '*QuotaUsed', description: 设了额度才有 }
+        personQuota: { $ref: '#/components/schemas/Quota' }
         members: { type: array, items: { $ref: '#/components/schemas/ProjectMember' } }
         selfService: { type: boolean, description: 成员能不能自己建个人密钥 }
         deployments: { type: integer }
@@ -412,7 +443,7 @@ components:
         secrets: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-    ProjectInput: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string }, version: { type: integer, format: int64 }, description: { type: string }, deviceQuota: { type: integer }, pools: { type: array, items: { type: string } }, limits: { $ref: '#/components/schemas/Limits' }, members: { type: array, items: { type: string }, description: 由管理员指定的成员；不填时保持不变 } } }
+    ProjectInput: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string }, version: { type: integer, format: int64 }, description: { type: string }, deviceQuota: { type: integer }, pools: { type: array, items: { type: string } }, limits: { $ref: '#/components/schemas/Limits' }, quota: { $ref: '#/components/schemas/Quota' }, members: { type: array, items: { type: string }, description: 由管理员指定的成员；不填时保持不变 } } }
     ProjectMove: { type: object, additionalProperties: false, description: 一次移完；移完后服务和它的部署、部署和它的凭据、音色和限定的服务必须在同一个项目里, properties: { deployments: { type: array, items: { type: string } }, services: { type: array, items: { type: string } }, apiKeys: { type: array, items: { type: string }, description: 密钥编号 }, secrets: { type: array, items: { type: string } }, voices: { type: array, items: { type: string } } } }
     Pool:
       type: object
@@ -1070,9 +1101,9 @@ components:
     ServiceSpec: { type: object, required: [targets], additionalProperties: false, properties: { targets: { type: array, items: { $ref: '#/components/schemas/ServiceTarget' } }, streamIdleTimeout: { type: string, description: 默认 5m }, requestTimeout: { type: string, description: 默认 30m }, routing: { type: string, enum: [least_inflight, least_load], x-go-type: string, description: 选副本的方式，默认 least_inflight } } }
     ServiceInput: { type: object, required: [name, spec], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' } } }
     Service: { type: object, required: [name, version, spec, state], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, spec: { $ref: '#/components/schemas/ServiceSpec' }, state: { type: string, enum: [available, partial, unavailable] }, readyReplicas: { type: integer }, kind: { type: string }, vision: { type: boolean, x-go-type: '*bool', description: 模型能看图。没有这一项表示不知道 }, balancing: { type: string }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time }, requestsPerMinute: { type: number, format: double }, ttftP95: { type: number, format: double }, sessions: { type: integer, description: 当前的实时会话数 } } }
-    ApiKeyInput: { type: object, required: [name], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, services: { type: array, items: { type: string }, description: 空表示本项目的全部服务；管理员可以写上其他项目的服务 }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer, description: 在途请求上限，0 表示不限 }, rpm: { type: integer, format: int64, description: 每分钟请求数上限，0 表示不限 }, tpm: { type: integer, format: int64, description: 每分钟 token 数上限，0 表示不限 }, ipm: { type: integer, format: int64, description: 每分钟图片张数上限，0 表示不限 }, maxSessions: { type: integer, description: 实时会话数上限，0 表示不限 } } }
-    ApiKey: { type: object, required: [id, name, prefix, version], properties: { project: { type: string, description: 所属项目 }, id: { type: string }, name: { type: string }, version: { type: integer, format: int64 }, prefix: { type: string }, services: { type: array, items: { type: string } }, owner: { type: string }, person: { type: string, description: 个人密钥是谁的；空表示应用密钥 }, paused: { type: string, description: 个人密钥暂停的原因；空表示没有暂停 }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer }, rpm: { type: integer, format: int64 }, tpm: { type: integer, format: int64 }, ipm: { type: integer, format: int64 }, maxSessions: { type: integer }, revoked: { type: boolean }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requestsToday: { type: integer, format: int64 } } }
-    MyApiKeyInput: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string }, project: { type: string, description: 只在一个项目里时可以不写 }, services: { type: array, items: { type: string }, description: 空表示这个项目的全部服务 }, days: { type: integer, description: 多少天有效，1–365，不写是 90 } } }
+    ApiKeyInput: { type: object, required: [name], properties: { project: { type: string, description: 所属项目 }, name: { type: string }, version: { type: integer, format: int64 }, services: { type: array, items: { type: string }, description: 空表示本项目的全部服务；管理员可以写上其他项目的服务 }, owner: { type: string }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer, description: 在途请求上限，0 表示不限 }, rpm: { type: integer, format: int64, description: 每分钟请求数上限，0 表示不限 }, tpm: { type: integer, format: int64, description: 每分钟 token 数上限，0 表示不限 }, ipm: { type: integer, format: int64, description: 每分钟图片张数上限，0 表示不限 }, maxSessions: { type: integer, description: 实时会话数上限，0 表示不限 }, quota: { $ref: '#/components/schemas/Quota' } } }
+    ApiKey: { type: object, required: [id, name, prefix, version], properties: { project: { type: string, description: 所属项目 }, id: { type: string }, name: { type: string }, version: { type: integer, format: int64 }, prefix: { type: string }, services: { type: array, items: { type: string } }, owner: { type: string }, person: { type: string, description: 个人密钥是谁的；空表示应用密钥 }, paused: { type: string, description: 个人密钥暂停的原因；空表示没有暂停 }, expiresAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, maxInflight: { type: integer }, rpm: { type: integer, format: int64 }, tpm: { type: integer, format: int64 }, ipm: { type: integer, format: int64 }, maxSessions: { type: integer }, quota: { $ref: '#/components/schemas/Quota' }, quotaUsed: { $ref: '#/components/schemas/QuotaUsed', nullable: true, x-go-type: '*QuotaUsed', description: 设了额度才有 }, revoked: { type: boolean }, createdAt: { type: string, format: date-time }, lastUsedAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time' }, requestsToday: { type: integer, format: int64 } } }
+    MyApiKeyInput: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string }, project: { type: string, description: 只在一个项目里时可以不写 }, services: { type: array, items: { type: string }, description: 空表示这个项目的全部服务 }, days: { type: integer, description: 多少天有效，1–365，不写是 90 }, quota: { $ref: '#/components/schemas/Quota' } } }
     ApiKeyRenew: { type: object, additionalProperties: false, properties: { days: { type: integer, description: 从现在起多少天有效，1–365，不写是 90 } } }
     ApiKeyCreated: { type: object, required: [key, apiKey], properties: { key: { type: string }, apiKey: { $ref: '#/components/schemas/ApiKey' } } }
     VoiceUpload: { type: object, required: [name, consent, audio], properties: { name: { type: string }, project: { type: string }, consent: { type: string, description: 授权说明：谁在什么时候同意使用这段声音 }, text: { type: string, description: 参考音频的文字内容，填了效果更好 }, description: { type: string }, services: { type: string, description: 逗号分隔的服务名，空表示全部 }, audio: { type: string, format: binary, description: 最大 10 MB } } }
@@ -1132,6 +1163,7 @@ components:
         gatewayAddress: { type: string, description: 调用方访问网关的地址，用于示例代码 }
         gatewaySources: { type: array, items: { type: string }, description: 额外允许访问副本端口的来源 }
         mediaDomains: { type: array, items: { type: string }, description: 允许请求里的图片、视频、音频网址指向的域名；空表示只接受直接放在请求里的内容 }
+        timeZone: { type: string, description: 额度的一天从哪里的 0 点开始，例如 Asia/Shanghai（默认） }
         auditRetentionDays: { type: integer, description: 默认 200 }
         shapeRetentionDays: { type: integer, description: 默认 7 }
         slowFirstTokenSeconds: { type: number, format: double, description: 流式请求的首 token 超过多少秒算慢，默认 5 }

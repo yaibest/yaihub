@@ -25,6 +25,7 @@ import (
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/pb"
 	"github.com/yaibest/yaihub/internal/store"
+	"github.com/yaibest/yaihub/internal/wire"
 )
 
 type event struct {
@@ -251,32 +252,46 @@ func writeCSV(w http.ResponseWriter, name string, lines [][]string) {
 	c.Flush()
 }
 
-// saveUsage 保存网关报来的一批用量，连同失败的和慢的请求。同一批重复上传只算一次。
-func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatch) error {
+// saveUsage 保存网关报来的一批用量，连同失败的和慢的请求，并在同一个事务里加到额度的已用量上。
+// 同一批重复上传只算一次。返回这一批涉及的额度最新的已用量。
+func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatch) ([]quotaRow, error) {
+	s.accounts.RLock() // 换时区时要等手上的都写完
+	defer s.accounts.RUnlock()
 	type key struct {
-		minute       int64
-		id, services string
+		minute                       int64
+		id, service, project, target string
 	}
 	type agg struct {
 		req, in, out, errs int64
 		images             int64
 		ttft, latency      hist
 		last               time.Time
+		person             string
+	}
+	if err := s.fillOwners(ctx, in.Records); err != nil {
+		return nil, err
 	}
 	sums := map[key]*agg{}
 	var shapes [][]any
 	days := map[string]time.Time{}
 	fresh := true
 	now := time.Now()
-	for _, r := range in.Records {
+	when := func(r *pb.RequestRecord) time.Time {
 		at := time.UnixMilli(r.UnixMs)
 		if at.After(now.Add(5*time.Minute)) || now.Sub(at) > 30*24*time.Hour {
-			at = now
+			return now
 		}
-		k := key{at.Unix() / 60, r.KeyId, r.Service}
+		return at
+	}
+	for _, r := range in.Records {
+		at := when(r)
+		if failed(r.Status) { // 没有成功的不算 token 和图片，和额度一致
+			r.InputTokens, r.OutputTokens, r.Images = 0, 0, 0
+		}
+		k := key{at.Unix() / 60, r.KeyId, r.Service, r.Project, r.Deployment}
 		a := sums[k]
 		if a == nil {
-			a = &agg{}
+			a = &agg{person: r.Person}
 			sums[k] = a
 		}
 		a.req++
@@ -304,9 +319,11 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 	}
 	for _, d := range days {
 		if err := s.ensurePartition(ctx, d); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	bill := charges(in.Records, when, s.zone())
+	var spent []quotaRow
 	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO usage_batches (id) VALUES ($1) ON CONFLICT DO NOTHING`, in.BatchId)
 		if err != nil {
@@ -319,15 +336,15 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 		used := map[string]time.Time{}
 		// 按固定的顺序更新：几个网关同时上报时，顺序不同会互相等对方的行锁，形成死锁。
 		order := slices.SortedFunc(maps.Keys(sums), func(x, y key) int {
-			return cmp.Or(cmp.Compare(x.minute, y.minute), cmp.Compare(x.id, y.id), cmp.Compare(x.services, y.services))
+			return cmp.Or(cmp.Compare(x.minute, y.minute), cmp.Compare(x.id, y.id), cmp.Compare(x.service, y.service), cmp.Compare(x.project, y.project), cmp.Compare(x.target, y.target))
 		})
 		for _, k := range order {
 			a := sums[k]
-			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-				ON CONFLICT (minute, key_id, service) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, output_tokens=t.output_tokens+excluded.output_tokens, errors=t.errors+excluded.errors, images=t.images+excluded.images,
+			b.Queue(`INSERT INTO usage_minutes AS t (minute, key_id, service, requests, input_tokens, output_tokens, errors, ttft_hist, latency_hist, images, project, person, target) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+				ON CONFLICT (minute, key_id, service, project, target) DO UPDATE SET requests=t.requests+excluded.requests, input_tokens=t.input_tokens+excluded.input_tokens, output_tokens=t.output_tokens+excluded.output_tokens, errors=t.errors+excluded.errors, images=t.images+excluded.images,
 				ttft_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.ttft_hist, excluded.ttft_hist) WITH ORDINALITY AS u(a,b,i)),
 				latency_hist=(SELECT array_agg(a+b ORDER BY i) FROM unnest(t.latency_hist, excluded.latency_hist) WITH ORDINALITY AS u(a,b,i))`,
-				time.Unix(k.minute*60, 0), k.id, k.services, a.req, a.in, a.out, a.errs, a.ttft[:], a.latency[:], a.images)
+				time.Unix(k.minute*60, 0), k.id, k.service, a.req, a.in, a.out, a.errs, a.ttft[:], a.latency[:], a.images, k.project, a.person, k.target)
 			if a.last.After(used[k.id]) {
 				used[k.id] = a.last
 			}
@@ -336,6 +353,7 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 			b.Queue(`UPDATE api_keys SET last_used_at=greatest(last_used_at, $2) WHERE id=$1`, id, used[id])
 		}
 		queueVoices(b, in.Records)
+		queueCharges(b, bill, &spent)
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
@@ -350,7 +368,46 @@ func (s *Server) saveUsage(ctx context.Context, gateway string, in *pb.UsageBatc
 			s.metrics.record(r)
 		}
 	}
-	return err
+	return spent, err
+}
+
+// fillOwners 补上项目和归属人：升级前的网关不报这两样，积压在它磁盘上的也没有。
+func (s *Server) fillOwners(ctx context.Context, rs []*pb.RequestRecord) error {
+	keys, services := map[string][2]string{}, map[string]string{}
+	for _, r := range rs {
+		if r.Project == "" {
+			keys[r.KeyId], services[r.Service] = [2]string{}, ""
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	type row struct {
+		ID      string `db:"id"`
+		Project string `db:"project"`
+		Person  string `db:"person"`
+	}
+	ks, err := store.Many[row](ctx, s.db, `SELECT id, project, person FROM api_keys WHERE id=ANY($1)`, slices.Collect(maps.Keys(keys)))
+	if err != nil {
+		return err
+	}
+	for _, k := range ks {
+		keys[k.ID] = [2]string{k.Project, k.Person}
+	}
+	vs, err := store.Many[row](ctx, s.db, `SELECT name AS id, project, '' AS person FROM services WHERE name=ANY($1)`, slices.Collect(maps.Keys(services)))
+	if err != nil {
+		return err
+	}
+	for _, v := range vs {
+		services[v.ID] = v.Project
+	}
+	for _, r := range rs {
+		if r.Project == "" {
+			k := keys[r.KeyId]
+			r.Project, r.Person = cmp.Or(k[0], services[r.Service]), cmp.Or(k[1], wire.PersonOf(r.KeyId))
+		}
+	}
+	return nil
 }
 
 // partitioned 是按天分区的表。
@@ -425,15 +482,14 @@ func (s *Server) GetUsage(w http.ResponseWriter, r *http.Request, p api.GetUsage
 	}
 	// 直方图逐桶相加：把每一行拆成 (桶号, 计数) 再汇总。
 	rows, err := store.Many[row](r.Context(), s.db, `WITH u AS (
-			SELECT date_trunc($1, minute) AS t, * FROM usage_minutes WHERE minute>=$2 AND minute<$3 AND ($4='' OR key_id=$4) AND ($5='' OR service=$5)
-				-- 看得到密钥或服务之一就看得到这一行；自己的总看得到
-				AND ($6::text[] IS NULL OR key_id IN (SELECT id FROM api_keys WHERE project=ANY($6)) OR service IN (SELECT name FROM services WHERE project=ANY($6)) OR key_id=ANY($8)) AND ($9::text[] IS NULL OR key_id=ANY($9))
-				AND ($7='' OR coalesce((SELECT project FROM api_keys WHERE id=key_id), (SELECT project FROM services WHERE name=service), '')=$7)),
-		h AS (SELECT t, key_id, service, i, sum(a) AS a, sum(b) AS b FROM u, unnest(ttft_hist, latency_hist) WITH ORDINALITY AS x(a,b,i) GROUP BY t, key_id, service, i),
-		hh AS (SELECT t, key_id, service, array_agg(a::bigint ORDER BY i) AS ttft, array_agg(b::bigint ORDER BY i) AS latency FROM h GROUP BY t, key_id, service),
-		g AS (SELECT t, key_id, service, sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens, sum(images)::bigint AS images, sum(errors)::bigint AS errors FROM u GROUP BY t, key_id, service)
-		SELECT g.*, hh.ttft, hh.latency, coalesce(k.name,'') AS key_name, coalesce(k.person,'') AS person, coalesce(k.project, v.project, '') AS project FROM g JOIN hh USING (t, key_id, service) LEFT JOIN api_keys k ON k.id=g.key_id LEFT JOIN services v ON v.name=g.service ORDER BY t DESC, service, key_id LIMIT 10000`,
-		st, p.Since, p.Until, p.Key, p.Service, managedScope(r.Context()), p.Project, own, of)
+			SELECT date_trunc($1, minute, $10) AS t, * FROM usage_minutes WHERE minute>=$2 AND minute<$3 AND ($4='' OR key_id=$4) AND ($5='' OR service=$5)
+				-- 项目是请求当时的：密钥后来换了项目，历史还在原来的项目里。自己的总看得到
+				AND ($6::text[] IS NULL OR project=ANY($6) OR key_id=ANY($8)) AND ($9::text[] IS NULL OR key_id=ANY($9)) AND ($7='' OR project=$7)),
+		h AS (SELECT t, key_id, service, project, i, sum(a) AS a, sum(b) AS b FROM u, unnest(ttft_hist, latency_hist) WITH ORDINALITY AS x(a,b,i) GROUP BY t, key_id, service, project, i),
+		hh AS (SELECT t, key_id, service, project, array_agg(a::bigint ORDER BY i) AS ttft, array_agg(b::bigint ORDER BY i) AS latency FROM h GROUP BY t, key_id, service, project),
+		g AS (SELECT t, key_id, service, project, max(person) AS person, sum(requests)::bigint AS requests, sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens, sum(images)::bigint AS images, sum(errors)::bigint AS errors FROM u GROUP BY t, key_id, service, project)
+		SELECT g.*, hh.ttft, hh.latency, coalesce(k.name,'') AS key_name FROM g JOIN hh USING (t, key_id, service, project) LEFT JOIN api_keys k ON k.id=g.key_id ORDER BY t DESC, service, key_id, project LIMIT 10000`,
+		st, p.Since, p.Until, p.Key, p.Service, managedScope(r.Context()), p.Project, own, of, s.zone().String())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -506,6 +562,13 @@ func (s *Server) overview(ctx context.Context) (api.Overview, error) {
 			case d.Health == api.DeviceDegraded:
 				add(api.LevelWarn, nodeObj(n.Name), fmt.Sprintf("%s 的加速卡 %d 降级", n.Name, d.Index), d.HealthReason, time.Time{})
 			}
+		}
+	}
+	gone := s.gateways.ledger.gone()
+	all, _ := s.gateways.fleet()
+	for _, id := range slices.Sorted(maps.Keys(gone)) {
+		if w.Now.Sub(gone[id]) > time.Minute {
+			add(api.LevelWarn, "gateway/"+id, "网关 "+id+" 断开了", fmt.Sprintf("它没有正常退出，可能还在服务，所以限流和额度一直替它留着 %d 分之 1。不会再回来的话，请在系统设置里移除它", all), gone[id])
 		}
 	}
 	by := w.byDeployment()
@@ -756,7 +819,9 @@ func (s *Server) cleanup(ctx context.Context) error {
 		`DELETE FROM login_flows WHERE expires_at<now()`,
 		`DELETE FROM events WHERE time<now()-interval '90 days'`,
 		`DELETE FROM usage_minutes WHERE minute<now()-interval '400 days'`,
-		`DELETE FROM gateways WHERE last_seen<now()-interval '30 days'`,
+		`DELETE FROM quota_usage WHERE start<now()-interval '62 days'`,
+		`DELETE FROM quota_alerts WHERE time<now()-interval '62 days'`,
+		`DELETE FROM gateways WHERE NOT farewell AND last_seen<now()-interval '30 days'`, // 没有正常退出的，由管理员移除
 	} {
 		if _, err := s.db.Exec(ctx, q); err != nil {
 			return err

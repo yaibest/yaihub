@@ -921,6 +921,45 @@ func (e Phase) Valid() bool {
 	}
 }
 
+// Defines values for QuotaLayer.
+const (
+	QuotaKey     QuotaLayer = "key"
+	QuotaPerson  QuotaLayer = "person"
+	QuotaProject QuotaLayer = "project"
+)
+
+// Valid indicates whether the value is a known member of the QuotaLayer enum.
+func (e QuotaLayer) Valid() bool {
+	switch e {
+	case QuotaKey:
+		return true
+	case QuotaPerson:
+		return true
+	case QuotaProject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for QuotaPeriod.
+const (
+	QuotaDay   QuotaPeriod = "day"
+	QuotaMonth QuotaPeriod = "month"
+)
+
+// Valid indicates whether the value is a known member of the QuotaPeriod enum.
+func (e QuotaPeriod) Valid() bool {
+	switch e {
+	case QuotaDay:
+		return true
+	case QuotaMonth:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RecommendOptionTier.
 const (
 	TierBalanced    RecommendOptionTier = "balanced"
@@ -1316,13 +1355,19 @@ type ApiKey struct {
 	Prefix string `json:"prefix"`
 
 	// Project 所属项目
-	Project       string   `json:"project,omitempty,omitzero"`
-	RequestsToday int64    `json:"requestsToday,omitempty,omitzero"`
-	Revoked       bool     `json:"revoked,omitempty,omitzero"`
-	Rpm           int64    `json:"rpm,omitempty,omitzero"`
-	Services      []string `json:"services,omitempty,omitzero"`
-	Tpm           int64    `json:"tpm,omitempty,omitzero"`
-	Version       int64    `json:"version"`
+	Project string `json:"project,omitempty,omitzero"`
+
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota Quota `json:"quota,omitempty,omitzero"`
+
+	// QuotaUsed 这个周期里已经用了多少
+	QuotaUsed     *QuotaUsed `json:"quotaUsed,omitempty,omitzero"`
+	RequestsToday int64      `json:"requestsToday,omitempty,omitzero"`
+	Revoked       bool       `json:"revoked,omitempty,omitzero"`
+	Rpm           int64      `json:"rpm,omitempty,omitzero"`
+	Services      []string   `json:"services,omitempty,omitzero"`
+	Tpm           int64      `json:"tpm,omitempty,omitzero"`
+	Version       int64      `json:"version"`
 }
 
 // ApiKeyCreated defines model for ApiKeyCreated.
@@ -1348,6 +1393,9 @@ type ApiKeyInput struct {
 
 	// Project 所属项目
 	Project string `json:"project,omitempty,omitzero"`
+
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota Quota `json:"quota,omitempty,omitzero"`
 
 	// Rpm 每分钟请求数上限，0 表示不限
 	Rpm int64 `json:"rpm,omitempty,omitzero"`
@@ -2416,6 +2464,20 @@ type FieldChange struct {
 	To    string `json:"to,omitempty,omitzero"`
 }
 
+// Gateway defines model for Gateway.
+type Gateway struct {
+	Addresses []string `json:"addresses,omitempty,omitzero"`
+
+	// AwaySince 什么时候断开的。没有正常退出，所以限流和额度一直替它留着一份
+	AwaySince *time.Time `json:"awaySince,omitzero"`
+	Id        string     `json:"id"`
+	Online    bool       `json:"online"`
+
+	// Pool 只服务这个资源池；空表示共用
+	Pool    string `json:"pool,omitempty,omitzero"`
+	Version string `json:"version"`
+}
+
 // GlobalSettings defines model for GlobalSettings.
 type GlobalSettings struct {
 	// AuditRetentionDays 默认 200
@@ -2473,7 +2535,10 @@ type GlobalSettings struct {
 
 	// SlowRequestSeconds 非流式请求的总时间超过多少秒算慢，默认 60
 	SlowRequestSeconds float64 `json:"slowRequestSeconds,omitempty,omitzero"`
-	Version            int64   `json:"version"`
+
+	// TimeZone 额度的一天从哪里的 0 点开始，例如 Asia/Shanghai（默认）
+	TimeZone string `json:"timeZone,omitempty,omitzero"`
+	Version  int64  `json:"version"`
 }
 
 // GroupRule defines model for GroupRule.
@@ -2950,8 +3015,26 @@ type MyApiKeyInput struct {
 	// Project 只在一个项目里时可以不写
 	Project string `json:"project,omitempty,omitzero"`
 
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota Quota `json:"quota,omitempty,omitzero"`
+
 	// Services 空表示这个项目的全部服务
 	Services []string `json:"services,omitempty,omitzero"`
+}
+
+// MyQuota 三层都要够，哪一层先用完就停在哪一层
+type MyQuota struct {
+	// Key 密钥编号，只有 key 这一层有
+	Key     string     `json:"key,omitempty,omitzero"`
+	KeyName string     `json:"keyName,omitempty,omitzero"`
+	Layer   QuotaLayer `json:"layer"`
+	Project string     `json:"project"`
+
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota Quota `json:"quota"`
+
+	// Used 这个周期里已经用了多少
+	Used QuotaUsed `json:"used"`
 }
 
 // Nic defines model for Nic.
@@ -3284,9 +3367,18 @@ type Project struct {
 	Members []ProjectMember `json:"members"`
 	Name    string          `json:"name"`
 
+	// PersonQuota 一天或一个月一共能用多少；0 表示不限
+	PersonQuota Quota `json:"personQuota,omitempty,omitzero"`
+
 	// Pools 允许使用的资源池，空表示全部
-	Pools   []string `json:"pools,omitempty,omitzero"`
-	Secrets int      `json:"secrets,omitempty,omitzero"`
+	Pools []string `json:"pools,omitempty,omitzero"`
+
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota Quota `json:"quota,omitempty,omitzero"`
+
+	// QuotaUsed 这个周期里已经用了多少
+	QuotaUsed *QuotaUsed `json:"quotaUsed,omitempty,omitzero"`
+	Secrets   int        `json:"secrets,omitempty,omitzero"`
 
 	// SelfService 成员能不能自己建个人密钥
 	SelfService bool      `json:"selfService,omitempty,omitzero"`
@@ -3307,7 +3399,10 @@ type ProjectInput struct {
 	Members []string `json:"members,omitempty,omitzero"`
 	Name    string   `json:"name"`
 	Pools   []string `json:"pools,omitempty,omitzero"`
-	Version int64    `json:"version,omitempty,omitzero"`
+
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota   Quota `json:"quota,omitempty,omitzero"`
+	Version int64 `json:"version,omitempty,omitzero"`
 }
 
 // ProjectMember defines model for ProjectMember.
@@ -3321,6 +3416,12 @@ type ProjectMember struct {
 	// FromGroup 由用户组映射得到，登录时自动更新
 	FromGroup bool `json:"fromGroup,omitempty,omitzero"`
 
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota *Quota `json:"quota,omitempty,omitzero"`
+
+	// QuotaUsed 这个周期里已经用了多少
+	QuotaUsed *QuotaUsed `json:"quotaUsed,omitempty,omitzero"`
+
 	// Role 管理员、运维、只读、使用者。使用者只看得到自己项目的服务和自己的用量
 	Role Role   `json:"role,omitempty,omitzero"`
 	User string `json:"user"`
@@ -3330,6 +3431,9 @@ type ProjectMember struct {
 type ProjectMemberInput struct {
 	Admin    bool `json:"admin,omitempty,omitzero"`
 	Disabled bool `json:"disabled,omitempty,omitzero"`
+
+	// Quota 一天或一个月一共能用多少；0 表示不限
+	Quota *Quota `json:"quota,omitempty,omitzero"`
 }
 
 // ProjectMove 一次移完；移完后服务和它的部署、部署和它的凭据、音色和限定的服务必须在同一个项目里
@@ -3346,6 +3450,35 @@ type ProjectMove struct {
 type PrometheusTarget struct {
 	Labels  map[string]string `json:"labels"`
 	Targets []string          `json:"targets"`
+}
+
+// Quota 一天或一个月一共能用多少；0 表示不限
+type Quota struct {
+	// Images 图片张数
+	Images int64 `json:"images,omitempty,omitzero"`
+
+	// Period 自然日或自然月，时区见设置里的 timeZone
+	Period   QuotaPeriod `json:"period,omitempty,omitzero"`
+	Requests int64       `json:"requests,omitempty,omitzero"`
+
+	// Tokens 输入加输出
+	Tokens int64 `json:"tokens,omitempty,omitzero"`
+}
+
+// QuotaLayer defines model for QuotaLayer.
+type QuotaLayer string
+
+// QuotaPeriod 自然日或自然月，时区见设置里的 timeZone
+type QuotaPeriod string
+
+// QuotaUsed 这个周期里已经用了多少
+type QuotaUsed struct {
+	Images   int64 `json:"images"`
+	Requests int64 `json:"requests"`
+
+	// ResetsAt 什么时候重新开始算
+	ResetsAt time.Time `json:"resetsAt"`
+	Tokens   int64     `json:"tokens"`
 }
 
 // RdmaSettings 多机通信的 RDMA 配置
@@ -4314,6 +4447,9 @@ type LoginJSONRequestBody LoginJSONBody
 // CreateMyApiKeyJSONRequestBody defines body for CreateMyApiKey for application/json ContentType.
 type CreateMyApiKeyJSONRequestBody = MyApiKeyInput
 
+// SetMyApiKeyQuotaJSONRequestBody defines body for SetMyApiKeyQuota for application/json ContentType.
+type SetMyApiKeyQuotaJSONRequestBody = Quota
+
 // RenewMyApiKeyJSONRequestBody defines body for RenewMyApiKey for application/json ContentType.
 type RenewMyApiKeyJSONRequestBody = ApiKeyRenew
 
@@ -4370,6 +4506,9 @@ type SetProjectMemberJSONRequestBody = ProjectMemberInput
 
 // MoveToProjectJSONRequestBody defines body for MoveToProject for application/json ContentType.
 type MoveToProjectJSONRequestBody = ProjectMove
+
+// SetPersonQuotaJSONRequestBody defines body for SetPersonQuota for application/json ContentType.
+type SetPersonQuotaJSONRequestBody = Quota
 
 // SetSelfServiceJSONRequestBody defines body for SetSelfService for application/json ContentType.
 type SetSelfServiceJSONRequestBody = SelfService
@@ -4544,6 +4683,12 @@ type ServerInterface interface {
 	// ListEvents 事件；watch=true 时以 SSE 持续推送
 	// (GET /events)
 	ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams)
+	// ListGateways 连着的网关，和断开了但还替它留着限流和额度的网关
+	// (GET /gateways)
+	ListGateways(w http.ResponseWriter, r *http.Request)
+	// RemoveGateway 移除不会再回来的网关，不再替它留着限流和额度
+	// (DELETE /gateways/{id})
+	RemoveGateway(w http.ResponseWriter, r *http.Request, id string)
 	// SearchHub 搜索上游的模型仓库，并估算现有机器放不放得下；只查询，不存放
 	// (GET /hub/models)
 	SearchHub(w http.ResponseWriter, r *http.Request, params SearchHubParams)
@@ -4565,12 +4710,18 @@ type ServerInterface interface {
 
 	// (DELETE /me/api-keys/{id})
 	RevokeMyApiKey(w http.ResponseWriter, r *http.Request, id string)
+	// SetMyApiKeyQuota 改自己这把密钥的额度
+	// (PUT /me/api-keys/{id}/quota)
+	SetMyApiKeyQuota(w http.ResponseWriter, r *http.Request, id string)
 	// RenewMyApiKey 续期，从现在算起。密钥不变
 	// (POST /me/api-keys/{id}/renew)
 	RenewMyApiKey(w http.ResponseWriter, r *http.Request, id string)
 
 	// (POST /me/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request)
+	// GetMyUsage 自己还剩多少额度：所在的项目、个人、每把个人密钥，没有设额度的不列
+	// (GET /me/usage)
+	GetMyUsage(w http.ResponseWriter, r *http.Request)
 
 	// (GET /models)
 	ListModels(w http.ResponseWriter, r *http.Request)
@@ -4682,6 +4833,9 @@ type ServerInterface interface {
 	// MoveToProject 把对象移到这个项目
 	// (POST /projects/{name}/move)
 	MoveToProject(w http.ResponseWriter, r *http.Request, name ObjectName)
+	// SetPersonQuota 定这个项目里每个人的默认额度。项目管理员也能用
+	// (PUT /projects/{name}/person-quota)
+	SetPersonQuota(w http.ResponseWriter, r *http.Request, name ObjectName)
 	// SetSelfService 打开或关掉密钥自助。项目管理员也能用
 	// (PUT /projects/{name}/self-service)
 	SetSelfService(w http.ResponseWriter, r *http.Request, name ObjectName)
@@ -6112,6 +6266,46 @@ func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListGateways operation middleware
+func (siw *ServerInterfaceWrapper) ListGateways(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGateways(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveGateway operation middleware
+func (siw *ServerInterfaceWrapper) RemoveGateway(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveGateway(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SearchHub operation middleware
 func (siw *ServerInterfaceWrapper) SearchHub(w http.ResponseWriter, r *http.Request) {
 
@@ -6306,6 +6500,32 @@ func (siw *ServerInterfaceWrapper) RevokeMyApiKey(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// SetMyApiKeyQuota operation middleware
+func (siw *ServerInterfaceWrapper) SetMyApiKeyQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMyApiKeyQuota(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RenewMyApiKey operation middleware
 func (siw *ServerInterfaceWrapper) RenewMyApiKey(w http.ResponseWriter, r *http.Request) {
 
@@ -6337,6 +6557,20 @@ func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMyUsage operation middleware
+func (siw *ServerInterfaceWrapper) GetMyUsage(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyUsage(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7215,6 +7449,32 @@ func (siw *ServerInterfaceWrapper) MoveToProject(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.MoveToProject(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPersonQuota operation middleware
+func (siw *ServerInterfaceWrapper) SetPersonQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ObjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPersonQuota(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8461,6 +8721,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{name}/members/{user}", wrapper.RemoveProjectMember)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}/members/{user}", wrapper.SetProjectMember)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}/self-service", wrapper.SetSelfService)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}/person-quota", wrapper.SetPersonQuota)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects/{name}/move", wrapper.MoveToProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/pools", wrapper.ListPools)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/pools", wrapper.CreatePool)
@@ -8551,9 +8812,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/api-keys", wrapper.CreateMyApiKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/api-keys/{id}", wrapper.RevokeMyApiKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/api-keys/{id}/renew", wrapper.RenewMyApiKey)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/me/api-keys/{id}/quota", wrapper.SetMyApiKeyQuota)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/usage", wrapper.GetMyUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/secrets", wrapper.ListSecrets)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/secrets/{name}", wrapper.DeleteSecret)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/secrets/{name}", wrapper.PutSecret)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateways", wrapper.ListGateways)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateways/{id}", wrapper.RemoveGateway)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/settings", wrapper.GetSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/settings", wrapper.UpdateSettings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/settings/test", wrapper.TestSetting)

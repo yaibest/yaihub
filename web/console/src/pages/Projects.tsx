@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// 项目：成员、卡数配额、可用的资源池和调用限额。
+// 项目：成员、卡数配额、可用的资源池、调用限额和额度。
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
@@ -11,8 +11,9 @@ import { num } from '../lib/format.ts'
 import { ROLE_LABEL, useCan, useUser } from '../lib/permissions.ts'
 import { go, href } from '../lib/router.ts'
 import { Btn, Empty, Load, MenuItem, Meter, Note, PageHead, Panel, RowMenu } from '../ui/basic.tsx'
-import { Check, Field, Input } from '../ui/form.tsx'
+import { Check, Choices, Field, Input } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
+import { fromQuotaForm, QuotaFields, quotaText, QuotaUse, toQuotaForm } from '../ui/quota.tsx'
 import { DISABLED, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
@@ -33,6 +34,8 @@ export function Quota({ project }: { project: Project }) {
   )
 }
 
+const ProjectQuota = ({ project: p }: { project: Project }) => (p.quotaUsed ? <QuotaUse quota={p.quota} used={p.quotaUsed} label={`项目 ${p.name} `} /> : <>不限</>)
+
 export function ProjectsPage() {
   const query = useProjects()
   const platform = useCan('platform.read')
@@ -44,12 +47,13 @@ export function ProjectsPage() {
       </PageHead>
       <Load query={query}>
         {(items) => (
-          <ListTable items={items} unit="个项目" empty="你还没有加入任何项目，请联系管理员。" head={<tr><th>项目</th>{platform && <><th>加速卡</th><th>资源池</th></>}<th>调用限额</th>{platform && <th className="num">部署</th>}<th className="num">服务</th><th className="num">成员</th></tr>}>
+          <ListTable items={items} unit="个项目" empty="你还没有加入任何项目，请联系管理员。" head={<tr><th>项目</th>{platform && <><th>加速卡</th><th>资源池</th></>}<th>调用限额</th><th>额度</th>{platform && <th className="num">部署</th>}<th className="num">服务</th><th className="num">成员</th></tr>}>
             {(p) => (
               <tr key={p.name} className="click" onClick={(e) => !(e.target as Element).closest('a') && go(href('projects', p.name))}>
                 <td><a className="entity" href={href('projects', p.name)}>{p.name}</a><div className="small muted">{p.description}</div></td>
                 {platform && <><td><Quota project={p} /></td><td className="small">{p.pools?.join('、') || <span className="muted">全部</span>}</td></>}
                 <td className="small">{limitsText(p.limits)}</td>
+                <td className="small"><ProjectQuota project={p} /></td>
                 {platform && <td className="num">{num(p.deployments ?? 0)}</td>}
                 <td className="num">{num(p.services ?? 0)}</td>
                 <td className="num">{num(p.members.length)}</td>
@@ -72,7 +76,7 @@ export function ProjectPage({ name }: { name: string }) {
       {(p) => {
         const objects = (p.deployments ?? 0) + (p.services ?? 0) + (p.apiKeys ?? 0) + (p.secrets ?? 0)
         const remove = async () => {
-          const ok = await confirmDialog({ title: `删除项目 ${name}？`, body: <p>成员关系和限额会一起删除。</p>, confirm: '删除', danger: true })
+          const ok = await confirmDialog({ title: `删除项目 ${name}？`, body: <p>成员关系、限额和额度会一起删除。</p>, confirm: '删除', danger: true })
           if (ok && (await act(() => api('delete', '/projects/{name}', { path: { name } }), '已删除'))) go(href('projects'))
         }
         return (
@@ -81,10 +85,11 @@ export function ProjectPage({ name }: { name: string }) {
               crumb={{ to: href('projects'), text: '项目' }}
               title={p.name}
               sub={p.description}
-              facts={!platform ? [['调用限额', limitsText(p.limits)], ['对象', `${p.services ?? 0} 个服务，${p.apiKeys ?? 0} 个 API 密钥`]] : [
+              facts={!platform ? [['调用限额', limitsText(p.limits)], ['额度', <ProjectQuota key="u" project={p} />], ['对象', `${p.services ?? 0} 个服务，${p.apiKeys ?? 0} 个 API 密钥`]] : [
                 ['加速卡', <Quota key="q" project={p} />],
                 ['资源池', p.pools?.join('、') || '全部'],
                 ['调用限额', limitsText(p.limits)],
+                ['额度', <ProjectQuota key="u" project={p} />],
                 ['对象', `${p.deployments ?? 0} 个部署，${p.services ?? 0} 个服务，${p.apiKeys ?? 0} 个 API 密钥，${p.secrets ?? 0} 个凭据`],
               ]}
             >
@@ -108,10 +113,11 @@ function Members({ project }: { project: Project }) {
   const me = useUser()
   const manages = useCan('member.write', project.name)
   const [adding, setAdding] = useState(false)
+  const [quota, setQuota] = useState<ProjectMember | 'everyone'>()
   const path = (user: string) => ({ path: { name: project.name, user } })
   const setSelfService = (keys: boolean) => act(() => api('put', '/projects/{name}/self-service', { path: { name: project.name }, body: { keys } }), keys ? '成员可以自己建密钥了' : '已关掉密钥自助')
   const mark = (m: ProjectMember, patch: { admin?: boolean; disabled?: boolean }, done: string) =>
-    act(() => api('put', '/projects/{name}/members/{user}', { ...path(m.user), body: { admin: m.admin ?? false, disabled: m.disabled ?? false, ...patch } }), done)
+    act(() => api('put', '/projects/{name}/members/{user}', { ...path(m.user), body: { admin: m.admin ?? false, disabled: m.disabled ?? false, quota: m.quota ?? undefined, ...patch } }), done)
   const suspend = async (m: ProjectMember) => {
     const ok = await confirmDialog({ title: `在 ${project.name} 里停用 ${m.user}？`, body: <p>他马上看不到这个项目，也不能用体验页调用它的服务。别的项目不受影响，恢复后照旧。</p>, confirm: '停用', danger: true })
     if (ok) await mark(m, { disabled: true }, '已停用')
@@ -128,9 +134,11 @@ function Members({ project }: { project: Project }) {
         const menu = { need: 'member.write', project: project.name } as const
         return (
           <div className="item" key={m.user}>
-            <span className="row min-w-0 flex-1"><b>{m.user}</b><span className="small muted">{m.role && ROLE_LABEL[m.role]}</span>{m.admin && <span className="tag">项目管理员</span>}{m.fromGroup && <span className="tag">来自用户组</span>}{m.disabled && <Status info={DISABLED} />}</span>
+            <span className="row min-w-0 flex-1"><b>{m.user}</b><span className="small muted">{m.role && ROLE_LABEL[m.role]}</span>{m.admin && <span className="tag">项目管理员</span>}{m.fromGroup && <span className="tag">来自用户组</span>}{m.disabled && <Status info={DISABLED} />}{m.quota && <span className="small muted">单独定的额度：{quotaText(m.quota)}</span>}</span>
+            <QuotaUse quota={m.quota ?? project.personQuota} used={m.quotaUsed} label={`${m.user} `} column />
             <RowMenu name={m.user}>
               <MenuItem {...menu} disabled={self} title={locked} onClick={() => mark(m, { admin: !m.admin }, m.admin ? '已取消' : '已设为项目管理员')}>{m.admin ? '取消项目管理员' : '设为项目管理员'}</MenuItem>
+              <MenuItem {...menu} onClick={() => setQuota(m)}>单独定额度</MenuItem>
               {m.disabled
                 ? <MenuItem {...menu} onClick={() => mark(m, { disabled: false }, '已恢复')}>恢复</MenuItem>
                 : <MenuItem {...menu} disabled={self || m.role === 'admin'} title={m.role === 'admin' ? '管理员能管全部项目，不能只在这里停用' : locked} onClick={() => suspend(m)}>在这个项目里停用</MenuItem>}
@@ -139,9 +147,35 @@ function Members({ project }: { project: Project }) {
           </div>
         )
       })}
+      <div className="item">
+        <span className="min-w-0 flex-1">每个人的额度：{quotaText(project.personQuota)} <span className="muted">体验页和个人密钥合在一起算。单独定过的人按自己的算</span></span>
+        <Btn small need="member.write" project={project.name} onClick={() => setQuota('everyone')}>修改</Btn>
+      </div>
       <Check checked={project.selfService ?? false} disabled={!manages} onChange={setSelfService}>成员可以自己建个人密钥 <span className="muted">默认 90 天有效，人走了就停。关掉以后，已有的不受影响</span></Check>
+      {quota && <PersonQuota project={project} member={quota === 'everyone' ? undefined : quota} onClose={() => setQuota(undefined)} />}
       {adding && <AddMember project={project} onClose={() => setAdding(false)} />}
     </Panel>
+  )
+}
+
+/** 每个人的默认额度；给了 member 时，是单独给他定的。 */
+function PersonQuota({ project, member, onClose }: { project: Project; member?: ProjectMember; onClose: () => void }) {
+  const [own, setOwn] = useState<'default' | 'own'>(member && !member.quota ? 'default' : 'own')
+  const [form, setForm] = useState(() => toQuotaForm(member ? (member.quota ?? project.personQuota) : project.personQuota))
+  const save = async () => {
+    const quota = fromQuotaForm(form)
+    const ok = await act(() => member
+      ? api('put', '/projects/{name}/members/{user}', { path: { name: project.name, user: member.user }, body: { admin: member.admin ?? false, disabled: member.disabled ?? false, quota: own === 'own' ? quota : undefined } })
+      : api('put', '/projects/{name}/person-quota', { path: { name: project.name }, body: quota }), '额度已保存，几秒内生效')
+    if (ok) onClose()
+  }
+  return (
+    <Modal title={member ? `${member.user} 在 ${project.name} 里的额度` : `${project.name} 里每个人的额度`} onClose={onClose}>
+      {member && <Choices label="用哪一份" value={own} onChange={setOwn} options={[{ value: 'default', title: '和大家一样', text: quotaText(project.personQuota) }, { value: 'own', title: '单独定' }]} />}
+      {own === 'own' && <QuotaFields form={form} onChange={setForm} />}
+      <p className="hint">0 为不限。{project.quota?.period && `整个项目还有自己的额度（${quotaText(project.quota)}），先用完的那个先停。`}</p>
+      <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="member.write" project={project.name} onClick={save}>保存</Btn></ModalFoot>
+    </Modal>
   )
 }
 
@@ -190,6 +224,7 @@ function ProjectForm({ current, onReload, onClose }: { current?: Project; onRelo
   const [name, setName] = useState(current?.name ?? '')
   const [description, setDescription] = useState(current?.description ?? '')
   const [quota, setQuota] = useState(String(current?.deviceQuota ?? 0))
+  const [usage, setUsage] = useState(() => toQuotaForm(current?.quota))
   const [limits, setLimits] = useState(() => Object.fromEntries(LIMITS.map(([key]) => [key, String(current?.limits?.[key] ?? 0)])))
   const [some, setSome] = useState(Boolean(current?.pools?.length))
   const [allowed, setAllowed] = useState<string[]>(current?.pools ?? [])
@@ -206,6 +241,7 @@ function ProjectForm({ current, onReload, onClose }: { current?: Project; onRelo
       deviceQuota: count(quota),
       pools: some ? allowed : [],
       limits: Object.fromEntries(LIMITS.map(([key]) => [key, count(limits[key] ?? '')])),
+      quota: fromQuotaForm(usage),
       members,
     }
     const ok = await act(
@@ -234,6 +270,8 @@ function ProjectForm({ current, onReload, onClose }: { current?: Project; onRelo
           <div className="grid2">
             {LIMITS.map(([key, label]) => <Field key={key} label={label}><Input type="number" min={0} value={limits[key]} onChange={(e) => setLimits({ ...limits, [key]: e.target.value })} /></Field>)}
           </div>
+          <h3 className="subhead">额度（一天或一个月一共能用多少，0 为不限）</h3>
+          <QuotaFields form={usage} onChange={setUsage} />
         </div>
         <div className="flex min-h-0 flex-col border-t bg-muted/50 md:border-t-0 md:border-l">
           <div className="flex shrink-0 flex-col gap-3 px-5 pt-5 pb-2">
@@ -275,7 +313,7 @@ function MoveDialog({ name, onClose }: { name: string; onClose: () => void }) {
   }
   return (
     <Modal title={`把对象移入 ${name}`} onClose={onClose}>
-      <p className="hint">服务和它的部署、部署和它的凭据必须在同一个项目里，所以要一起选。音色限定了服务时也一样。移动不重启副本；历史事件和用量会跟着移过来。</p>
+      <p className="hint">服务和它的部署、部署和它的凭据必须在同一个项目里，所以要一起选。音色限定了服务时也一样。移动不重启副本；历史事件会跟着移过来，已有的用量还算在原来的项目里。</p>
       {groups.map(([key, text, items]) => items.length > 0 && (
         <div key={key}>
           <h3 className="subhead">{text}</h3>

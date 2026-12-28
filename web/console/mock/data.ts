@@ -3,7 +3,7 @@
 import type {
   ApiKey, AuditLog, DirectoryCheck, RequestLog, Benchmark, BenchmarkLevel, CacheEntry, Deployment, Device, Engine, EngineVersion, GlobalSettings, ModelVersion, Node, NodeUpgrade,
   PlatformEvent, Pool, Project, Replica, Revision, Secret, Service, ServiceAccount, User, Voice,
-  CatalogStatus, Preset, Tuning, UpstreamRecipes,
+  CatalogStatus, Gateway, Preset, Quota, Tuning, UpstreamRecipes,
 } from '../src/api/types.ts'
 import { PARAMS } from './deploy.ts'
 
@@ -17,6 +17,12 @@ const sha = (seed: string, length = 64): string => {
     out += h.toString(16).padStart(8, '0')
   }
   return out.slice(0, length)
+}
+
+/** 下一次重新开始算的时间，按浏览器时区。 */
+export const resetOf = (period: 'day' | 'month' | undefined): string => {
+  const d = new Date()
+  return (period === 'day' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1) : new Date(d.getFullYear(), d.getMonth() + 1, 1)).toISOString()
 }
 
 export interface MockState {
@@ -33,6 +39,9 @@ export interface MockState {
   keys: ApiKey[]
   secrets: Secret[]
   settings: GlobalSettings
+  gateways: Gateway[]
+  /** 每个人在项目里用了多少和单独定的额度，键是“项目/名字”。 */
+  people: Record<string, { used: number; quota?: Quota }>
   directory: DirectoryCheck
   audit: AuditLog[]
   requests: RequestLog[]
@@ -78,6 +87,7 @@ const yamlFor = (engine: string, v: string, image: string) =>
 
 export function createState(now = Date.now()): MockState {
   const at = (secondsAgo: number) => new Date(now - secondsAgo * 1000).toISOString()
+  const [resetsAt, tomorrow] = [resetOf('month'), resetOf('day')]
 
   const devices = (node: string, count: number, model: string, memory: number): Device[] =>
     Array.from({ length: count }, (_, index) => ({
@@ -284,10 +294,10 @@ export function createState(now = Date.now()): MockState {
       service('deepseek', 'chat', [{ deployment: 'deepseek-r1', weight: 100 }], 0, 'unavailable', 0, false),
     ],
     keys: [
-      { id: 'k1', name: '客服系统', project: 'default', prefix: 'yk_7e2b', version: 1, rpm: 6000, tpm: 2_000_000, maxSessions: 100, services: ['qwen4', 'asr', 'tts'], owner: 'zhang', maxInflight: 64, createdAt: at(86400 * 30), lastUsedAt: at(3), requestsToday: 18432 },
+      { id: 'k1', name: '客服系统', project: 'default', prefix: 'yk_7e2b', version: 1, rpm: 6000, tpm: 2_000_000, maxSessions: 100, services: ['qwen4', 'asr', 'tts'], owner: 'zhang', maxInflight: 64, quota: { period: 'day', tokens: 50_000_000 }, quotaUsed: { tokens: 21_800_000, requests: 18432, images: 0, resetsAt: tomorrow }, createdAt: at(86400 * 30), lastUsedAt: at(3), requestsToday: 18432 },
       { id: 'k2', name: '知识库', project: 'default', prefix: 'yk_c41d', version: 1, services: [], owner: 'admin', maxInflight: 0, createdAt: at(86400 * 25), lastUsedAt: at(40), requestsToday: 9210, expiresAt: new Date(now + 86400_000 * 90).toISOString() },
       { id: 'k3', name: '旧版脚本', project: 'default', prefix: 'yk_09af', version: 1, services: ['embed'], owner: 'wang', maxInflight: 4, createdAt: at(86400 * 60), lastUsedAt: at(86400 * 9), requestsToday: 0, expiresAt: at(86400 * 2) },
-      { id: 'k5', name: '林的笔记本', project: 'default', person: 'lin', owner: 'lin', prefix: 'yk_31fa', version: 1, services: [], createdAt: at(86400 * 85), lastUsedAt: at(600), requestsToday: 42, expiresAt: at(-86400 * 4.5) },
+      { id: 'k5', name: '林的笔记本', project: 'default', person: 'lin', owner: 'lin', prefix: 'yk_31fa', version: 1, services: [], createdAt: at(86400 * 85), lastUsedAt: at(600), requestsToday: 42, quota: { period: 'day', requests: 200 }, quotaUsed: { tokens: 81_000, requests: 42, images: 0, resetsAt: tomorrow }, expiresAt: at(-86400 * 4.5) },
       { id: 'k6', name: '会议转写', project: 'speech', person: 'wang', owner: 'wang', prefix: 'yk_88d2', version: 1, services: ['asr'], createdAt: at(86400 * 40), lastUsedAt: at(86400 * 15), requestsToday: 0, expiresAt: at(-86400 * 50), paused: 'wang 的账号已停用。请找管理员' },
       { id: 'k4', name: '测试', project: 'speech', prefix: 'yk_b3e0', version: 2, revoked: true, services: [], createdAt: at(86400 * 50), requestsToday: 0 },
     ],
@@ -304,8 +314,14 @@ export function createState(now = Date.now()): MockState {
       logSinks: [{ name: '公司日志', type: 'loki', address: 'https://loki.corp:3100', events: true, audit: true }],
       identity: { oidc: { enabled: true, title: '用公司账号登录', issuer: 'https://sso.corp/realms/main', clientId: 'yaihub' }, groupRules: [{ group: 'ai-ops', role: 'operator', projects: ['default', 'speech'] }], defaultRole: '' },
     },
+    gateways: [
+      { id: 'gw-1', version: 'v0.9.0', online: true, addresses: ['10.0.8.21'] },
+      { id: 'gw-2', version: 'v0.9.0', online: false, awaySince: at(86400 * 1.5), addresses: ['10.0.8.22'] },
+      { id: 'gw-prod-1', version: 'v0.9.0', pool: 'prod', online: true, addresses: ['10.0.9.21'] },
+    ],
+    people: { 'default/zhang': { used: 9_120_000 }, 'default/lin': { used: 17_300_000 }, 'default/mei': { used: 41_000_000, quota: { period: 'month', tokens: 80_000_000 } } },
     projects: [
-      { name: 'default', version: 1, selfService: true, description: '默认项目', deviceQuota: 0, pools: [], createdAt: at(86400 * 40) },
+      { name: 'default', version: 1, selfService: true, description: '默认项目', deviceQuota: 0, pools: [], quota: { period: 'month', tokens: 500_000_000, images: 2000 }, quotaUsed: { tokens: 212_400_000, requests: 81_204, images: 1720, resetsAt }, personQuota: { period: 'month', tokens: 20_000_000 }, createdAt: at(86400 * 40) },
       { name: 'speech', version: 3, selfService: true, description: '语音业务', deviceQuota: 5, pools: ['default', 'prod'], limits: { rpm: 6000, maxSessions: 200 }, createdAt: at(86400 * 20) },
     ],
     pools: [

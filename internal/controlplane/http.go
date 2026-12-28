@@ -174,7 +174,7 @@ var permissions = map[string]api.Role{
 	"GET /service-accounts": api.RoleAdmin, "POST /service-accounts": api.RoleAdmin, "PUT /service-accounts/{name}": api.RoleAdmin, "DELETE /service-accounts/{name}": api.RoleAdmin, "POST /service-accounts/{name}/tokens": api.RoleAdmin, "DELETE /service-accounts/{name}/tokens/{id}": api.RoleAdmin,
 	"GET /auth/ldap/check": api.RoleAdmin, "POST /auth/ldap/check": api.RoleAdmin,
 	"GET /auth/methods": "", "GET /auth/oidc/login": "", "GET /auth/oidc/callback": "", "POST /auth/oidc/exchange": "",
-	"GET /projects": api.RoleUser, "POST /projects": api.RoleAdmin, "GET /projects/{name}": api.RoleUser, "PUT /projects/{name}": api.RoleAdmin, "DELETE /projects/{name}": api.RoleAdmin, "POST /projects/{name}/move": api.RoleAdmin, "PUT /projects/{name}/members/{user}": api.RoleAdmin, "DELETE /projects/{name}/members/{user}": api.RoleAdmin, "PUT /projects/{name}/self-service": api.RoleAdmin,
+	"GET /projects": api.RoleUser, "POST /projects": api.RoleAdmin, "GET /projects/{name}": api.RoleUser, "PUT /projects/{name}": api.RoleAdmin, "DELETE /projects/{name}": api.RoleAdmin, "POST /projects/{name}/move": api.RoleAdmin, "PUT /projects/{name}/members/{user}": api.RoleAdmin, "DELETE /projects/{name}/members/{user}": api.RoleAdmin, "PUT /projects/{name}/self-service": api.RoleAdmin, "PUT /projects/{name}/person-quota": api.RoleAdmin,
 	"GET /pools": api.RoleViewer, "POST /pools": api.RoleAdmin, "GET /pools/{name}": api.RoleViewer, "PUT /pools/{name}": api.RoleAdmin, "DELETE /pools/{name}": api.RoleAdmin,
 	"POST /settings/test": api.RoleAdmin, "GET /settings/deliveries": api.RoleViewer,
 	"GET /audit-logs": api.RoleAdmin, "GET /overview": api.RoleViewer,
@@ -202,9 +202,10 @@ var permissions = map[string]api.Role{
 	"GET /hub/models": api.RoleViewer, "POST /deployments/recommend": api.RoleOperator, "POST /deployments/import-command": api.RoleOperator,
 	"GET /services": api.RoleUser, "POST /services": api.RoleOperator, "GET /services/{name}": api.RoleUser, "PUT /services/{name}": api.RoleOperator, "DELETE /services/{name}": api.RoleOperator,
 	"GET /voices": api.RoleUser, "POST /voices": api.RoleOperator, "GET /voices/{name}": api.RoleViewer, "DELETE /voices/{name}": api.RoleOperator, "GET /voices/{name}/audio": api.RoleOperator,
-	"GET /me/api-keys": api.RoleUser, "POST /me/api-keys": api.RoleUser, "DELETE /me/api-keys/{id}": api.RoleUser, "POST /me/api-keys/{id}/renew": api.RoleUser,
+	"GET /me/api-keys": api.RoleUser, "POST /me/api-keys": api.RoleUser, "DELETE /me/api-keys/{id}": api.RoleUser, "POST /me/api-keys/{id}/renew": api.RoleUser, "PUT /me/api-keys/{id}/quota": api.RoleUser, "GET /me/usage": api.RoleUser,
 	"GET /api-keys": api.RoleUser, "POST /api-keys": api.RoleAdmin, "PUT /api-keys/{id}": api.RoleAdmin, "DELETE /api-keys/{id}": api.RoleAdmin,
 	"GET /secrets": api.RoleViewer, "PUT /secrets/{name}": api.RoleAdmin, "DELETE /secrets/{name}": api.RoleAdmin,
+	"GET /gateways": api.RoleViewer, "DELETE /gateways/{id}": api.RoleAdmin,
 	"GET /settings": api.RoleUser, "PUT /settings": api.RoleAdmin,
 	"GET /events": api.RoleViewer, "GET /usage": api.RoleUser, "GET /requests": api.RoleUser, "POST /apply": api.RoleOperator, "GET /prometheus/targets": api.RoleViewer,
 	"/playground/": api.RoleUser,
@@ -213,7 +214,7 @@ var permissions = map[string]api.Role{
 // projectAdminCan 是项目管理员在自己的项目里也能用的接口，不看他的角色。
 // 路径里有对象的，由 guard 核对对象的项目；新建密钥的项目写在请求里，由处理函数核对。
 var projectAdminCan = map[string]bool{
-	"PUT /projects/{name}/members/{user}": true, "DELETE /projects/{name}/members/{user}": true, "PUT /projects/{name}/self-service": true,
+	"PUT /projects/{name}/members/{user}": true, "DELETE /projects/{name}/members/{user}": true, "PUT /projects/{name}/self-service": true, "PUT /projects/{name}/person-quota": true,
 	"POST /api-keys": true, "PUT /api-keys/{id}": true, "DELETE /api-keys/{id}": true,
 }
 

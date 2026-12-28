@@ -405,7 +405,7 @@ func TestLogSinks(t *testing.T) {
 		t.Errorf("Loki 的内容不对：%v %+v", err, push)
 	}
 	eventually(t, 40*time.Second, "审计日志送到 OTLP", func() bool { return strings.Contains(received("/v1/logs"), "secret/extra") })
-	if err := c.s.saveUsage(ctx, "gw-9", &pb.UsageBatch{BatchId: "ship", Requests: []*pb.RequestLog{{UnixMs: time.Now().UnixMilli(), Id: "req-shipped", Status: 502, Code: "replica_unreachable", Stage: "connect"}}}); err != nil { // 2-K2
+	if _, err := c.s.saveUsage(ctx, "gw-9", &pb.UsageBatch{BatchId: "ship", Requests: []*pb.RequestLog{{UnixMs: time.Now().UnixMilli(), Id: "req-shipped", Status: 502, Code: "replica_unreachable", Stage: "connect"}}}); err != nil { // 2-K2
 		t.Fatal(err)
 	}
 	eventually(t, 40*time.Second, "请求记录送到 OTLP", func() bool {

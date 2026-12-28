@@ -32,25 +32,35 @@ import (
 
 // tunnel 是可以随时切断的 TCP 转发，用来模拟网关连不上控制面。
 type tunnel struct {
-	ln    net.Listener
-	mu    sync.Mutex
-	conns []net.Conn
+	addr, to string
+	mu       sync.Mutex
+	ln       net.Listener
+	conns    []net.Conn
 }
 
 func newTunnel(t *testing.T, to string) *tunnel {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	x := &tunnel{addr: "127.0.0.1:0", to: to}
+	x.open(t)
+	t.Cleanup(x.cut)
+	return x
+}
+
+// open 开始转发；切断以后再开，地址不变。
+func (x *tunnel) open(t *testing.T) {
+	ln, err := net.Listen("tcp", x.addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := &tunnel{ln: ln}
-	t.Cleanup(x.cut)
+	x.mu.Lock()
+	x.ln, x.addr = ln, ln.Addr().String()
+	x.mu.Unlock()
 	go func() {
 		for {
 			a, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			b, err := net.Dial("tcp", to)
+			b, err := net.Dial("tcp", x.to)
 			if err != nil {
 				_ = a.Close()
 				continue
@@ -62,13 +72,12 @@ func newTunnel(t *testing.T, to string) *tunnel {
 			go func() { _, _ = io.Copy(b, a); _ = b.Close() }()
 		}
 	}()
-	return x
 }
 
 func (x *tunnel) cut() {
-	_ = x.ln.Close()
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	_ = x.ln.Close()
 	for _, c := range x.conns {
 		_ = c.Close()
 	}
@@ -77,24 +86,32 @@ func (x *tunnel) cut() {
 // gatewayAt 启动一个网关，返回地址。
 func (c *cluster) gatewayAt(id, server string, pool ...string) string {
 	c.t.Helper()
+	addr, _ := c.gatewayWith(id, server, pool...)
+	return addr
+}
+
+// gatewayWith 启动一个网关，返回地址和让它正常退出的函数。
+func (c *cluster) gatewayWith(id, server string, pool ...string) (addr string, stop func()) {
+	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() {
 		done <- gateway.Run(ctx, gateway.Config{ID: id, Pool: strings.Join(pool, ""), Listen: "127.0.0.1:0", Server: "https://" + server, VoiceSweep: 200 * time.Millisecond, MetricsListen: "127.0.0.1:0",
 			CAFile: filepath.Join(c.dir, "gateway", "ca.crt"), TokenFile: filepath.Join(c.dir, "gateway", "token"), DataDir: c.t.TempDir(), OnListen: func(a net.Addr) { ready <- a.String() }})
 	}()
-	c.t.Cleanup(func() {
+	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; err != nil {
 			c.t.Error(err)
 		}
 	})
+	c.t.Cleanup(stop)
 	select {
 	case a := <-ready:
-		return a
+		return a, stop
 	case err := <-done:
 		c.t.Fatal(err)
-		return ""
+		return "", stop
 	}
 }
 
@@ -183,7 +200,7 @@ func TestSharedLimits(t *testing.T) {
 	small := c.key(api.ApiKeyInput{Name: "small", Rpm: 10})
 	ka, kb := c.key(api.ApiKeyInput{Name: "a", Project: "team-a"}), c.key(api.ApiKeyInput{Name: "b", Project: "team-b"})
 	tun := newTunnel(t, c.addr)
-	gws := []string{c.gatewayAt("gw-a", tun.ln.Addr().String()), c.gatewayAt("gw-b", tun.ln.Addr().String())}
+	gws := []string{c.gatewayAt("gw-a", tun.addr), c.gatewayAt("gw-b", tun.addr)}
 	for _, s := range []string{"demo", "dep-team-a", "dep-team-b"} {
 		c.waitState(s, api.DepRunning)
 	}

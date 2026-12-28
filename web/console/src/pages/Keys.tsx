@@ -13,12 +13,19 @@ import { Ago, Btn, Code, Load, MenuItem, Note, PageHead, RowMenu } from '../ui/b
 import { Check, Field, Input, Search, Toolbar, useSearch } from '../ui/form.tsx'
 import { act, confirmDialog, Modal, ModalFoot } from '../ui/dialog.tsx'
 import { ProjectField, ProjectFilter, useDefaultProject, useProjectScope } from '../ui/project.tsx'
+import { fromQuotaForm, QuotaFields, QuotaUse, toQuotaForm } from '../ui/quota.tsx'
 import { DISABLED, ENABLED, Status, WARN } from '../ui/status.tsx'
 import { ListTable } from '../ui/table.tsx'
 
 /** 没有设置的不写；全都没有时写“不限”。 */
 export const keyLimits = (k: Pick<ApiKey, 'rpm' | 'tpm' | 'ipm' | 'maxInflight' | 'maxSessions'>): string =>
   [k.rpm && `${num(k.rpm)} 请求/分钟`, k.tpm && `${num(k.tpm)} token/分钟`, k.ipm && `${num(k.ipm)} 张图片/分钟`, k.maxInflight && `在途 ${num(k.maxInflight)}`, k.maxSessions && `会话 ${num(k.maxSessions)}`].filter(Boolean).join('，') || '不限'
+
+/** 限额一列：每分钟的上限，和一天或一个月的额度用了多少。 */
+export function KeyLimits({ of: k }: { of: ApiKey }) {
+  const text = keyLimits(k)
+  return <>{(text !== '不限' || !k.quotaUsed) && <div>{text}</div>}<QuotaUse quota={k.quota} used={k.quotaUsed} label={`密钥 ${k.name} `} /></>
+}
 
 export function KeyStatus({ of: k, now }: { of: ApiKey; now: number }) {
   if (k.revoked) return <Status info={{ ...DISABLED, text: '已吊销' }} />
@@ -61,7 +68,7 @@ export function KeysPage() {
                 <td className="mono small nowrap">{k.prefix}…</td>
                 <td><KeyStatus of={k} now={now} /></td>
                 <td className="small">{servicesText(k, many)}</td>
-                <td className="wrap">{keyLimits(k)}</td>
+                <td className="wrap"><KeyLimits of={k} /></td>
                 <td className="small">{k.owner || <span className="muted">未指定</span>}</td>
                 <td className="small muted nowrap">{k.expiresAt ? dateTime(k.expiresAt).slice(0, 10) : '长期'}</td>
                 <td className="small nowrap">{k.lastUsedAt ? <Ago at={k.lastUsedAt} /> : <span className="muted">从未使用</span>}</td>
@@ -93,6 +100,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
   const [owner, setOwner] = useState(current?.owner ?? user.name)
   const [day, setDay] = useState(toDay(current?.expiresAt))
   const [limits, setLimits] = useState({ rpm: String(current?.rpm ?? 0), tpm: String(current?.tpm ?? 0), ipm: String(current?.ipm ?? 0), maxInflight: String(current?.maxInflight ?? 0), maxSessions: String(current?.maxSessions ?? 0) })
+  const [quota, setQuota] = useState(() => toQuotaForm(current?.quota))
   const fallback = useDefaultProject('key.write')
   const [picked, setProject] = useState(current?.project)
   const project = picked ?? fallback
@@ -118,6 +126,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       ipm: count(limits.ipm),
       maxInflight: count(limits.maxInflight),
       maxSessions: count(limits.maxSessions),
+      quota: fromQuotaForm(quota),
     }
     if (current) {
       await api('put', '/api-keys/{id}', { path: { id: current.id }, body })
@@ -150,6 +159,8 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
         {limit('在途请求数', 'maxInflight')}
         {limit('实时会话数', 'maxSessions')}
       </div>
+      <h3 className="subhead">额度（一天或一个月一共能用多少，0 为不限）</h3>
+      <QuotaFields form={quota} onChange={setQuota} />
       <Check checked={some} onChange={setSome}>只允许访问指定的服务</Check>
       {some && <div className="inset">{names.map((n) => <Check key={n} checked={chosen.includes(n)} onChange={(on) => setChosen(on ? [...chosen, n] : chosen.filter((x) => x !== n))}>{n}</Check>)}{names.length === 0 && '还没有服务'}</div>}
       <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" need="key.write" project={project} disabled={!name.trim() || (personal && !day) || (some && chosen.length === 0)} onClick={save}>{current ? '保存' : '创建'}</Btn></ModalFoot>

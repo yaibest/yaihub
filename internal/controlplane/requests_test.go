@@ -145,13 +145,13 @@ func TestSaveRequests(t *testing.T) { // 2-K2
 		{UnixMs: at(24 * time.Hour), Id: "future", Status: 500, Code: "x", Stage: "wait"},
 	}, Omitted: []*pb.OmittedRequests{{Minute: now.Unix() / 60, KeyId: k.ApiKey.Id, Failed: 5, Slow: 2}, {Minute: now.Unix() / 60, Failed: 7}, {Minute: now.Unix()/60 - 60*48, KeyId: k.ApiKey.Id, Failed: 100}}}
 	for range 2 {
-		if err := c.s.saveUsage(t.Context(), "gw", b); err != nil {
+		if _, err := c.s.saveUsage(t.Context(), "gw", b); err != nil {
 			t.Fatal(err)
 		}
 	}
 	b.BatchId = "b2"
 	b.Requests = nil
-	if err := c.s.saveUsage(t.Context(), "gw", b); err != nil {
+	if _, err := c.s.saveUsage(t.Context(), "gw", b); err != nil {
 		t.Fatal(err)
 	}
 	var l api.RequestList

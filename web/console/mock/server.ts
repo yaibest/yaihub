@@ -2,10 +2,10 @@
 // 假控制面：按 OpenAPI 的形状回答，开发服务器和测试共用。只用于开发，不进产物。
 import { parse } from 'yaml'
 import type { Attention, Benchmark, BenchmarkInput, CheckResult, Deployment, DeploymentCapacity, DeploymentInput, DeploymentPreview, Device, EnvSettings, FieldChangeList, LogLine, MetricSeries, Node, Pool, Project, Role, Service, UsageRow, Voice } from './types.ts'
-import type { Preset, RecommendInput, Tuning, TuningInput } from '../src/api/types.ts'
+import type { MyQuota, Preset, Quota, QuotaUsed, RecommendInput, Tuning, TuningInput } from '../src/api/types.ts'
 import { busy } from '../src/lib/format.ts'
 import { devicesPerReplica, memberCount } from '../src/lib/layout.ts'
-import { createState, type MockState } from './data.ts'
+import { createState, resetOf, type MockState } from './data.ts'
 import { PRESETS, recommend, searchHub } from './deploy.ts'
 
 const PREFIX = '/api/v1'
@@ -24,6 +24,8 @@ const find = <T>(items: readonly T[], test: (item: T) => boolean, what: string):
   if (!item) throw new Fail(404, 'not_found', `找不到${what}。它可能已经被删除，请刷新列表。`)
   return item
 }
+/** 有额度才有已用量；改了额度，用掉的不变。 */
+const usedOf = (quota: Quota | null | undefined, old?: QuotaUsed | null, tokens = 0): QuotaUsed | undefined => (quota?.period ? { ...(old ?? { tokens, requests: Math.round(tokens / 4000), images: 0 }), resetsAt: resetOf(quota.period) } : undefined)
 const sameVersion = (current: number, sent: number | undefined) => {
   if (sent !== current) throw new Fail(409, 'stale', '其他人刚修改过它。请重新加载后再改，避免覆盖对方的修改。')
 }
@@ -79,10 +81,11 @@ export function createMock(options: { delay?: number } = {}): Mock {
   }
   const projectView = (p: MockState['projects'][number]): Project => {
     const own = <T extends { project?: string }>(items: readonly T[]) => items.filter((x) => x.project === p.name)
+    const person = (name: string) => state.people[`${p.name}/${name}`]
     const mine = new Set(own(state.deployments).map((d) => d.name))
     return {
       ...p, devicesUsed: state.nodes.flatMap((n) => n.devices).filter((d) => mine.has(d.deployment ?? '')).length, deployments: mine.size, services: own(state.services).length, apiKeys: own(state.keys).filter((k) => !k.revoked).length, secrets: own(state.secrets).length,
-      members: state.users.filter((u) => u.projects?.includes(p.name)).map((u) => ({ user: u.name, role: u.role, fromGroup: u.source === 'ldap', admin: u.adminProjects?.includes(p.name) ?? false, disabled: u.suspended?.includes(p.name) ?? false })),
+      members: state.users.filter((u) => u.projects?.includes(p.name)).map((u) => ({ user: u.name, role: u.role, fromGroup: u.source === 'ldap', admin: u.adminProjects?.includes(p.name) ?? false, disabled: u.suspended?.includes(p.name) ?? false, quota: person(u.name)?.quota, quotaUsed: usedOf(person(u.name)?.quota ?? p.personQuota, undefined, person(u.name)?.used) })),
     }
   }
   const poolView = (p: MockState['pools'][number]): Pool => {
@@ -286,6 +289,16 @@ export function createMock(options: { delay?: number } = {}): Mock {
       user.mustChangePassword = false
       return none()
     }
+    if (path === '/me/usage') {
+      const mine = state.projects.filter((p) => user.projects?.includes(p.name)).flatMap((p): MyQuota[] => {
+        const who = state.people[`${p.name}/${user.name}`]
+        const quota = who?.quota ?? p.personQuota
+        const [person, project] = [usedOf(quota, undefined, who?.used), p.quotaUsed]
+        return [...(quota && person ? [{ layer: 'person' as const, project: p.name, quota, used: person }] : []), ...(p.quota && project ? [{ layer: 'project' as const, project: p.name, quota: p.quota, used: project }] : [])]
+      })
+      const keys = state.keys.flatMap((k): MyQuota[] => (k.person === user.name && !k.revoked && k.quota && k.quotaUsed ? [{ layer: 'key', project: k.project ?? '', key: k.id, keyName: k.name, quota: k.quota, used: k.quotaUsed }] : []))
+      return json([...mine, ...keys])
+    }
     if (parts[0] === 'me' && parts[1] === 'api-keys') {
       const own = () => state.keys.filter((k) => k.person === user.name && !k.revoked)
       if (method === 'GET') return json(own())
@@ -296,12 +309,16 @@ export function createMock(options: { delay?: number } = {}): Mock {
           k.revoked = true
           return none()
         }
+        if (parts[3] === 'quota') {
+          const quota = await body<Quota>()
+          return json(Object.assign(k, { quota, quotaUsed: usedOf(quota, k.quotaUsed), version: k.version + 1 }))
+        }
         return json(Object.assign(k, { expiresAt: until((await body<{ days?: number }>()).days), version: k.version + 1 }))
       }
-      const input = await body<{ name: string; project?: string; services?: string[]; days?: number }>()
+      const input = await body<{ name: string; project?: string; services?: string[]; days?: number; quota?: Quota }>()
       const p = find(state.projects, (x) => x.name === (input.project ?? user.projects?.[0]), `项目 ${input.project}`)
       if (!p.selfService) throw new Fail(403, 'forbidden', `项目 ${p.name} 没有打开密钥自助。请找项目管理员要一把密钥`)
-      const k = { id: `k${++nextId}`, name: input.name, project: p.name, services: input.services ?? [], person: user.name, owner: user.name, prefix: 'yk_5d1c', version: 1, createdAt: new Date().toISOString(), requestsToday: 0, expiresAt: until(input.days) }
+      const k = { id: `k${++nextId}`, name: input.name, project: p.name, services: input.services ?? [], person: user.name, owner: user.name, prefix: 'yk_5d1c', version: 1, createdAt: new Date().toISOString(), requestsToday: 0, quota: input.quota, quotaUsed: usedOf(input.quota), expiresAt: until(input.days) }
       state.keys.unshift(k)
       return json({ key: 'yk_5d1c9b0e4f7a2c8d6e3b1f0a9c8d7e6f', apiKey: k }, 201)
     }
@@ -322,9 +339,9 @@ export function createMock(options: { delay?: number } = {}): Mock {
     if (plain && !['playground', 'services', 'voices', 'settings', 'projects', 'api-keys', 'usage', 'requests'].includes(root)) need('viewer')
     if (root === 'playground') return playground(parts.slice(1).join('/'), req)
     const reading = method === 'GET' || path === '/deployments/preview' || path === '/deployments/recommend' || path === '/models/identify'
-    const adminOnly = ['users', 'service-accounts'].includes(root) || (!reading && ['secrets', 'settings', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
+    const adminOnly = ['users', 'service-accounts'].includes(root) || (!reading && ['secrets', 'settings', 'gateways', 'projects', 'pools', 'node-upgrades'].includes(root)) || (root === 'nodes' && !sub && ['PUT', 'DELETE'].includes(method))
     const connectivity = root === 'nodes' && sub === 'actions'
-    const inProject = root === 'api-keys' || (root === 'projects' && ['members', 'self-service'].includes(sub ?? '')) // 项目管理员也能改，下面再核对是哪个项目
+    const inProject = root === 'api-keys' || (root === 'projects' && ['members', 'self-service', 'person-quota'].includes(sub ?? '')) // 项目管理员也能改，下面再核对是哪个项目
     if (inProject) {
       if (!reading && !user.adminProjects?.length) need('admin')
     } else if (adminOnly) need('admin')
@@ -626,10 +643,10 @@ export function createMock(options: { delay?: number } = {}): Mock {
         if (method === 'PUT') {
           const k = find(state.keys, (x) => x.id === name, '这个密钥')
           sameVersion(k.version, input.version)
-          return json(Object.assign(k, input, { version: k.version + 1 }))
+          return json(Object.assign(k, input, { quotaUsed: usedOf(input.quota, k.quotaUsed), version: k.version + 1 }))
         }
         own(input.project)
-        const k = { ...input, id: `k${++nextId}`, prefix: 'yk_5d1c', version: 1, createdAt: new Date().toISOString(), requestsToday: 0 }
+        const k = { ...input, quotaUsed: usedOf(input.quota), id: `k${++nextId}`, prefix: 'yk_5d1c', version: 1, createdAt: new Date().toISOString(), requestsToday: 0 }
         state.keys.push(k)
         return json({ key: 'yk_5d1c9b0e4f7a2c8d6e3b1f0a9c8d7e6f', apiKey: k }, 201)
       }
@@ -648,7 +665,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
       case 'projects': {
         if (method === 'GET') {
           const seen = state.projects.filter((p) => sees(p.name))
-          const trim = (p: Project): Project => (!plain ? p : { ...p, deviceQuota: 0, devicesUsed: 0, pools: [], deployments: undefined, secrets: undefined, ...(manages(p.name) ? {} : { limits: undefined, members: [], apiKeys: undefined, services: undefined }) })
+          const trim = (p: Project): Project => (!plain ? p : { ...p, deviceQuota: 0, devicesUsed: 0, pools: [], deployments: undefined, secrets: undefined, ...(manages(p.name) ? {} : { limits: undefined, members: [], apiKeys: undefined, services: undefined, quota: undefined, quotaUsed: undefined, personQuota: undefined }) })
           return json(name ? trim(projectView(find(seen, (p) => p.name === name, `项目 ${name}`))) : seen.map((p) => trim(projectView(p))))
         }
         if (sub === 'members') {
@@ -659,9 +676,16 @@ export function createMock(options: { delay?: number } = {}): Mock {
             Object.assign(u, { projects: without(u.projects), adminProjects: without(u.adminProjects), suspended: without(u.suspended) })
             return none()
           }
-          const input = await body<{ admin?: boolean; disabled?: boolean }>()
+          const input = await body<{ admin?: boolean; disabled?: boolean; quota?: Quota }>()
+          state.people[`${name}/${id}`] = { used: state.people[`${name}/${id}`]?.used ?? 0, quota: input.quota }
           Object.assign(u, { projects: [...without(u.projects), name], adminProjects: [...without(u.adminProjects), ...(input.admin ? [name] : [])], suspended: [...without(u.suspended), ...(input.disabled ? [name] : [])] })
           return json(projectView(find(state.projects, (p) => p.name === name, `项目 ${name}`)))
+        }
+        if (sub === 'person-quota') {
+          if (!manages(name)) throw new Fail(403, 'forbidden', `需要是项目 ${name} 的项目管理员`)
+          const p = find(state.projects, (x) => x.name === name, `项目 ${name}`)
+          p.personQuota = await body<Quota>()
+          return json(projectView(p))
         }
         if (sub === 'self-service') {
           if (!manages(name)) throw new Fail(403, 'forbidden', `需要是项目 ${name} 的项目管理员`)
@@ -684,7 +708,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
         const old = state.projects.find((p) => p.name === (name || input.name))
         if (method === 'POST' && old) throw new Fail(409, 'conflict', `项目 ${input.name} 已存在。`)
         if (old) sameVersion(old.version, input.version)
-        const next = { ...old, ...input, version: (old?.version ?? 0) + 1 }
+        const next = { ...old, ...input, quotaUsed: usedOf(input.quota, old?.quotaUsed), version: (old?.version ?? 0) + 1 }
         state.projects = [...state.projects.filter((p) => p !== old), next]
         for (const u of state.users) u.projects = [...(u.projects ?? []).filter((p) => p !== next.name), ...(members?.includes(u.name) ? [next.name] : [])]
         return json(projectView(next), method === 'POST' ? 201 : 200)
@@ -794,6 +818,15 @@ export function createMock(options: { delay?: number } = {}): Mock {
           state.recipes = { ...state.recipes, snapshot: undefined, updatedAt: new Date().toISOString(), checkedAt: new Date().toISOString(), changed: 3, problem: undefined }
         }
         return json({ ...state.recipes, enabled: !state.settings.recipesOff, source: state.settings.recipesUrl ?? state.recipes.source })
+      }
+      case 'gateways': {
+        if (method === 'DELETE') {
+          const g = find(state.gateways, (x) => x.id === name, `网关 ${name}`)
+          if (g.online) throw new Fail(409, 'conflict', `网关 ${name} 还连着。先停掉它，正常退出的网关会自动从这里消失`)
+          state.gateways = state.gateways.filter((x) => x !== g)
+          return none()
+        }
+        return json(state.gateways)
       }
       case 'settings': {
         if (name === 'deliveries') return json([{ target: 'channel', name: '值班群', pending: 0 }, { target: 'channel', name: '工单', pending: 3, failed: 1, lastError: '对方返回 HTTP 500' }, { target: 'logSink', name: '公司日志', pending: 12 }])

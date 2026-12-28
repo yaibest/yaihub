@@ -37,6 +37,8 @@ type Project struct {
 	MaxSessions int       `db:"max_sessions"`
 	MaxInflight int       `db:"max_inflight"`
 	SelfService bool      `db:"self_service"`
+	Quota       api.Quota `db:"quota"`
+	PersonQuota api.Quota `db:"person_quota"`
 	CreatedAt   time.Time `db:"created_at"`
 	UpdatedAt   time.Time `db:"updated_at"`
 }
@@ -283,7 +285,7 @@ func loadProjects(ctx context.Context, q store.Querier, w *World) error {
 const noService = "\n"
 
 // scopeKeys 把“本项目的全部服务”展开成名单。
-func scopeKeys(w *World, snap *pb.GatewaySnapshot, svcs []service, keys []apiKey) {
+func scopeKeys(w *World, snap *pb.GatewaySnapshot, svcs []service, keys []apiKey, people []memberQuota) {
 	w.ServiceProject = map[string]string{}
 	byProject := map[string][]string{}
 	for _, v := range svcs {
@@ -308,7 +310,19 @@ func scopeKeys(w *World, snap *pb.GatewaySnapshot, svcs []service, keys []apiKey
 	}
 	for _, name := range catalog.SortedKeys(w.Projects) {
 		p := w.Projects[name]
-		snap.Projects = append(snap.Projects, &pb.GwProject{Name: p.Name, Rpm: p.RPM, Tpm: p.TPM, Ipm: p.IPM, MaxSessions: int32(p.MaxSessions), MaxInflight: int32(p.MaxInflight)}) //nolint:gosec // 已校验上限
+		g := &pb.GwProject{Name: p.Name, Rpm: p.RPM, Tpm: p.TPM, Ipm: p.IPM, MaxSessions: int32(p.MaxSessions), MaxInflight: int32(p.MaxInflight), Quota: quotaPB(p.Quota), PersonQuota: quotaPB(p.PersonQuota)} //nolint:gosec // 已校验上限
+		for _, x := range people {
+			if x.Project != p.Name {
+				continue
+			}
+			if g.People == nil {
+				g.People = map[string]*pb.GwQuota{}
+			}
+			if g.People[x.User] = quotaPB(x.Quota); g.People[x.User] == nil {
+				g.People[x.User] = &pb.GwQuota{} // 单独给他定的是不限
+			}
+		}
+		snap.Projects = append(snap.Projects, g)
 	}
 }
 
@@ -348,16 +362,31 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 		return nil, err
 	}
 	type member struct {
-		Project string   `db:"project"`
-		User    string   `db:"user_name"`
-		Role    api.Role `db:"role"`
-		Group   bool     `db:"from_group"`
-		Admin   bool     `db:"admin"`
-		Off     bool     `db:"disabled"`
+		Project string     `db:"project"`
+		User    string     `db:"user_name"`
+		Role    api.Role   `db:"role"`
+		Group   bool       `db:"from_group"`
+		Admin   bool       `db:"admin"`
+		Off     bool       `db:"disabled"`
+		Quota   *api.Quota `db:"quota"`
 	}
-	ms, err := store.Many[member](ctx, s.db, `SELECT m.project, m.user_name, u.role, bool_and(m.source='directory') AS from_group, coalesce(bool_or(x.admin), false) AS admin, coalesce(bool_or(x.disabled), false) AS disabled
+	ms, err := store.Many[member](ctx, s.db, `SELECT m.project, m.user_name, u.role, bool_and(m.source='directory') AS from_group, coalesce(bool_or(x.admin), false) AS admin, coalesce(bool_or(x.disabled), false) AS disabled, x.quota
 		FROM project_members m JOIN users u ON u.name=m.user_name LEFT JOIN member_settings x ON x.project=m.project AND x.user_name=m.user_name
-		WHERE ($1='' OR m.project=$1) AND m.source<>'service' GROUP BY m.project, m.user_name, u.role ORDER BY m.user_name`, name)
+		WHERE ($1='' OR m.project=$1) AND m.source<>'service' GROUP BY m.project, m.user_name, u.role, x.quota ORDER BY m.user_name`, name)
+	if err != nil {
+		return nil, err
+	}
+	var subjects []string
+	for i := range rows {
+		p := &rows[i]
+		subjects = append(subjects, wire.ProjectSubject(p.Name))
+		for _, m := range ms {
+			if m.Project == p.Name && (m.Quota != nil || p.PersonQuota != (api.Quota{})) {
+				subjects = append(subjects, wire.PersonSubject(p.Name, m.User))
+			}
+		}
+	}
+	used, err := s.spent(ctx, subjects)
 	if err != nil {
 		return nil, err
 	}
@@ -365,10 +394,15 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 	for i := range rows {
 		p := &rows[i]
 		v := api.Project{Name: p.Name, Version: p.Version, Description: p.Description, DeviceQuota: p.DeviceQuota, DevicesUsed: p.Used, Pools: p.Pools, Limits: p.limits(),
-			Deployments: p.Deployments, Services: p.Services, ApiKeys: p.Keys, Secrets: p.Secrets, Members: []api.ProjectMember{}, SelfService: p.SelfService, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+			Deployments: p.Deployments, Services: p.Services, ApiKeys: p.Keys, Secrets: p.Secrets, Members: []api.ProjectMember{}, SelfService: p.SelfService, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+			Quota: p.Quota, QuotaUsed: s.quotaView(p.Quota, used[wire.ProjectSubject(p.Name)]), PersonQuota: p.PersonQuota}
 		for _, m := range ms {
 			if m.Project == p.Name {
-				v.Members = append(v.Members, api.ProjectMember{User: m.User, Role: m.Role, FromGroup: m.Group, Admin: m.Admin, Disabled: m.Off})
+				q := p.PersonQuota
+				if m.Quota != nil {
+					q = *m.Quota
+				}
+				v.Members = append(v.Members, api.ProjectMember{User: m.User, Role: m.Role, FromGroup: m.Group, Admin: m.Admin, Disabled: m.Off, Quota: m.Quota, QuotaUsed: s.quotaView(q, used[wire.PersonSubject(p.Name, m.User)])})
 			}
 		}
 		if u := plainUser(ctx); u != nil {
@@ -379,11 +413,12 @@ func (s *Server) projectViews(ctx context.Context, name string) ([]api.Project, 
 	return out, nil
 }
 
-// trimProject 只留下使用者该看到的：名字、说明，和能不能自己建密钥。项目管理员要管成员和密钥，再加上这两样和项目的上限。
+// trimProject 只留下使用者该看到的：名字、说明，和能不能自己建密钥。项目管理员要管成员和密钥，再加上这两样、项目的上限和额度。
 func trimProject(v api.Project, manages bool) api.Project {
 	out := api.Project{Name: v.Name, Version: v.Version, Description: v.Description, Pools: []string{}, Members: []api.ProjectMember{}, SelfService: v.SelfService, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
 	if manages {
 		out.Members, out.Limits, out.ApiKeys, out.Services = v.Members, v.Limits, v.ApiKeys, v.Services
+		out.Quota, out.QuotaUsed, out.PersonQuota = v.Quota, v.QuotaUsed, v.PersonQuota
 	}
 	return out
 }
@@ -421,6 +456,9 @@ func checkProject(ctx context.Context, q store.Querier, in *api.ProjectInput) er
 	}
 	if min(l.Rpm, l.Tpm, l.Ipm, int64(l.MaxSessions), int64(l.MaxInflight)) < 0 || max(l.MaxSessions, l.MaxInflight) > 1_000_000 || max(l.Rpm, l.Tpm, l.Ipm) > 1e12 {
 		return invalid("限流的数值不能是负数，也不能过大；0 表示不限")
+	}
+	if err := checkQuota(&in.Quota); err != nil {
+		return err
 	}
 	return checkNames(ctx, q, "资源池", "pools", in.Pools)
 }
@@ -497,6 +535,9 @@ func (s *Server) SetProjectMember(w http.ResponseWriter, r *http.Request, name, 
 		}
 		ctx := r.Context()
 		auditOf(ctx).object = "project/" + name
+		if err := checkQuota(in.Quota); err != nil {
+			return api.Project{}, err
+		}
 		if onSelf(ctx, member) && (in.Disabled || !in.Admin) {
 			return api.Project{}, errOwnMark
 		}
@@ -515,7 +556,7 @@ func (s *Server) SetProjectMember(w http.ResponseWriter, r *http.Request, name, 
 					return err
 				}
 			}
-			_, err = tx.Exec(ctx, `INSERT INTO member_settings (project, user_name, admin, disabled) VALUES ($1,$2,$3,$4) ON CONFLICT (project, user_name) DO UPDATE SET admin=excluded.admin, disabled=excluded.disabled`, name, member, in.Admin, in.Disabled)
+			_, err = tx.Exec(ctx, `INSERT INTO member_settings (project, user_name, admin, disabled, quota) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (project, user_name) DO UPDATE SET admin=excluded.admin, disabled=excluded.disabled, quota=excluded.quota`, name, member, in.Admin, in.Disabled, in.Quota)
 			return err
 		})
 		if err != nil {
@@ -527,6 +568,9 @@ func (s *Server) SetProjectMember(w http.ResponseWriter, r *http.Request, name, 
 		}
 		if in.Disabled {
 			detail += "，在这个项目里停用"
+		}
+		if in.Quota != nil {
+			detail += "，额度" + quotaText(*in.Quota)
 		}
 		auditOf(ctx).detail = detail
 		s.emit(ctx, api.LevelInfo, "project/"+name, reason, detail)
@@ -585,8 +629,8 @@ func (s *Server) CreateProject(w http.ResponseWriter, r *http.Request) {
 			return api.Project{}, err
 		}
 		err := s.locked(ctx, func(tx pgx.Tx) error {
-			tag, err := tx.Exec(ctx, `INSERT INTO projects (name, description, device_quota, pools, rpm, tpm, max_sessions, max_inflight, ipm) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
-				in.Name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight, in.Limits.Ipm)
+			tag, err := tx.Exec(ctx, `INSERT INTO projects (name, description, device_quota, pools, rpm, tpm, max_sessions, max_inflight, ipm, quota) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
+				in.Name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight, in.Limits.Ipm, store.JSON(in.Quota))
 			if err != nil {
 				return err
 			}
@@ -630,8 +674,8 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, name stri
 			if old.Version != in.Version {
 				return staleVersion("项目", name)
 			}
-			if _, err := tx.Exec(ctx, `UPDATE projects SET version=version+1, description=$2, device_quota=$3, pools=$4, rpm=$5, tpm=$6, max_sessions=$7, max_inflight=$8, ipm=$9, updated_at=now() WHERE name=$1`,
-				name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight, in.Limits.Ipm); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE projects SET version=version+1, description=$2, device_quota=$3, pools=$4, rpm=$5, tpm=$6, max_sessions=$7, max_inflight=$8, ipm=$9, quota=$10, updated_at=now() WHERE name=$1`,
+				name, in.Description, in.DeviceQuota, nonNil(in.Pools), in.Limits.Rpm, in.Limits.Tpm, in.Limits.MaxSessions, in.Limits.MaxInflight, in.Limits.Ipm, store.JSON(in.Quota)); err != nil {
 				return err
 			}
 			var members []string
@@ -644,7 +688,7 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, name stri
 			if err := setMembers(ctx, tx, name, in.Members); err != nil {
 				return err
 			}
-			before := api.ProjectInput{Description: old.Description, DeviceQuota: old.DeviceQuota, Pools: old.Pools, Limits: old.limits(), Members: members}
+			before := api.ProjectInput{Description: old.Description, DeviceQuota: old.DeviceQuota, Pools: old.Pools, Limits: old.limits(), Quota: old.Quota, Members: members}
 			after := in
 			after.Name, after.Version = "", 0
 			if in.Members == nil {
@@ -710,6 +754,9 @@ func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, name stri
 			tag, err := tx.Exec(ctx, `DELETE FROM projects WHERE name=$1`, name)
 			if err == nil && tag.RowsAffected() == 0 {
 				return notFound("项目", name)
+			}
+			if err == nil { // 以后建同名的项目，额度从头算
+				_, err = tx.Exec(ctx, `DELETE FROM quota_usage WHERE subject=$1 OR starts_with(subject, $2)`, wire.ProjectSubject(name), wire.PersonSubject(name, ""))
 			}
 			return err
 		})
