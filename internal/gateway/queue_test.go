@@ -231,7 +231,11 @@ func TestQueue(t *testing.T) { // 2-M1
 	wait(t, "断开的让出位置", func() bool { return g.queued() == 2 })
 	g.send(&line, t.Context(), 1, "d")
 	wait(t, "后来的补上", func() bool { return g.queued() == 3 })
-	d.finish(5)
+	for i := range 3 { // 一次放一个，到达的顺序才等于出队的顺序
+		d.finish(1)
+		wait(t, "下一个补上", func() bool { return len(d.seen()) == 3+i })
+	}
+	d.finish(2)
 	if in.codes()[200] != 2 || line.codes()[200] != 3 || !slices.Equal(d.seen()[2:], []string{"b", "b", "d"}) {
 		t.Error(in.code, line.code, d.seen())
 	}
