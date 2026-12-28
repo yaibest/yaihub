@@ -688,6 +688,9 @@ components:
         project: { type: string }
         name: { type: string }
         features: { type: object, additionalProperties: { type: boolean }, description: 官方配方里和默认不同的功能，名字见 Recommendation.features }
+        replicas: { type: integer, minimum: 1, description: 几个副本，不填是 1 }
+        devices: { type: integer, minimum: 1, description: 每个副本几张卡；不填由平台按放不放得下决定 }
+        useImage: { type: boolean, nullable: true, x-go-type: '*bool', description: 用不用官方（或命令里）写的镜像；不填按 Recommendation.image 里的默认 }
     RecommendOption:
       type: object
       required: [tier, title, input, placement, reasons]
@@ -716,6 +719,34 @@ components:
         launch: { $ref: '#/components/schemas/LaunchSource' }
         features: { type: array, items: { $ref: '#/components/schemas/LaunchFeature' }, description: 官方配方里可以开关的功能 }
         trust: { type: array, items: { type: string }, description: 部署前要用户勾选信任的原因；空表示不用 }
+        confirm: { type: array, items: { type: string }, description: 部署前要用户勾选确认的其他事；空表示没有 }
+        image: { $ref: '#/components/schemas/LaunchImage' }
+        siblings: { type: array, items: { $ref: '#/components/schemas/LaunchSibling' }, description: 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个 }
+    LaunchImage:
+      type: object
+      required: [state, used]
+      description: 官方要求的镜像和版本，对照已登记的引擎版本
+      properties:
+        state:
+          type: string
+          enum: [ok, special, nightly, old, unknown, foreign]
+          x-enum-varnames: [ImageOK, ImageSpecial, ImageNightly, ImageOld, ImageUnknown, ImageForeign]
+          description: ok 登记的版本够新；special 单独发布的镜像；nightly 每天都在变；old 登记的版本太旧；unknown 引擎版本没有写版本号；foreign 不是引擎官方的镜像仓库
+        image: { type: string, description: 官方或命令里写的镜像 }
+        used: { type: boolean, description: 现在用的是它，不是引擎版本里的镜像 }
+        need: { type: string, description: 官方要求的最低版本 }
+        have: { type: string, description: 引擎版本写明的版本号 }
+        text: { type: string }
+    LaunchSibling:
+      type: object
+      required: [id, fit]
+      properties:
+        id: { type: string, description: 仓库名 }
+        title: { type: string }
+        precision: { type: string }
+        memoryBytes: { type: integer, format: int64, description: 官方写的最少显存，全部卡加起来 }
+        fit: { $ref: '#/components/schemas/HubFit' }
+        recommended: { type: boolean, description: 官方推荐的是这一个 }
     LaunchSource:
       type: object
       required: [kind, title]

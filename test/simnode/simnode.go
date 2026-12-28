@@ -43,6 +43,7 @@ type Config struct {
 	Status                  time.Duration // 状态上报间隔，默认 100 毫秒
 	Heartbeat               time.Duration // 心跳间隔，默认 3 秒
 	Metrics                 bool
+	Card                    *api.Device   // 装的是哪种卡：厂商、型号、显存、架构；默认是假卡
 	OtherMemory             map[int]int64 // 卡的编号 → 平台外占用；随指标上报
 	ReplicaPorts, DistPorts string        // 加入时指定的端口区间
 	Disk                    int64
@@ -125,6 +126,10 @@ func Join(ctx context.Context, cfg Config) (*Node, error) {
 	n.ca.AppendCertsFromPEM(r.CaPem)
 	for i := range cfg.Devices {
 		n.devices = append(n.devices, api.Device{Uuid: fmt.Sprintf("GPU-%s-%d", cfg.Name, i), Index: i, Vendor: "fake", Model: "Fake 80GB", MemoryBytes: 80 << 30, NumaNode: i * 2 / max(cfg.Devices, 1), Health: api.DeviceHealthy, ComputeCapability: "9.0"})
+		if c := cfg.Card; c != nil {
+			d := &n.devices[i]
+			d.Vendor, d.Model, d.MemoryBytes, d.ComputeCapability = c.Vendor, c.Model, c.MemoryBytes, c.ComputeCapability
+		}
 	}
 	return n, nil
 }

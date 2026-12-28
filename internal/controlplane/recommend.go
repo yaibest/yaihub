@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -66,6 +67,11 @@ func (w *World) cards(req Request) []card {
 
 // wholeGroup 找一组同一节点、同一型号、现在就空着的卡，perCard 是 n 张卡时每张卡要用的显存。
 func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memory int64) {
+	return groupOf(cards, heads, 0, perCard)
+}
+
+// groupOf 同 wholeGroup；only 不为 0 时只考虑正好这么多张。
+func groupOf(cards []card, heads, only int, perCard func(n int) int64) (n int, memory int64) {
 	type key struct {
 		node, model string
 		memory      int64
@@ -79,7 +85,7 @@ func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memo
 			most = max(most, free[k])
 		}
 	}
-	for n = 1; n <= most; n *= 2 {
+	for n = max(only, 1); n <= most && (only == 0 || n == only); n *= 2 {
 		if heads > 0 && heads%n != 0 {
 			continue
 		}
@@ -94,6 +100,57 @@ func wholeGroup(cards []card, heads int, perCard func(n int) int64) (n int, memo
 		}
 	}
 	return 0, 0
+}
+
+// group 是一个副本用的一组整卡。devices 是总数，平均分在 nodes 台机器上；memory 是每张卡的显存。
+type group struct {
+	devices, nodes int
+	memory         int64
+}
+
+// across 找分在几台机器上的一组卡：每台张数相同、型号相同，总数最少；一台放不下时才用。
+func across(cards []card, heads, only int, perCard func(n int) int64) (best group) {
+	type key struct {
+		model  string
+		memory int64
+	}
+	free := map[key]map[string]int{}
+	for _, c := range cards {
+		if c.whole {
+			k := key{c.Info.Model, c.Info.MemoryBytes}
+			if free[k] == nil {
+				free[k] = map[string]int{}
+			}
+			free[k][c.Node]++
+		}
+	}
+	for k, nodes := range free {
+		for m := 2; m <= len(nodes); m++ {
+			counts := slices.Sorted(maps.Values(nodes))
+			most := counts[len(counts)-m] // 有 m 台机器至少空着这么多张
+			for per := 1; per <= most; per++ {
+				n := per * m
+				if only > 0 && n != only || only == 0 && per&(per-1) != 0 || heads > 0 && heads%per != 0 {
+					continue
+				}
+				if float64(perCard(n)) <= float64(k.memory)*wholeUse && (best.devices == 0 || n < best.devices || n == best.devices && (m < best.nodes || m == best.nodes && k.memory < best.memory)) {
+					best = group{n, m, k.memory}
+				}
+			}
+		}
+	}
+	return best
+}
+
+// group 找放得下的一组整卡：先在一台机器里找，放不下再分到几台机器上。
+func (e *estimator) group(perCard func(n int) int64) group {
+	if n, m := groupOf(e.cards, e.hints.AttentionHeads, e.in.Devices, perCard); n > 0 {
+		return group{n, 1, m}
+	}
+	if e.ev.MultiNode == nil || !e.chat {
+		return group{}
+	}
+	return across(e.cards, e.hints.AttentionHeads, e.in.Devices, perCard)
 }
 
 // slack 是共享一张卡时多留的显存：预算换算成比例参数时舍到整张卡的百分之一；
@@ -216,8 +273,11 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	if err != nil {
 		return out, err
 	}
-	if in.Model.Id == "" {
+	switch {
+	case in.Model.Id == "":
 		return out, invalid("model 和 command 要写一个")
+	case in.Replicas < 0 || in.Replicas > 64 || in.Devices < 0 || in.Devices > 1024:
+		return out, invalid("副本数应在 1 到 64 之间，每个副本的卡数应在 1 到 1024 之间")
 	}
 	if err := checkSecret(ctx, s.db, in.Model.TokenSecret, api.SecretToken); err != nil {
 		return out, err
@@ -235,9 +295,13 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	}
 	env, _ := s.effective(nil, nil)
 	h := s.identify(ctx, in.Model, env, "")
-	official, profiles, err := s.officialRecipe(ctx, in.Model.Id)
+	matched, profiles, err := s.officialRecipe(ctx, in.Model.Id)
 	if err != nil {
 		return out, err
+	}
+	var official *recipes.Recipe
+	if len(matched) > 0 {
+		official = matched[0]
 	}
 	builtin := s.builtinRecipe(&h, in.Model)
 	if official != nil && (in.Engine == "" || in.Engine == officialEngine) && (builtin == nil || !builtin.Override) {
@@ -257,6 +321,11 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	if err != nil {
 		return out, err
 	}
+	if official != nil && ev.Engine == officialEngine && in.EngineVersion == "" {
+		if ev, err = s.newEnough(ctx, ev, official, in.Model.Id); err != nil {
+			return out, err
+		}
+	}
 	world, err := s.loadWorld(ctx, s.db)
 	if err != nil {
 		return out, err
@@ -264,6 +333,7 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	h.SuggestedDevices = suggestDevices(&h, world)
 	out.Model, out.Engine, out.EngineVersion, out.Preset = h, ev.Engine, ev.Name, in.Preset
 	plan := newLaunchPlan(&ev.Spec, in.Model.Id)
+	plan.useImage, plan.chosen = in.UseImage, in.EngineVersion != ""
 	switch {
 	case pasted != nil:
 		if ev.Engine != officialEngine {
@@ -290,6 +360,9 @@ func (s *Server) recommendDeployment(ctx context.Context, in api.RecommendInput)
 	}
 	if out.Problem != "" && h.SizeBytes > 0 && len(e.cards) > 0 {
 		out.Alternatives = s.smaller(ctx, in.Model, string(h.Type), h.SizeBytes, e.cards)
+	}
+	if in.Model.Source == api.SourceHuggingFace || in.Model.Source == api.SourceModelScope {
+		out.Siblings = plan.siblings(matched, e.cards, len(out.Options) == 0)
 	}
 	return out, nil
 }
@@ -453,7 +526,15 @@ func (e *estimator) shortage() string {
 		return e.imageShortage()
 	}
 	best := maxFree(e.cards)
-	need := e.need(1, min(leanContext, cmp.Or(e.hints.ContextLength, leanContext)), 1)
+	low := min(leanContext, cmp.Or(e.hints.ContextLength, leanContext))
+	if d := e.in.Devices; d > 1 {
+		msg := fmt.Sprintf("放不下：要 %d 张空闲的同型号卡，每张至少约 %s 显存，现在没有", d, gibUp(e.need(d, low, 1)))
+		if h := e.hints.AttentionHeads; h > 0 && h%d != 0 {
+			msg += fmt.Sprintf("。模型有 %d 个注意力头，一台机器里用的张数要能整除它", h)
+		}
+		return msg
+	}
+	need := e.need(1, low, 1)
 	need += best.slack(need)
 	msg := fmt.Sprintf("放不下：至少要约 %s 显存，现在单张卡最多剩 %s（%s 的卡 %d）", gibUp(need), gibDown(best.free), best.Node, best.Index)
 	if best.other > 0 {
@@ -473,7 +554,7 @@ func (e *estimator) plans(limit int) []plan {
 	var out []plan
 	best := maxFree(e.cards)
 	free := int64(0) // 不能限制显存的引擎不推荐共享
-	if len(e.ev.MemoryBudgetArgs) > 0 && best.Device != nil {
+	if len(e.ev.MemoryBudgetArgs) > 0 && best.Device != nil && e.in.Devices <= 1 {
 		free = min(best.free, int64(float64(best.Info.MemoryBytes)*wholeUse)) // 共享给的不会比整张卡能用的还多
 	}
 	round := func(n int64) int64 {
@@ -511,10 +592,10 @@ func (e *estimator) plans(limit int) []plan {
 	context, n := limit, target
 	try := func() (plan, bool) {
 		p, ok := share(api.TierBalanced, "均衡", context, n)
-		devices, memory := wholeGroup(e.cards, e.hints.AttentionHeads, func(d int) int64 { return e.need(d, context, n) })
+		g := e.group(func(d int) int64 { return e.need(d, context, n) })
 		// 需要的显存过了整卡的六成，再共享也放不下别的，不如给整张卡。
-		if devices > 0 && (!ok || float64(e.need(1, context, n)) > 0.6*float64(memory)) {
-			return e.whole(api.TierBalanced, "均衡", devices, memory, context), true
+		if g.devices > 0 && (!ok || float64(e.need(1, context, n)) > 0.6*float64(g.memory)) {
+			return e.whole(api.TierBalanced, "均衡", g, context), true
 		}
 		return p, ok
 	}
@@ -547,8 +628,8 @@ func (e *estimator) plans(limit int) []plan {
 
 	// 高并发：一组空闲的整卡；没有就用完剩余最多的那张卡。
 	var perf plan
-	if d, m := wholeGroup(e.cards, e.hints.AttentionHeads, func(d int) int64 { return e.need(d, cmp.Or(balanced.context, limit), 1) }); d > 0 {
-		perf = e.whole(api.TierPerformance, "高并发", d, m, cmp.Or(balanced.context, limit))
+	if g := e.group(func(d int) int64 { return e.need(d, cmp.Or(balanced.context, limit), 1) }); g.devices > 0 {
+		perf = e.whole(api.TierPerformance, "高并发", g, cmp.Or(balanced.context, limit))
 	} else if ok {
 		perf = plan{tier: api.TierPerformance, title: "高并发", budget: free / (100 << 20) * (100 << 20), context: balanced.context}
 		perf.memory, perf.concurrency = perf.budget, e.holds(1, perf.context, perf.budget)
@@ -611,12 +692,18 @@ func (e *estimator) imageShortage() string {
 	return fmt.Sprintf("放不下：至少要约 %s 显存%s；现在最大的空闲卡能用 %s（%s 的卡 %d）", gibUp(need), how, gibDown(int64(float64(best.Info.MemoryBytes)*wholeUse)), best.Node, best.Index)
 }
 
-func (e *estimator) whole(tier api.RecommendOptionTier, title string, devices int, memory int64, context int) plan {
-	use := int64(float64(memory) * wholeUse)
-	p := plan{tier: tier, title: title, devices: devices, memory: use, context: context, concurrency: e.holds(devices, context, use)}
-	if devices > 1 {
-		p.reasons = append(p.reasons, fmt.Sprintf("一张卡放不下，用 %d 张同型号的空闲卡做张量并行", devices))
-	} else {
+func (e *estimator) whole(tier api.RecommendOptionTier, title string, g group, context int) plan {
+	use := int64(float64(g.memory) * wholeUse)
+	p := plan{tier: tier, title: title, devices: g.devices, memory: use, context: context, concurrency: e.holds(g.devices, context, use)}
+	switch {
+	case g.nodes > 1:
+		p.layout = &catalog.Layout{TP: g.devices / g.nodes, PP: g.nodes, DP: 1}
+		p.reasons = append(p.reasons, fmt.Sprintf("一台机器放不下，分到 %d 台，每台 %d 张：机器内张量并行，机器之间流水线并行", g.nodes, g.devices/g.nodes))
+	case g.devices > 1 && e.in.Devices > 0:
+		p.reasons = append(p.reasons, fmt.Sprintf("按你选的，用 %d 张同型号的空闲卡做张量并行", g.devices))
+	case g.devices > 1:
+		p.reasons = append(p.reasons, fmt.Sprintf("一张卡放不下，用 %d 张同型号的空闲卡做张量并行", g.devices))
+	default:
 		p.reasons = append(p.reasons, "独占一张空闲的卡，不受别的副本影响")
 	}
 	return p
@@ -634,6 +721,12 @@ func (e *estimator) describe(out *api.Recommendation) {
 		out.Notes = append(out.Notes, fmt.Sprintf("官方配方没有写明这个仓库能用在 %s 上，不保证能启动", c.Model))
 	}
 	out.Launch, out.Features, out.Trust = e.launch.source, e.launch.view(f.options), f.trust
+	if f.image != nil {
+		out.Image = *f.image
+	}
+	if f.image != nil && f.image.State == api.ImageNightly && f.image.Used {
+		out.Confirm = append(out.Confirm, "镜像 "+f.image.Image+" 每天都在变，官方没有完整测过")
+	}
 }
 
 // official 是照官方原样的一档：卡的型号和张数正好和官方写的一样时才有。
@@ -644,6 +737,9 @@ func (e *estimator) official() (plan, bool) {
 	}
 	x := e.launch.official()
 	n := x.Devices()
+	if e.in.Devices > 0 && e.in.Devices != n {
+		return plan{}, false
+	}
 	var same []card
 	for _, c := range e.cards {
 		if rc.Profile.Is(cardOf(c.Device)) {
@@ -659,7 +755,7 @@ func (e *estimator) official() (plan, bool) {
 	if !slices.ContainsFunc(same, func(c card) bool { return count[c.Node] >= n }) {
 		return plan{}, false
 	}
-	p := e.whole(api.TierOfficial, "官方", n, same[0].Info.MemoryBytes, 0)
+	p := e.whole(api.TierOfficial, "官方", group{n, 1, same[0].Info.MemoryBytes}, 0)
 	p.model, p.layout = same[0].Info.Model, &x
 	p.context = e.hints.ContextLength
 	if args, _ := catalog.ParamArgs(e.ev, map[string]string{catalog.ParamContext: "1"}); len(args) > 0 {
@@ -718,6 +814,9 @@ func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 	if len(f.env) > 0 {
 		spec.Env = f.env
 	}
+	if f.image != nil && f.image.Used {
+		spec.Image = f.image.Image
+	}
 	if f.pinned && slices.ContainsFunc(e.cards, func(c card) bool { return c.Info.Model != d.Info.Model }) {
 		spec.Resources.DeviceModel = d.Info.Model
 		if at, wait, err = e.put(&spec); at == nil || err != nil {
@@ -725,12 +824,31 @@ func (e *estimator) place(p plan) (*api.RecommendOption, string, error) {
 		}
 	}
 	view, _ := at.view()
-	one := 1
+	replicas := max(e.in.Replicas, 1)
+	if n, err := e.room(&spec, replicas); err != nil {
+		return nil, "", err
+	} else if n < replicas {
+		p.reasons = append(slices.Clone(p.reasons), fmt.Sprintf("现在只放得下 %d 个副本，其余 %d 个会等有空的卡", n, replicas-n))
+	}
 	return &api.RecommendOption{
 		Tier: p.tier, Title: p.title, Placement: view, MemoryBytes: p.memory, ContextLength: p.context, Concurrency: max(p.concurrency, 0),
-		Input:   api.DeploymentInput{Project: e.project, Name: e.name, Replicas: &one, Spec: spec},
+		Input:   api.DeploymentInput{Project: e.project, Name: e.name, Replicas: &replicas, Spec: spec},
 		Reasons: append([]string{}, p.reasons...), Changes: e.launch.changes(&spec, f, d.Info.Model),
 	}, "", nil
+}
+
+// room 是现在放得下几个这样的副本，最多数到 want。
+func (e *estimator) room(spec *api.DeploymentSpec, want int) (int, error) {
+	if want == 1 {
+		return 1, nil // 前面已经放过一次
+	}
+	req, err := NewRequest(&Revision{Deployment: e.name, Spec: *spec, Engine: *e.ev, Project: e.world.Projects[e.project]})
+	if err != nil {
+		return 0, err
+	}
+	w := *e.world
+	w.Replicas = slices.Clone(w.Replicas)
+	return fill(&w, req, e.name, want, nil), nil
 }
 
 func (e *estimator) put(spec *api.DeploymentSpec) (*Placement, string, error) {

@@ -4,13 +4,17 @@ package controlplane
 
 import (
 	"fmt"
+	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/recipes"
+	"github.com/yaibest/yaihub/test/simnode"
 )
 
 func builtinEngine(t testing.TB, engine string) *api.EngineVersionSpec {
@@ -317,6 +321,107 @@ func TestOfficialTier(t *testing.T) { // 2-J3
 					t.Errorf("来历不明的参数：%+v", c)
 				}
 			}
+		}
+	}
+}
+
+// 从接口看：粘贴命令、粘贴网页地址、开关功能、选引擎版本，和预设一起用。
+func TestRecommendFromOfficial(t *testing.T) { // 2-J3、2-J6
+	t.Parallel()
+	site := newRecipeSite(t)
+	c := newCluster(t, nil)
+	hub := newFakeSearch(t)
+	a := c.admin
+	var g api.GlobalSettings
+	a.ok("GET", "/settings", nil, &g)
+	g.Env.Huggingface.Endpoint, g.RecipesUrl = hub.URL, site.URL
+	a.ok("PUT", "/settings", g, nil)
+	c.node(simnode.Config{Name: "gpu-01", Devices: 1, Card: &api.Device{Vendor: rtx3090.Vendor, Model: rtx3090.Model, MemoryBytes: rtx3090.Memory, ComputeCapability: rtx3090.Compute}})
+	eventually(t, 20*time.Second, "上报加速卡", func() bool {
+		var v api.Node
+		a.ok("GET", "/nodes/gpu-01", nil, &v)
+		return v.State == api.NodeOnline && len(v.Devices) == 1
+	})
+	recipe := strings.ReplaceAll(everyKind, "o/m", "org/demo-4B")
+	recipe = strings.Replace(recipe, `"base_args"`, `"min_vllm_version":"0.99.0","base_args"`, 1)
+	if _, err := c.s.db.Exec(t.Context(), `INSERT INTO upstream_recipes (id, repos, etag, data) VALUES ('org/demo-4B', '{org/demo-4b}', '', $1)`, recipe); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.s.db.Exec(t.Context(), `INSERT INTO upstream_state (source, hardware, updated_at, checked_at) SELECT $1, $2, now(), now() ON CONFLICT (one) DO UPDATE SET source=excluded.source, hardware=excluded.hardware, updated_at=now(), checked_at=now()`, site.URL, map[string]recipes.Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(in api.RecommendInput) (r api.Recommendation) {
+		t.Helper()
+		a.ok("POST", "/deployments/recommend", in, &r)
+		if len(r.Options) == 0 {
+			t.Fatalf("没有推荐：%s", r.Problem)
+		}
+		return r
+	}
+	hf := api.ModelRef{Source: api.SourceHuggingFace, Id: "org/demo-4B"}
+
+	r := ask(api.RecommendInput{Model: hf})
+	spec := r.Options[0].Input.Spec
+	if r.Launch.Kind != api.LaunchOfficial || r.Launch.Url != site.URL+"/org/demo-4B" || spec.Engine != "vllm" || !slices.Contains(spec.Args, "--tokenizer-mode=special") || !slices.Contains(spec.Args, "--max-model-len=8192") || spec.Env["OMP_NUM_THREADS"] != "4" || spec.TrustRemoteCode || len(r.Trust) != 2 {
+		t.Errorf("官方配方没有用上：%+v %+v", r.Launch, spec)
+	}
+	if r.Image.State != api.ImageOld || r.Image.Used || spec.Image != "" || !strings.Contains(r.Image.Text, "登记的最新是 0.35.0") {
+		t.Errorf("引擎版本太旧：%+v", r.Image)
+	}
+	r = ask(api.RecommendInput{Model: hf, UseImage: &yes, Features: map[string]bool{"tool_calling": false}, Preset: "long-context"})
+	spec = r.Options[0].Input.Spec
+	if spec.Image != "vllm/vllm-openai:latest" || slices.Contains(spec.Args, "--enable-auto-tool-choice") {
+		t.Errorf("用官方的镜像、关掉功能：%+v", spec)
+	}
+
+	// 登记了够新的引擎版本，就用它；明确选了旧的，就用旧的。
+	y, err := os.ReadFile("../../catalog/engines/vllm-v0.35.0.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ok("POST", "/engines/vllm/versions", api.EngineVersionInput{Yaml: strings.NewReplacer("name: v0.35.0", "name: corp", "version: 0.35.0", "version: 1.2.0").Replace(string(y))}, nil)
+	if r = ask(api.RecommendInput{Model: hf}); r.EngineVersion != "corp" || r.Image.State != api.ImageOK {
+		t.Errorf("应选够新的引擎版本：%s %+v", r.EngineVersion, r.Image)
+	}
+	if r = ask(api.RecommendInput{Model: hf, Engine: "vllm", EngineVersion: "v0.35.0"}); r.EngineVersion != "v0.35.0" || !strings.Contains(r.Image.Text, "现在选的是 0.35.0") {
+		t.Errorf("明确选的引擎版本：%s %+v", r.EngineVersion, r.Image)
+	}
+
+	// 粘贴官方网页的地址：只取模型名，不去访问。
+	for _, link := range []string{"https://recipes.vllm.ai/org/demo-4B?hardware=h100#x", " " + site.URL + "/org/demo-4B.json "} {
+		if r = ask(api.RecommendInput{Command: link}); r.Launch.Kind != api.LaunchOfficial || r.Launch.Url != site.URL+"/org/demo-4B" {
+			t.Errorf("网页地址没有认出来：%+v", r.Launch)
+		}
+	}
+
+	// 粘贴命令：参数以命令为准，和卡有关的重新算，来历是命令。
+	cmd := "docker run --gpus all vllm/vllm-openai:nightly --model org/demo-4B --max-model-len 200000 --kv-cache-dtype fp8 --my-flag 1 --port 9000"
+	r = ask(api.RecommendInput{Command: cmd})
+	spec = r.Options[0].Input.Spec
+	if r.Launch.Kind != api.LaunchCommand || r.Launch.Command != cmd || spec.Model.Id != "org/demo-4B" || !slices.Contains(spec.Args, "--my-flag=1") || slices.Contains(spec.Args, "--tokenizer-mode=special") || slices.Contains(spec.Args, "--kv-cache-dtype=fp8") || !slices.Contains(spec.Args, "--max-model-len=8192") {
+		t.Errorf("粘贴的命令：%+v %+v", r.Launch, spec)
+	}
+	if r.Image.State != api.ImageNightly || spec.Image != "vllm/vllm-openai:nightly" || len(r.Confirm) != 1 {
+		t.Errorf("每天都在变的镜像要勾选确认：%+v %v", r.Image, r.Confirm)
+	}
+	// 官方没有的模型：保留只适合某些卡的参数，并说明。
+	if _, err := c.s.db.Exec(t.Context(), `DELETE FROM upstream_recipes WHERE id='org/demo-4B'`); err != nil {
+		t.Fatal(err)
+	}
+	r = ask(api.RecommendInput{Command: "vllm serve org/demo-4B --kv-cache-dtype fp8"})
+	if !slices.Contains(r.Options[0].Input.Spec.Args, "--kv-cache-dtype=fp8") || !strings.Contains(strings.Join(r.Notes, ""), "可能是给别的卡写的") {
+		t.Errorf("官方没有的模型：%+v %v", r.Options[0].Input.Spec, r.Notes)
+	}
+	if r.Image.State != "" {
+		t.Errorf("没有要求时不该有：%+v", r.Image)
+	}
+
+	if got := site.take(); len(got) != 0 {
+		t.Errorf("访问了官方的网站：%v", got)
+	}
+	for _, bad := range []api.RecommendInput{{}, {Command: "rm -rf /"}, {Command: "https://example.com/a/b"}, {Model: hf, Replicas: 1000}} {
+		if code, _ := a.do("POST", "/deployments/recommend", bad); code != http.StatusBadRequest {
+			t.Errorf("应拒绝 %+v：%d", bad, code)
 		}
 	}
 }

@@ -2155,6 +2155,12 @@ export interface components {
             features?: {
                 [key: string]: boolean;
             };
+            /** @description 几个副本，不填是 1 */
+            replicas?: number;
+            /** @description 每个副本几张卡；不填由平台按放不放得下决定 */
+            devices?: number;
+            /** @description 用不用官方（或命令里）写的镜像；不填按 Recommendation.image 里的默认 */
+            useImage?: boolean | null;
         };
         RecommendOption: {
             /** @enum {string} */
@@ -2193,6 +2199,42 @@ export interface components {
             features?: components["schemas"]["LaunchFeature"][];
             /** @description 部署前要用户勾选信任的原因；空表示不用 */
             trust?: string[];
+            /** @description 部署前要用户勾选确认的其他事；空表示没有 */
+            confirm?: string[];
+            image?: components["schemas"]["LaunchImage"];
+            /** @description 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个 */
+            siblings?: components["schemas"]["LaunchSibling"][];
+        };
+        /** @description 官方要求的镜像和版本，对照已登记的引擎版本 */
+        LaunchImage: {
+            /**
+             * @description ok 登记的版本够新；special 单独发布的镜像；nightly 每天都在变；old 登记的版本太旧；unknown 引擎版本没有写版本号；foreign 不是引擎官方的镜像仓库
+             * @enum {string}
+             */
+            state: "ok" | "special" | "nightly" | "old" | "unknown" | "foreign";
+            /** @description 官方或命令里写的镜像 */
+            image?: string;
+            /** @description 现在用的是它，不是引擎版本里的镜像 */
+            used: boolean;
+            /** @description 官方要求的最低版本 */
+            need?: string;
+            /** @description 引擎版本写明的版本号 */
+            have?: string;
+            text?: string;
+        };
+        LaunchSibling: {
+            /** @description 仓库名 */
+            id: string;
+            title?: string;
+            precision?: string;
+            /**
+             * Format: int64
+             * @description 官方写的最少显存，全部卡加起来
+             */
+            memoryBytes?: number;
+            fit: components["schemas"]["HubFit"];
+            /** @description 官方推荐的是这一个 */
+            recommended?: boolean;
         };
         /** @description 启动方式从哪里来 */
         LaunchSource: {

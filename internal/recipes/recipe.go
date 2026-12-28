@@ -8,9 +8,11 @@ package recipes
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -135,6 +137,14 @@ type Command struct {
 	Profile Profile `json:"hardware_profile,omitzero"`
 }
 
+// Words 是这条命令的全部内容；跨节点时是 0 号机器的。
+func (c *Command) Words() []string {
+	if len(c.Argv) > 0 {
+		return c.Argv
+	}
+	return c.HeadArgv
+}
+
 // Profile 是官方登记的一种机器。
 type Profile struct {
 	Brand      string  `json:"brand,omitempty"`
@@ -142,7 +152,7 @@ type Profile struct {
 	Arch       string  `json:"compute_arch,omitempty"`
 	Name       string  `json:"display_name,omitempty"`
 	GPUs       int     `json:"gpu_count,omitempty"`
-	MemoryGB   float64 `json:"vram_gb,omitempty"`     // 全部卡加起来
+	MemoryGB   float64 `json:"vram_gb,omitempty"`    // 全部卡加起来
 	Restricted bool    `json:"restricted,omitempty"` // 编号只代表正好这么多张卡，例如 rtx_4090_2x
 }
 
@@ -319,3 +329,25 @@ func (r *Recipe) VariantOf(repo string) string {
 }
 
 const defaultVariant = "default"
+
+// Sibling 是同一个模型的另一个仓库，通常是另一种精度。
+type Sibling struct {
+	Repo      string
+	Variant   string
+	Title     string
+	Precision string
+	MemoryGB  float64 // 官方写的最少显存，全部卡加起来
+}
+
+// Siblings 列出一份配方里的全部仓库。
+func (r *Recipe) Siblings() []Sibling {
+	var out []Sibling
+	for _, k := range slices.Sorted(maps.Keys(r.Variants)) {
+		v := r.Variants[k]
+		s := Sibling{Repo: cmp.Or(v.ModelID, r.Model.ID), Variant: k, Title: v.Label, Precision: v.Precision, MemoryGB: v.MemoryGB}
+		if !slices.ContainsFunc(out, func(o Sibling) bool { return strings.EqualFold(o.Repo, s.Repo) }) {
+			out = append(out, s)
+		}
+	}
+	return out
+}

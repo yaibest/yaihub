@@ -679,3 +679,66 @@ func TestRemoteCodeHint(t *testing.T) {
 		}
 	}
 }
+
+// 用户可以改每个副本几张卡、几个副本；一台机器放不下时自动分到几台。
+func TestRecommendCounts(t *testing.T) { // 2-J4
+	h := qwen8
+	run := func(size int64, in api.RecommendInput, engine string, nodes ...int) api.Recommendation {
+		t.Helper()
+		s := newSim(t, nodes...)
+		for _, n := range s.w.Nodes {
+			setMemory(n, 24*gb)
+		}
+		h := h
+		h.SizeBytes = size
+		in.Model = api.ModelRef{Source: api.SourceHuggingFace, Id: "o/m"}
+		e := &estimator{world: s.w, ev: builtinEngine(t, engine), hints: &h, in: in, preset: api.Preset{Title: "通用", Values: map[string]string{"context_length": "32768"}, Concurrency: 4}}
+		e.launch = newLaunchPlan(e.ev, "o/m")
+		var out api.Recommendation
+		if err := e.run(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	layouts := func(r api.Recommendation) string {
+		var out []string
+		for _, o := range r.Options {
+			l := o.Input.Spec.Resources.Layout
+			out = append(out, fmt.Sprintf("%s tp%d pp%d 台%d", o.Tier, l.Tp, max(l.Pp, 1), max(len(o.Placement.Members), 1)))
+		}
+		return strings.Join(out, "，")
+	}
+	for name, c := range map[string]struct {
+		got  api.Recommendation
+		want string
+		text string
+	}{
+		"一台放得下就不拆":   {run(60*gb, api.RecommendInput{}, "vllm", 4, 4), "balanced tp4 pp1 台1", ""},
+		"一台放不下，分到两台": {run(60*gb, api.RecommendInput{}, "vllm", 2, 2), "balanced tp2 pp2 台2", "分到 2 台，每台 2 张"},
+		"分到三台":       {run(50*gb, api.RecommendInput{}, "vllm", 1, 1, 1), "balanced tp1 pp3 台3", "分到 3 台"},
+		"几台加起来也放不下":  {run(400*gb, api.RecommendInput{}, "vllm", 2, 2), "", "放不下"},
+		"指定四张":       {run(16*gb, api.RecommendInput{Devices: 4}, "vllm", 4), "balanced tp4 pp1 台1", "按你选的，用 4 张"},
+		"指定的张数一台不够":  {run(16*gb, api.RecommendInput{Devices: 4}, "vllm", 2, 2), "balanced tp2 pp2 台2", ""},
+		"张数除不尽注意力头":  {run(16*gb, api.RecommendInput{Devices: 3}, "vllm", 4), "", "32 个注意力头"},
+		"卡不够":        {run(16*gb, api.RecommendInput{Devices: 8}, "vllm", 4), "", "要 8 张空闲的同型号卡"},
+		"指定一张":       {run(60*gb, api.RecommendInput{Devices: 1}, "vllm", 4), "", "放不下"},
+	} {
+		if got := layouts(c.got); !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
+			t.Errorf("%s：得到 %s，应为 %s", name, got, c.want)
+		}
+		text := c.got.Problem
+		for _, o := range c.got.Options {
+			text += strings.Join(o.Reasons, " ")
+		}
+		if !strings.Contains(text, c.text) {
+			t.Errorf("%s：没有说明“%s”：%s", name, c.text, text)
+		}
+	}
+	r := run(16*gb, api.RecommendInput{Replicas: 3, Devices: 2}, "vllm", 4)
+	if len(r.Options) == 0 || *r.Options[0].Input.Replicas != 3 || !strings.Contains(strings.Join(r.Options[0].Reasons, " "), "只放得下 2 个副本，其余 1 个会等") {
+		t.Errorf("副本数：%+v", r.Options)
+	}
+	if r = run(16*gb, api.RecommendInput{Replicas: 2, Devices: 2}, "vllm", 4); strings.Contains(strings.Join(r.Options[0].Reasons, " "), "只放得下") {
+		t.Errorf("放得下时不该提醒：%v", r.Options[0].Reasons)
+	}
+}

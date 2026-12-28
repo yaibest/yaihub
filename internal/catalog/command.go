@@ -18,6 +18,7 @@ import (
 type Imported struct {
 	Engine   *api.EngineVersionSpec
 	Image    string // 和引擎版本不同时才有
+	Imaged   bool   // 命令里写明了镜像，引擎版本是按它找的
 	Model    api.ModelRef
 	Served   string // 对外的模型名，用作服务名
 	Layout   api.Layout
@@ -61,6 +62,7 @@ func ImportCommand(text string, evs []*api.EngineVersionSpec) (*Imported, error)
 	}
 	out := &Imported{Engine: ev, Env: map[string]string{}, Notes: l.notes, General: slices.Clone(l.notes), RawEnv: l.env, launched: *l}
 	if l.image != "" {
+		out.Imaged = true
 		if tag := imageTag(l.image); tag != imageTag(ev.Image) || !sameRepo(l.image, ev.Image) {
 			i := slices.IndexFunc(evs, func(e *api.EngineVersionSpec) bool {
 				return e.Engine == ev.Engine && sameRepo(l.image, e.Image) && imageTag(e.Image) == tag
@@ -316,6 +318,22 @@ func splitImage(s string) (repo, tag string) {
 }
 
 func imageTag(s string) string { _, t := splitImage(s); return t }
+
+// ImageRepo 是镜像仓库的完整地址，省略的部分补齐；tag 没写是 latest，写的是摘要时为空。
+func ImageRepo(s string) (repo, tag string) {
+	repo, tag = splitImage(s)
+	if strings.Contains(s, "@") {
+		tag = ""
+	}
+	p := strings.Split(repo, "/")
+	if len(p) == 1 {
+		p = []string{"library", p[0]}
+	}
+	if len(p) == 1 || !strings.ContainsAny(p[0], ".:") && p[0] != "localhost" {
+		p = append([]string{"docker.io"}, p...)
+	}
+	return strings.ToLower(strings.Join(p, "/")), tag
+}
 
 // sameRepo 比较镜像仓库，不管前面有没有镜像站的地址。
 func sameRepo(a, b string) bool {

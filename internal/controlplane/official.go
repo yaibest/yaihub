@@ -35,6 +35,8 @@ type launchPlan struct {
 	features map[string]bool
 	pasted   *catalog.Imported
 	builtin  []string // 内置配方的参数
+	useImage *bool    // 用户选了用不用官方写的镜像；空表示按默认
+	chosen   bool     // 引擎版本是用户指定的
 
 	theirs reference
 }
@@ -55,6 +57,7 @@ type fitted struct {
 	options []recipes.Option
 	trust   []string // 要用户勾选信任的原因
 	pinned  bool     // 用了只适合这种卡的参数，不能换别的卡
+	image   *api.LaunchImage
 	why     map[string]string
 }
 
@@ -89,10 +92,7 @@ func (l *launchPlan) useOfficial(r *recipes.Recipe, profiles map[string]recipes.
 	for _, e := range mine.Env {
 		l.theirs.env[e.Name] = e.Value
 	}
-	argv := rc.Argv
-	if len(argv) == 0 {
-		argv = rc.HeadArgv
-	}
+	argv := rc.Words()
 	if usable && len(argv) > 0 && strings.EqualFold(mine.Model, l.model) && r.VariantOf(official(argv)) == l.variant {
 		_, l.theirs.args = catalog.SplitArgs(argv)
 		l.theirs.env = rc.Env
@@ -203,14 +203,18 @@ func (l *launchPlan) fit(hw recipes.Hardware, exact bool) *fitted {
 	var args []recipes.Arg
 	env := map[string]string{}
 	hardwareEnv := map[string]bool{}
+	var c *recipes.Composed
+	if l.recipe != nil {
+		c = l.recipe.Compose(recipes.Choice{Hardware: hw, Variant: l.variant, Strategy: recipes.SingleNode, Features: l.features, Reject: l.reject})
+	}
+	out.image = l.image(c)
 	switch {
 	case l.pasted != nil:
 		for _, a := range l.pasted.Raw {
 			args = append(args, recipes.Arg{Arg: a, From: recipes.FromModel})
 		}
 		env = l.pasted.RawEnv
-	case l.recipe != nil:
-		c := l.recipe.Compose(recipes.Choice{Hardware: hw, Variant: l.variant, Strategy: recipes.SingleNode, Features: l.features, Reject: l.reject})
+	case c != nil:
 		args, out.options = c.Args, c.Options
 		for _, e := range c.Env {
 			env[e.Name], hardwareEnv[e.Name] = e.Value, e.From == recipes.FromHardware
@@ -506,18 +510,13 @@ func (l *launchPlan) view(os []recipes.Option) []api.LaunchFeature {
 	return out
 }
 
-// officialRecipe 找到一个仓库的官方配方；没有拼好的命令的不算，那是写给别的引擎的。
-func (s *Server) officialRecipe(ctx context.Context, repo string) (*recipes.Recipe, map[string]recipes.Profile, error) {
+// officialRecipe 找到一个仓库的官方配方，最对得上的在最前面；没有拼好的命令的不算，那是写给别的引擎的。
+func (s *Server) officialRecipe(ctx context.Context, repo string) ([]*recipes.Recipe, map[string]recipes.Profile, error) {
 	rs, profiles, err := s.upstreamRecipes(ctx, repo)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, r := range rs {
-		if r.Recommended != nil {
-			return r, profiles, nil
-		}
-	}
-	return nil, profiles, nil
+	return slices.DeleteFunc(slices.Clone(rs), func(r *recipes.Recipe) bool { return r.Recommended == nil }), profiles, nil
 }
 
 // recipeLink 从官方配方的网页地址里取出模型名。只看文字，不访问这个地址。

@@ -85,7 +85,10 @@ func (s *Server) readCommand(ctx context.Context, in *api.RecommendInput) (*cata
 	if in.Model.Source == api.SourceModelScope && m.Model.Source == api.SourceHuggingFace {
 		m.Model.Source = api.SourceModelScope // 用户选了从魔搭下载
 	}
-	in.Model, in.Engine, in.EngineVersion = m.Model, m.Engine.Engine, m.Engine.Name
+	in.Model, in.Engine = m.Model, m.Engine.Engine
 	in.Model.TokenSecret = secret
+	if m.Imaged {
+		in.EngineVersion = m.Engine.Name // 命令里写了用哪个镜像
+	}
 	return m, nil
 }

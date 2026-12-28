@@ -555,6 +555,36 @@ func (e LaunchChangeKind) Valid() bool {
 	}
 }
 
+// Defines values for LaunchImageState.
+const (
+	ImageForeign LaunchImageState = "foreign"
+	ImageNightly LaunchImageState = "nightly"
+	ImageOK      LaunchImageState = "ok"
+	ImageOld     LaunchImageState = "old"
+	ImageSpecial LaunchImageState = "special"
+	ImageUnknown LaunchImageState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the LaunchImageState enum.
+func (e LaunchImageState) Valid() bool {
+	switch e {
+	case ImageForeign:
+		return true
+	case ImageNightly:
+		return true
+	case ImageOK:
+		return true
+	case ImageOld:
+		return true
+	case ImageSpecial:
+		return true
+	case ImageUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LaunchSourceKind.
 const (
 	LaunchBuiltin  LaunchSourceKind = "builtin"
@@ -2434,6 +2464,44 @@ type LaunchFeature struct {
 	Title   string `json:"title"`
 }
 
+// LaunchImage 官方要求的镜像和版本，对照已登记的引擎版本
+type LaunchImage struct {
+	// Have 引擎版本写明的版本号
+	Have string `json:"have,omitempty,omitzero"`
+
+	// Image 官方或命令里写的镜像
+	Image string `json:"image,omitempty,omitzero"`
+
+	// Need 官方要求的最低版本
+	Need string `json:"need,omitempty,omitzero"`
+
+	// State ok 登记的版本够新；special 单独发布的镜像；nightly 每天都在变；old 登记的版本太旧；unknown 引擎版本没有写版本号；foreign 不是引擎官方的镜像仓库
+	State LaunchImageState `json:"state"`
+	Text  string           `json:"text,omitempty,omitzero"`
+
+	// Used 现在用的是它，不是引擎版本里的镜像
+	Used bool `json:"used"`
+}
+
+// LaunchImageState ok 登记的版本够新；special 单独发布的镜像；nightly 每天都在变；old 登记的版本太旧；unknown 引擎版本没有写版本号；foreign 不是引擎官方的镜像仓库
+type LaunchImageState string
+
+// LaunchSibling defines model for LaunchSibling.
+type LaunchSibling struct {
+	Fit HubFit `json:"fit"`
+
+	// Id 仓库名
+	Id string `json:"id"`
+
+	// MemoryBytes 官方写的最少显存，全部卡加起来
+	MemoryBytes int64  `json:"memoryBytes,omitempty,omitzero"`
+	Precision   string `json:"precision,omitempty,omitzero"`
+
+	// Recommended 官方推荐的是这一个
+	Recommended bool   `json:"recommended,omitempty,omitzero"`
+	Title       string `json:"title,omitempty,omitzero"`
+}
+
 // LaunchSource 启动方式从哪里来
 type LaunchSource struct {
 	// Command 官方那条命令，或粘贴的命令
@@ -3100,6 +3168,9 @@ type RecommendInput struct {
 	// Command 引擎的启动命令，或官方配方的网页地址；平台不会去访问这个地址
 	Command string `json:"command,omitempty,omitzero"`
 
+	// Devices 每个副本几张卡；不填由平台按放不放得下决定
+	Devices int `json:"devices,omitempty,omitzero"`
+
 	// Engine 不填按模型类型选
 	Engine        string `json:"engine,omitempty,omitzero"`
 	EngineVersion string `json:"engineVersion,omitempty,omitzero"`
@@ -3112,6 +3183,12 @@ type RecommendInput struct {
 	// Preset 不填用 general
 	Preset  string `json:"preset,omitempty,omitzero"`
 	Project string `json:"project,omitempty,omitzero"`
+
+	// Replicas 几个副本，不填是 1
+	Replicas int `json:"replicas,omitempty,omitzero"`
+
+	// UseImage 用不用官方（或命令里）写的镜像；不填按 Recommendation.image 里的默认
+	UseImage *bool `json:"useImage,omitzero"`
 }
 
 // RecommendOption defines model for RecommendOption.
@@ -3138,12 +3215,18 @@ type RecommendOptionTier string
 // Recommendation defines model for Recommendation.
 type Recommendation struct {
 	// Alternatives 放不下时，同系列里放得下的
-	Alternatives  []HubModel `json:"alternatives"`
-	Engine        string     `json:"engine"`
-	EngineVersion string     `json:"engineVersion"`
+	Alternatives []HubModel `json:"alternatives"`
+
+	// Confirm 部署前要用户勾选确认的其他事；空表示没有
+	Confirm       []string `json:"confirm,omitempty,omitzero"`
+	Engine        string   `json:"engine"`
+	EngineVersion string   `json:"engineVersion"`
 
 	// Features 官方配方里可以开关的功能
 	Features []LaunchFeature `json:"features,omitempty,omitzero"`
+
+	// Image 官方要求的镜像和版本，对照已登记的引擎版本
+	Image LaunchImage `json:"image,omitempty,omitzero"`
 
 	// Launch 启动方式从哪里来
 	Launch  LaunchSource      `json:"launch,omitempty,omitzero"`
@@ -3154,6 +3237,9 @@ type Recommendation struct {
 
 	// Problem 给不出推荐的原因，例如放不下、差多少
 	Problem string `json:"problem,omitempty,omitzero"`
+
+	// Siblings 官方配方里同一个模型的别的仓库：放不下时列出放得下的，以及官方推荐的那一个
+	Siblings []LaunchSibling `json:"siblings,omitempty,omitzero"`
 
 	// Trust 部署前要用户勾选信任的原因；空表示不用
 	Trust []string `json:"trust,omitempty,omitzero"`

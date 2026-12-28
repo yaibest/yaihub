@@ -37,10 +37,11 @@ func (s *Server) recommend(ctx context.Context, h *api.ModelHints, ref api.Model
 			return
 		}
 	}
-	r, profiles, err := s.officialRecipe(ctx, ref.Id)
-	if err != nil || r == nil {
+	matched, profiles, err := s.officialRecipe(ctx, ref.Id)
+	if err != nil || len(matched) == 0 {
 		return
 	}
+	r := matched[0]
 	ev, err := s.latestEngine(ctx, officialEngine)
 	if err != nil || ev == nil {
 		return

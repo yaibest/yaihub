@@ -759,6 +759,19 @@ func (p *Placement) view() (api.PlacementPreview, []*Member) {
 	return v, ms
 }
 
+// fill 假设依次放 want 个副本，返回放下了几个。each 看每一次的结果，返回假就停。会改 w.Replicas。
+func fill(w *World, req Request, name string, want int, each func(i int, p *Placement, wait string) bool) int {
+	for i := range want {
+		p, wait := Place(w, req)
+		if each != nil && !each(i, p, wait) || p == nil {
+			return i
+		}
+		_, ms := p.view()
+		w.Replicas = append(w.Replicas, &Replica{ID: fmt.Sprint("preview-", i), Deployment: name, Index: i + 1, State: api.ReplicaRunning, Members: ms, budgetKnown: true, budget: req.Budget})
+	}
+	return want
+}
+
 // PreviewDeployment 给出预计放置、等价命令和提示。
 func (s *Server) PreviewDeployment(w http.ResponseWriter, r *http.Request) {
 	out, err := func() (api.DeploymentPreview, error) {
@@ -806,24 +819,23 @@ func (s *Server) PreviewDeployment(w http.ResponseWriter, r *http.Request) {
 			return out, invalid("%v", err)
 		}
 		node := &Node{Name: "节点", DataAddress: "<节点地址>"}
-		for i := range min(c.want, 64) {
-			p, wait := Place(world, req)
+		fill(world, req, in.Name, min(c.want, 64), func(i int, p *Placement, wait string) bool {
 			if p == nil {
 				out.Waiting = fmt.Sprintf("第 %d 个副本会等待资源：%s", i+1, wait)
-				break
+				return false
 			}
-			lead := p.Members[0]
-			v, ms := p.view()
+			v, _ := p.view()
 			if i == 0 {
+				lead := p.Members[0]
 				node = world.Nodes[lead.Node]
 				rev = &Revision{Deployment: rev.Deployment, Spec: rev.Spec, Engine: rev.Engine, Image: rev.Image, ModelID: rev.ModelID}
 				out.Command, out.Dockerfile, err = s.previewCommand(rev, node, lead.Devices, len(p.Members))
-				if err != nil {
-					return out, invalid("%v", err)
-				}
 			}
 			out.Placements = append(out.Placements, v)
-			world.Replicas = append(world.Replicas, &Replica{ID: fmt.Sprint("preview-", i), Deployment: in.Name, Index: i + 1, State: api.ReplicaRunning, Members: ms, budgetKnown: true, budget: req.Budget})
+			return err == nil
+		})
+		if err != nil {
+			return out, invalid("%v", err)
 		}
 		if out.Command == "" {
 			if out.Command, out.Dockerfile, err = s.previewCommand(rev, node, nil, 1); err != nil {
