@@ -258,6 +258,32 @@ func (h *nodeHub) Renew(ctx context.Context, in *pb.RenewRequest) (*pb.JoinRespo
 	return &pb.JoinResponse{CertPem: cert, CaPem: h.s.ca.PEM}, nil
 }
 
+// received 是从流里读到的一条消息。
+type received[M any] struct {
+	m   M
+	err error
+}
+
+// receive 另起一个协程读流。Recv 只在对方断开或处理函数返回时才结束，取消 ctx 叫不醒它；
+// 处理函数要能主动断开连接，就不能自己等在 Recv 上。
+func receive[M any](ctx context.Context, recv func() (M, error)) <-chan received[M] {
+	in := make(chan received[M])
+	go func() {
+		for {
+			m, err := recv()
+			select {
+			case in <- received[M]{m, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return in
+}
+
 // Connect 处理节点代理的双向流。
 func (h *nodeHub) Connect(stream grpc.BidiStreamingServer[pb.NodeMessage, pb.ControlMessage]) error {
 	term := h.s.term()
@@ -327,24 +353,7 @@ func (h *nodeHub) Connect(stream grpc.BidiStreamingServer[pb.NodeMessage, pb.Con
 			}
 		}
 	}()
-	type recv struct {
-		m   *pb.NodeMessage
-		err error
-	}
-	in := make(chan recv)
-	go func() {
-		for {
-			m, err := stream.Recv()
-			select {
-			case in <- recv{m, err}:
-			case <-ctx.Done():
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	in := receive(ctx, stream.Recv)
 	for {
 		select {
 		case <-ctx.Done():

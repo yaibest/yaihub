@@ -137,26 +137,72 @@ func TestLeaderFailover(t *testing.T) { // 2-E1
 	admin.ok("PUT", "/secrets/y", api.SecretInput{Type: api.SecretToken, Value: "v"}, nil)
 }
 
-// 主实例的数据库连接断了：锁被别人拿走，它必须退下，晚到的写入要失败。
+// dropLeader 断开主实例持有锁的那条数据库连接，效果和重启数据库一样：主实例会退下。
+func dropLeader(t *testing.T, s *Server) {
+	t.Helper()
+	if _, err := s.db.Exec(t.Context(), `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`, leaderLock); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// listModels 用一个密钥问网关有哪些模型，返回状态码；网关还不认识这个密钥时是 401。
+func listModels(t *testing.T, gw, key string) int {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, gw+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	_ = r.Body.Close()
+	return r.StatusCode
+}
+
+// 只有一个控制面时，数据库断一下，它会退下再当选。网关要跟着重连，否则看着连着，却再也收不到新配置。
+func TestGatewayAfterReelection(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t, nil)
+	c.startGateway()
+	old := c.key(api.ApiKeyInput{Name: "before"})
+	eventually(t, 10*time.Second, "网关收到密钥", func() bool { return listModels(t, c.gw, old) == http.StatusOK })
+	first := c.s.term()
+	dropLeader(t, c.s)
+	eventually(t, 15*time.Second, "退下", func() bool { return first.ctx.Err() != nil })
+	eventually(t, 15*time.Second, "重新当选", func() bool { return c.s.term() != nil })
+	k := c.key(api.ApiKeyInput{Name: "after"})
+	eventually(t, 15*time.Second, "网关收到新密钥", func() bool { return listModels(t, c.gw, k) == http.StatusOK })
+	if code := listModels(t, c.gw, old); code != http.StatusOK {
+		t.Fatalf("原来的密钥得到 %d", code)
+	}
+}
+
+// 主实例的数据库连接断了：锁被别人拿走，它必须退下，晚到的写入要失败，网关要去连新主。
 func TestLeaderLosesDatabase(t *testing.T) { // 2-E1
 	db, dir := testdb.URL(t), t.TempDir()
 	a := startInstance(t, db, dir)
 	waitFor(t, 10*time.Second, "第一个实例成为主", func() bool { return a.s.term() != nil })
 	first := a.s.term()
 	b := startInstance(t, db, dir)
-	time.Sleep(200 * time.Millisecond)
-	if _, err := b.s.db.Exec(t.Context(), `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`, leaderLock); err != nil {
+	pw, err := ResetPassword(t.Context(), a.s.db, AdminUser)
+	if err != nil {
 		t.Fatal(err)
 	}
+	cl := &cluster{t: t, s: b.s, dir: dir, addr: strings.TrimPrefix(b.url, "https://")}
+	cl.admin = cl.login(AdminUser, pw)
+	gw := cl.gatewayAt("gw-a", strings.TrimPrefix(a.url, "https://"))
+	waitFor(t, 10*time.Second, "网关连上旧主", func() bool { _, n := a.s.gateways.inflight(); return n == 1 })
+	dropLeader(t, b.s)
 	waitFor(t, 15*time.Second, "旧主退下", func() bool { return first.ctx.Err() != nil })
 	waitFor(t, 15*time.Second, "有新的主实例", func() bool { return a.s.term() != nil || b.s.term() != nil })
 	if a.s.term() != nil && b.s.term() != nil {
 		t.Fatal("同时有两个主实例")
 	}
+	k := cl.key(api.ApiKeyInput{Name: "after"})
+	waitFor(t, 15*time.Second, "网关跟着连上新主，收到新密钥", func() bool { return listModels(t, "http://"+gw, k) == http.StatusOK })
 	// 模拟旧主晚到的写入：它还拿着旧令牌。
 	stale := &Server{db: a.s.db}
 	stale.lead.Store(first)
-	err := stale.locked(t.Context(), func(pgx.Tx) error { t.Error("旧主的写入没有被拦下"); return nil })
+	err = stale.locked(t.Context(), func(pgx.Tx) error { t.Error("旧主的写入没有被拦下"); return nil })
 	if err == nil || !strings.Contains(err.Error(), "切换") {
 		t.Fatalf("得到 %v", err)
 	}
