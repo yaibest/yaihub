@@ -127,7 +127,7 @@ describe('标签页', () => {
     openApp('admin', '#/deployments/qwen4-35b-a3b/yaml')
     const text = (await screen.findByText(/^kind: Deployment/)).textContent ?? ''
     const d = server.mock.state.deployments.find((x) => x.name === 'qwen4-35b-a3b')
-    expect(parse(text)).toEqual(JSON.parse(JSON.stringify({ kind: 'Deployment', name: d?.name, project: 'default', replicas: 2, priority: 10, ...d?.spec })))
+    expect(parse(text)).toEqual(JSON.parse(JSON.stringify({ kind: 'Deployment', name: d?.name, project: 'default', replicas: 2, priority: 10, maxInflight: 48, ...d?.spec })))
   })
 })
 

@@ -34,7 +34,7 @@ func (q *requestQuery) flags(f *flag.FlagSet) {
 
 var stageNames = map[api.RequestStage]string{
 	api.StageAuth: "核对密钥", api.StageLimit: "等限流的名额", api.StageRead: "收请求", api.StageRoute: "找服务",
-	api.StagePick: "选副本", api.StageConnect: "连副本", api.StageWait: "等引擎返回", api.StageGenerate: "引擎陆续返回",
+	api.StagePick: "选副本", api.StageQueue: "排队等副本空出来", api.StageConnect: "连副本", api.StageWait: "等引擎返回", api.StageGenerate: "引擎陆续返回",
 }
 
 func (q *requestQuery) run(ctx context.Context, s *session, p []string) error {
@@ -113,7 +113,7 @@ func showRequest(x *api.RequestLog) {
 			add("首 token", span(x.TtftMs))
 		}
 		add("总时间", span(x.LatencyMs))
-		for _, k := range []api.RequestStage{api.StageAuth, api.StageLimit, api.StageRead, api.StageRoute, api.StagePick, api.StageConnect, api.StageWait, api.StageGenerate} {
+		for _, k := range []api.RequestStage{api.StageAuth, api.StageLimit, api.StageRead, api.StageRoute, api.StagePick, api.StageQueue, api.StageConnect, api.StageWait, api.StageGenerate} {
 			ms, ok := x.Stages[string(k)]
 			if !ok && k != x.Stage {
 				continue

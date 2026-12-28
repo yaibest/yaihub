@@ -32,7 +32,7 @@ export function toYaml(d: Deployment): string {
   const { model, engine, engineVersion, ...rest } = d.spec
   return stringify({
     kind: 'Deployment', name: d.name, project: d.project, model, engine, engineVersion, replicas: d.replicas,
-    ...(d.warmStandby ? { warmStandby: d.warmStandby } : {}), ...(d.priority ? { priority: d.priority } : {}), ...rest,
+    ...(d.warmStandby ? { warmStandby: d.warmStandby } : {}), ...(d.priority ? { priority: d.priority } : {}), ...(d.maxInflight ? { maxInflight: d.maxInflight } : {}), ...rest,
   })
 }
 
@@ -91,6 +91,7 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
                 ['项目', d.project ? <a key="p" href={href('projects', d.project)}>{d.project}</a> : '—'],
                 ['副本', `${d.ready} / ${d.replicas} 运行中${d.warmStandby ? `，温备 ${d.warmReady ?? 0} / ${d.warmStandby}` : ''}`],
                 ['余量', <a key="h" href={href('deployments', d.name, 'capacity')}>{headroomText(d)}</a>],
+                ...(d.maxInflight ? [['同时处理', <a key="m" href={href('deployments', d.name, 'capacity')}>每个副本 {num(d.maxInflight)} 个请求</a>] as const] : []),
                 ...(d.priority ? [['优先级', d.priority] as const] : []),
                 ...(d.spec.adapters?.length ? [['适配器', d.spec.adapters.map((a) => a.name).join('、')] as const] : []),
                 ['服务', d.services?.length ? <a href={href('services')}>{d.services.join('、')}</a> : '未关联'],

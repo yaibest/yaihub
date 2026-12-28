@@ -91,6 +91,7 @@ type Deployment struct {
 	NearLimit     string    `db:"near_limit"`
 	Priority      int       `db:"priority"`
 	Warm          int       `db:"warm_standby"`
+	MaxInflight   int       `db:"max_inflight"`
 	CreatedAt     time.Time `db:"created_at"`
 	UpdatedAt     time.Time `db:"updated_at"`
 

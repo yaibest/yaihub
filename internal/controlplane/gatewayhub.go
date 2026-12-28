@@ -71,7 +71,9 @@ type gatewayConn struct {
 	services map[string]int32 // 按服务
 	// fallbacks 是它正在用备用目标的服务；为空指针表示连上以后还没有报过。
 	fallbacks map[string]*pb.FallbackUse
-	probes    map[string]chan *pb.ProbeResult
+	// overloaded 是它最近拒绝过请求的服务；为空指针表示连上以后还没有报过。
+	overloaded []string
+	probes     map[string]chan *pb.ProbeResult
 }
 
 func newGatewayHub(s *Server) *gatewayHub {
@@ -252,7 +254,7 @@ func (h *gatewayHub) Sync(stream grpc.BidiStreamingServer[pb.GatewayMessage, pb.
 			c.mu.Lock()
 			c.inflight, c.sessions, c.services = k.Stats.Inflight, k.Stats.Sessions, k.Stats.ServiceSessions
 			c.mu.Unlock()
-			if c.reportFallbacks(k.Stats.Fallbacks) {
+			if a, b := c.reportFallbacks(k.Stats.Fallbacks), c.reportOverloads(k.Stats.Overloaded); a || b {
 				h.s.wake()
 			}
 			h.limits.report(limits, k.Stats)
@@ -464,7 +466,11 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		return nil, err
 	}
 	for _, v := range svcs {
-		g := &pb.GwService{Name: v.Name, Project: v.Project, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing, Price: pricePB(v.Spec.Price)}
+		g := &pb.GwService{Name: v.Name, Project: v.Project, StreamIdleMs: duration(v.Spec.StreamIdleTimeout), RequestTimeoutMs: duration(v.Spec.RequestTimeout), CreatedUnix: v.CreatedAt.Unix(), Routing: v.Spec.Routing, Price: pricePB(v.Spec.Price), QueueTimeoutMs: duration(v.Spec.QueueTimeout)}
+		if n := v.Spec.MaxQueue; n != nil {
+			g.MaxQueue = new(int32)
+			*g.MaxQueue = int32(*n) //nolint:gosec // 已校验上限
+		}
 		for _, t := range v.Spec.Targets {
 			g.Targets = append(g.Targets, &pb.GwTarget{Deployment: t.Deployment, Weight: int32(t.Weight), Adapter: t.Adapter}) //nolint:gosec // 权重已校验上限
 		}
@@ -475,7 +481,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 	}
 	byDep := w.byDeployment()
 	for _, d := range w.Deployments {
-		g := &pb.GwDeployment{Name: d.Name}
+		g := &pb.GwDeployment{Name: d.Name, MaxInflight: int32(d.MaxInflight)} //nolint:gosec // 已校验上限
 		for _, r := range byDep[d.Name] {
 			if r.gone || r.Standby || (r.State != api.ReplicaRunning && r.State != api.ReplicaDraining) {
 				continue
@@ -526,7 +532,7 @@ func (s *Server) buildSnapshot(ctx context.Context, w *World) (*pb.GatewaySnapsh
 		return nil, err
 	}
 	for _, k := range keys {
-		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions), Quota: quotaPB(k.Quota), Person: k.Person, EndUsers: endUsersPB[k.EndUsers]} //nolint:gosec // 已校验上限
+		g := &pb.GwKey{Id: k.ID, Hash: k.Hash, Services: k.Services, MaxInflight: int32(k.MaxInflight), Rpm: k.RPM, Tpm: k.TPM, Ipm: k.IPM, MaxSessions: int32(k.MaxSessions), Quota: quotaPB(k.Quota), Person: k.Person, EndUsers: endUsersPB[k.EndUsers], Priority: priorityPB[k.Priority]} //nolint:gosec // 已校验上限
 		if k.ExpiresAt != nil {
 			g.ExpiresUnix = k.ExpiresAt.Unix()
 		}

@@ -83,7 +83,7 @@ tests:
         eval_time: 50h
         exp_samples: [{ labels: '{alertname="YaihubBackupOld"}', value: 1 }, { labels: '{alertname="YaihubCertificateExpiring"}', value: 2 }]
 
-  - name: 首 token 变慢、错误率高
+  - name: 首 token 变慢、错误率高、忙不过来
     interval: 1m
     input_series:
       - { series: 'yaihub_server_leader{server="a"}', values: '1x30' }
@@ -95,9 +95,14 @@ tests:
       - { series: 'yaihub_gateway_requests_total{service="bad",result="replica_unreachable",status="5xx"}', values: '0+10x30' }
       - { series: 'yaihub_gateway_requests_total{service="bad",result="replica_disconnected",status="2xx"}', values: '0+10x30' } # 返回到一半断掉
       - { series: 'yaihub_gateway_requests_total{service="rare",result="replica_unreachable",status="5xx"}', values: '0+1x30' } # 一分钟才一个，不告警
+      - { series: 'yaihub_gateway_requests_total{service="busy",result="ok",status="2xx"}', values: '0+80x30' }
+      - { series: 'yaihub_gateway_requests_total{service="busy",result="overloaded",status="5xx"}', values: '0+20x30' } # 只算忙不过来，不算出错
+      - { series: 'yaihub_gateway_requests_total{service="calm",result="ok",status="2xx"}', values: '0+80x30' }
+      - { series: 'yaihub_gateway_requests_total{service="calm",result="overloaded",status="5xx"}', values: '0+1x30' } # 偶尔拒绝一个，不告警
     promql_expr_test:
       - expr: 'ALERTS{alertstate="firing"}'
         eval_time: 20m
         exp_samples:
           - { labels: 'ALERTS{alertname="YaihubFirstTokenSlow",alertstate="firing",service="slow",severity="warning"}', value: 1 }
           - { labels: 'ALERTS{alertname="YaihubErrorRateHigh",alertstate="firing",service="bad",severity="critical"}', value: 1 }
+          - { labels: 'ALERTS{alertname="YaihubOverloaded",alertstate="firing",service="busy",severity="warning"}', value: 1 }

@@ -124,6 +124,30 @@ targets: [{ deployment: demo, weight: 100 }]
 	must(t, "", "deploy", "retry", "demo")
 	wait("qwen", "service", "ls")
 
+	// 过载保护：看、改、改回默认。
+	if out := must(t, "", "deploy", "limit", "demo"); !strings.Contains(out, "不限") || !strings.Contains(out, "没有建议值") {
+		t.Error(out)
+	}
+	if out := must(t, "", "deploy", "limit", "demo", "32"); !strings.Contains(out, "同时处理 32 个") {
+		t.Error(out)
+	}
+	if out := must(t, "", "service", "queue", "qwen"); !strings.Contains(out, "一样多") || !strings.Contains(out, "10s") {
+		t.Error(out)
+	}
+	if out := must(t, "", "service", "queue", "qwen", "--max", "5", "--timeout", "30s"); !strings.Contains(out, "5 个") || !strings.Contains(out, "30s") {
+		t.Error(out)
+	}
+	if out := must(t, "", "service", "queue", "qwen", "--max", "0"); !strings.Contains(out, "不排队") {
+		t.Error(out)
+	}
+	if out := must(t, "", "service", "queue", "qwen", "--default"); !strings.Contains(out, "一样多") {
+		t.Error(out)
+	}
+	must(t, "", "key", "create", "batch", "--priority", "low")
+	if out := must(t, "", "key", "ls"); !strings.Contains(out, "低") {
+		t.Error(out)
+	}
+
 	must(t, "", "key", "create", "app")
 	must(t, "", "key", "revoke", line(must(t, "", "key", "ls"), "app"))
 	wait("已吊销", "key", "ls")
@@ -136,7 +160,7 @@ targets: [{ deployment: demo, weight: 100 }]
 		t.Errorf("续期后有效期是 %q，应到 %s", got, want)
 	}
 	must(t, "", "key", "revoke", laptop, "--mine")
-	for _, args := range [][]string{{"--mine", "--owner", "bo"}, {"--days", "3"}, {"--mine", "--end-users", "hash"}, {"--end-users", "md5"}} {
+	for _, args := range [][]string{{"--mine", "--owner", "bo"}, {"--days", "3"}, {"--mine", "--end-users", "hash"}, {"--end-users", "md5"}, {"--mine", "--priority", "low"}, {"--priority", "top"}} {
 		if _, err := cli(t, "", append([]string{"key", "create", "x"}, args...)...); err == nil {
 			t.Errorf("key create x %v 应该报错", args)
 		}

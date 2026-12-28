@@ -9,6 +9,7 @@ export const STAGES: readonly (readonly [RequestStage, string, string])[] = [
   ['read', '收请求', '调用方上传请求内容的时间'],
   ['route', '找服务', ''],
   ['pick', '选副本', ''],
+  ['queue', '排队', '副本都满了，在网关里等空位'],
   ['connect', '连副本', ''],
   ['wait', '等引擎返回', '到引擎给出第一段内容为止，包括在引擎里排队'],
   ['generate', '引擎陆续返回', '第一段内容之后'],
@@ -47,6 +48,7 @@ const CODES: Record<string, readonly [string, string]> = {
   voice_not_supported: ['引擎不支持上传的音色', '用引擎自带的音色，或换一个服务。'],
   voice_unavailable: ['暂时取不到音色', '确认网关连得上控制面。'],
   voice_register_failed: ['副本没有接受这个音色', '看副本日志里的原因。'],
+  overloaded: ['忙不过来', '副本都在处理上限那么多的请求，排队的也满了或等得太久。增加副本，或给服务设备用目标。'],
   no_available_replica: ['没有可用的副本', '看部署的状态，或增加副本。'],
   replica_unreachable: ['连不上副本', '看副本的状态，和节点的连通性检查。'],
   replica_disconnected: ['副本中途断开', '看副本日志，引擎可能重启或崩溃了。'],
@@ -62,6 +64,7 @@ export const reason = (r: RequestLog): string => (r.code ? (CODES[r.code]?.[0] ?
 const SLOW: Partial<Record<RequestStage, string>> = {
   limit: '限额快用完了。调大密钥或项目的限额。',
   read: '调用方的网络慢，或上传的内容很大。',
+  queue: '副本都满了。增加副本，或把急用的密钥调成高的请求优先级。',
   connect: '看节点的连通性检查；换过副本时，前一个副本连不上。',
   wait: '引擎忙不过来，或请求很长。看副本的排队数，考虑增加副本。',
 }

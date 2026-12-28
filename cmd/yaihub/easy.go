@@ -376,6 +376,6 @@ func init() {
 		if err := s.call(ctx, "GET", "/deployments/"+esc(p[0]), nil, &d); err != nil {
 			return err
 		}
-		return s.call(ctx, "POST", "/deployments", api.DeploymentInput{Name: p[1], Project: d.Project, Replicas: &replicas, Priority: &d.Priority, Spec: d.Spec, ConfirmShared: confirmShared}, nil)
+		return s.call(ctx, "POST", "/deployments", api.DeploymentInput{Name: p[1], Project: d.Project, Replicas: &replicas, Priority: &d.Priority, MaxInflight: &d.MaxInflight, Spec: d.Spec, ConfirmShared: confirmShared}, nil)
 	})})
 }

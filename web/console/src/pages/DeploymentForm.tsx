@@ -336,13 +336,13 @@ function Editor({ engines, current, seed: initial, onReload }: { engines: readon
 function Advanced({ form, set, bind }: {
   form: DeploymentForm
   set: (patch: Partial<DeploymentForm>) => void
-  bind: (key: 'warmStandby' | 'priority' | 'spreadLabel' | 'groupLabel' | 'maxSessions' | 'pip' | 'apt' | 'pipIndex' | 'env' | 'envSecrets' | 'cpus' | 'memory' | 'shmSize' | 'startupTimeout' | 'drainTimeout' | 'stallTimeout' | 'standbyCaches' | 'include' | 'exclude') => {
+  bind: (key: 'warmStandby' | 'priority' | 'spreadLabel' | 'groupLabel' | 'maxSessions' | 'maxInflight' | 'pip' | 'apt' | 'pipIndex' | 'env' | 'envSecrets' | 'cpus' | 'memory' | 'shmSize' | 'startupTimeout' | 'drainTimeout' | 'stallTimeout' | 'standbyCaches' | 'include' | 'exclude') => {
     value: string
     onChange: (e: { target: { value: string } }) => void
   }
 }) {
   // 已经用到高级选项时默认展开，避免漏看
-  const [open] = useState(() => Boolean(form.pip || form.apt || form.env || form.envSecrets || form.trustRemoteCode || form.offline || form.adapters.length || form.spreadLabel || form.groupLabel || form.maxSessions || Number(form.warmStandby) || Number(form.priority)))
+  const [open] = useState(() => Boolean(form.pip || form.apt || form.env || form.envSecrets || form.trustRemoteCode || form.offline || form.adapters.length || form.spreadLabel || form.groupLabel || form.maxSessions || form.maxInflight || Number(form.warmStandby) || Number(form.priority)))
   return (
     <Panel>
       <details open={open}>
@@ -353,6 +353,7 @@ function Advanced({ form, set, bind }: {
           <Field label="优先级（-100 到 100）" hint="排队等加速卡时，大的先得到。不会停掉已在运行的副本。"><Input type="number" min={-100} max={100} {...bind('priority')} /></Field>
           <Field label="分散副本的节点标签" hint="例如 rack：同一机架出问题时不会全部失去。默认只按节点分散。"><Input {...bind('spreadLabel')} placeholder="rack" /></Field>
           <Field label="跨节点成员靠近的节点标签" hint="例如 switch：成员尽量放在同一交换机下。"><Input {...bind('groupLabel')} placeholder="switch" /></Field>
+          <Field label="每个副本同时处理的请求数" hint="超过的在网关排队，排不下的马上告诉调用方现在忙。压测过才知道填多少，见“容量”页的建议。"><Input type="number" min={0} {...bind('maxInflight')} placeholder="不限" /></Field>
           <Field label="每个副本的实时会话上限"><Input type="number" min={0} {...bind('maxSessions')} placeholder="不限" /></Field>
         </div>
         <Adapters items={form.adapters} source={form.source} onChange={(adapters) => set({ adapters })} />

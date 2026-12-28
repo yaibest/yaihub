@@ -94,7 +94,7 @@ function Overview({ rows, total, unit }: { rows: readonly UsageRow[]; total: Usa
         <Metric label="输出 token" value={axis(total.outputTokens)} unit="个" foot={total.reasoningTokens ? `推理占 ${percent(total.reasoningTokens / total.outputTokens)}` : undefined} />
         {total.images > 0 && <Metric label="生成图片" value={num(total.images)} unit="张" />}
         {total.cost > 0 && <Metric label="成本" value={money(total.cost)} unit={currency} foot="按请求当时的单价" />}
-        <Metric label="错误率" value={percent(total.requests ? total.errors / total.requests : 0, 2)} />
+        <Metric label="错误率" value={percent(total.requests ? total.errors / total.requests : 0, 2)} foot={total.rejected ? `被拒绝 ${num(total.rejected)} 次，不算在里面` : undefined} />
       </Metrics>
       <LineChart title="请求数" unit={`次，${unit}`} lines={byService(rows).slice(0, 5).map((s) => ({ name: s.name, points: byTime(s.rows, (r) => r.requests) }))} />
       <LineChart title="token" unit={unit} lines={[{ name: '输入', points: byTime(rows, (r) => r.inputTokens) }, { name: '输出', points: byTime(rows, (r) => r.outputTokens) }]} />
@@ -112,8 +112,8 @@ function Totals({ items, count, by, all, searching }: { items: readonly UsageRow
     if (by !== 'endUser') return <Empty>这段时间没有请求</Empty>
     return <Empty>{searching ? '这段时间没有这个最终用户的请求' : <>还没有记录。先在<a href={href('keys')}>API 密钥</a>里编辑一把密钥，打开“统计最终用户”。</>}</Empty>
   }
-  const has = (column: 'cachedTokens' | 'reasoningTokens' | 'images' | 'cost') => items.some((r) => r[column])
-  const [cached, reasoning, images, cost] = [has('cachedTokens'), has('reasoningTokens'), has('images'), has('cost')]
+  const has = (column: 'cachedTokens' | 'reasoningTokens' | 'images' | 'cost' | 'rejected') => items.some((r) => r[column])
+  const [cached, reasoning, images, cost, rejected] = [has('cachedTokens'), has('reasoningTokens'), has('images'), has('cost'), has('rejected')]
   const tokens = all.inputTokens + all.outputTokens
   const share = (r: UsageRow) => (tokens ? (r.inputTokens + r.outputTokens) / tokens : r.requests / Math.max(1, all.requests))
   const shares = by !== 'endUser' // 最终用户按整天记，和上面的总数对不上
@@ -127,7 +127,7 @@ function Totals({ items, count, by, all, searching }: { items: readonly UsageRow
       )}
       <div className="data-table">
         <table>
-          <thead><tr><th>{GROUPS[by]}</th><th className="num">请求</th>{shares && <th>{tokens ? 'token 占比' : '请求占比'}</th>}<th className="num">输入 token</th>{cached && <th className="num">缓存命中</th>}<th className="num">输出 token</th>{reasoning && <th className="num">其中推理</th>}{images && <th className="num">图片</th>}{cost && <th className="num">成本（{currency}）</th>}<th className="num">错误</th></tr></thead>
+          <thead><tr><th>{GROUPS[by]}</th><th className="num">请求</th>{shares && <th>{tokens ? 'token 占比' : '请求占比'}</th>}<th className="num">输入 token</th>{cached && <th className="num">缓存命中</th>}<th className="num">输出 token</th>{reasoning && <th className="num">其中推理</th>}{images && <th className="num">图片</th>}{cost && <th className="num">成本（{currency}）</th>}<th className="num">错误</th>{rejected && <th className="num">被拒绝</th>}</tr></thead>
           <tbody>
             {items.map((r) => {
               const name = usageName(r, by)
@@ -143,6 +143,7 @@ function Totals({ items, count, by, all, searching }: { items: readonly UsageRow
                   {images && <td className="num">{num(r.images ?? 0)}</td>}
                   {cost && <td className="num">{r.cost ? money(r.cost) : <span className="muted">—</span>}</td>}
                   <td className="num">{num(r.errors)}</td>
+                  {rejected && <td className="num">{num(r.rejected ?? 0)}</td>}
                 </tr>
               )
             })}

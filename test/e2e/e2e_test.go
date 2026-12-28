@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,9 +153,99 @@ func TestE2EPrometheus(t *testing.T) {
 	}
 }
 
+// TestE2EOverload：在跑着的部署上打开过载保护，不重启副本；一下子来很多请求时，多的马上被拒绝，处理的不变慢，控制台看得出来。
+func TestE2EOverload(t *testing.T) { // 2-M1
+	const slow = "env: { FAKE_TTFT: \"500ms\", FAKE_TOKENS: \"1\" }"
+	a := deploy(t, "overload", 2, 1, slow)
+	ids := func() (out []string) {
+		for _, r := range a.replicas() {
+			out = append(out, r.Members[0].ContainerId)
+		}
+		slices.Sort(out)
+		return out
+	}
+	old, revision := ids(), a.get().Revision
+	ok(t, "POST", "/apply", api.ApplyInput{Yaml: a.yaml(2, 1, slow+"\nmaxInflight: 4")}, nil)
+	time.Sleep(2 * time.Second) // 网关收到新配置
+	if now := ids(); !slices.Equal(old, now) || a.get().Revision != revision {
+		t.Errorf("改上限不该动副本：%v → %v", old, now)
+	}
+
+	usage := func() (u api.UsageRow) {
+		var rows []api.UsageRow
+		ok(t, "GET", "/usage?service=overload&groupBy=service&step=total&since="+url.QueryEscape(time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)), nil, &rows)
+		if len(rows) > 0 {
+			u = rows[0]
+		}
+		return u
+	}
+	before := usage()
+
+	since := time.Now()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var served []time.Duration
+	rejected := 0
+	for range 40 {
+		wg.Go(func() {
+			start := time.Now()
+			req, _ := http.NewRequest("POST", gateway+"/v1/chat/completions", strings.NewReader(`{"model":"overload","messages":[{"role":"user","content":"hi"}]}`))
+			req.Header.Set("Authorization", "Bearer "+a.key)
+			resp, err := hc.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			b, _ := io.ReadAll(resp.Body)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case resp.StatusCode == 200:
+				served = append(served, time.Since(start))
+			case resp.StatusCode == 503 && resp.Header.Get("Retry-After") != "" && strings.Contains(string(b), "overloaded"):
+				rejected++
+			default:
+				t.Errorf("%d %s", resp.StatusCode, b)
+			}
+		})
+	}
+	wg.Wait()
+	slices.Sort(served)
+	// 两个副本各处理 4 个，再排 8 个，其余的拒绝。机器忙时，来得晚的会赶上空位，所以留一点余地。
+	if len(served) < 16 || len(served) > 20 || len(served)+rejected != 40 {
+		t.Fatalf("处理了 %d 个，拒绝了 %d 个，应为 16 和 24", len(served), rejected)
+	}
+	t.Logf("处理了 %d 个，拒绝了 %d 个；先处理的最多 %v，排队的最多 %v", len(served), rejected, served[7], served[15])
+	if served[7] > time.Second {
+		t.Errorf("先处理的用了 %v", served[7])
+	}
+
+	eventually(t, 15*time.Second, "服务标明正在拒绝请求", func() bool {
+		var s api.Service
+		ok(t, "GET", "/services/overload", nil, &s)
+		return s.OverloadedSince != nil
+	})
+	eventually(t, 15*time.Second, "用量里分开算", func() bool {
+		u := usage()
+		return u.Rejected == before.Rejected+int64(rejected) && u.Errors == before.Errors
+	})
+	// 拒绝用了多久，看网关自己记的：Docker 的端口转发有时要多花 200 毫秒。
+	var logs api.RequestList
+	eventually(t, 15*time.Second, "每个被拒绝的都有请求记录", func() bool {
+		ok(t, "GET", "/requests?service=overload&limit=100&since="+url.QueryEscape(since.UTC().Format(time.RFC3339Nano)), nil, &logs)
+		return len(logs.Items) == rejected
+	})
+	for _, x := range logs.Items {
+		if x.Code != "overloaded" || x.LatencyMs > 100 {
+			t.Errorf("拒绝用了 %v 毫秒：%+v", x.LatencyMs, x)
+		}
+	}
+}
+
 // TestE2EMonitoring：照安装指南配好 Prometheus，再导入仓库里的看板和告警规则，不改一个字就能用。
 func TestE2EMonitoring(t *testing.T) { // 2-K4
-	a := deploy(t, "monitor", 1, 1, "")
+	a := deploy(t, "monitor", 1, 1, "maxInflight: 100") // 设了上限才有排队数
 	compose(t, "exec", "-T", "server", "/yaihub", "backup", "-o", "/var/lib/yaihub-server/e2e-monitor.tar.gz")
 	const assets = "../../deploy/monitoring"
 	dir := t.TempDir()

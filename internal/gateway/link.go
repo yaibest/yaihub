@@ -430,9 +430,9 @@ func (l *link) report(ctx context.Context, out chan<- *pb.GatewayMessage) {
 	var lastAt time.Time
 	for {
 		inflight, ejected := l.proxy.bal.stats()
-		s := &pb.GatewayStats{SnapshotVersion: l.proxy.cfg.Load().version, Inflight: inflight, Ejected: ejected, Backlog: l.usage.backlog(), Fallbacks: l.proxy.fallbacks()}
+		s := &pb.GatewayStats{SnapshotVersion: l.proxy.cfg.Load().version, Inflight: inflight, Ejected: ejected, Backlog: l.usage.backlog(), Fallbacks: l.proxy.fallbacks(), Overloaded: l.proxy.overload.services(l.proxy.now())}
 		s.Sessions, s.ServiceSessions = l.proxy.sessions.counts()
-		if l.proxy.limits.report(s) || last == nil || !maps.Equal(s.Sessions, last.Sessions) || !maps.Equal(s.ServiceSessions, last.ServiceSessions) || time.Since(lastAt) >= statsAtLeast || s.SnapshotVersion != last.SnapshotVersion || s.Backlog != last.Backlog || !maps.Equal(s.Inflight, last.Inflight) || !slices.EqualFunc(s.Fallbacks, last.Fallbacks, func(a, b *pb.FallbackUse) bool { return proto.Equal(a, b) }) || !slices.Equal(s.Ejected, last.Ejected) {
+		if l.proxy.limits.report(s) || last == nil || !maps.Equal(s.Sessions, last.Sessions) || !maps.Equal(s.ServiceSessions, last.ServiceSessions) || time.Since(lastAt) >= statsAtLeast || s.SnapshotVersion != last.SnapshotVersion || s.Backlog != last.Backlog || !maps.Equal(s.Inflight, last.Inflight) || !slices.EqualFunc(s.Fallbacks, last.Fallbacks, func(a, b *pb.FallbackUse) bool { return proto.Equal(a, b) }) || !slices.Equal(s.Ejected, last.Ejected) || !slices.Equal(s.Overloaded, last.Overloaded) {
 			if !put(&pb.GatewayMessage{Kind: &pb.GatewayMessage_Stats{Stats: s}}) {
 				return
 			}

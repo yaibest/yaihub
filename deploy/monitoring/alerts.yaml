@@ -80,10 +80,10 @@ groups:
           summary: '服务 {{ $labels.service }} 的首 token 变慢'
           description: '最近 5 分钟的 P95 是 {{ $value | humanizeDuration }}。看副本是不是在排队，要不要加副本。'
 
-      # 调用方自己的错（4xx）不算。流式返回到一半断掉的算，它的状态码是 200。
+      # 调用方自己的错（4xx）不算，忙不过来拒绝的另有一条。流式返回到一半断掉的算，它的状态码是 200。
       - alert: YaihubErrorRateHigh
         expr: |
-          sum by (service) (rate(yaihub_gateway_requests_total{result!="ok",status!="4xx"}[5m]))
+          sum by (service) (rate(yaihub_gateway_requests_total{result!~"ok|overloaded",status!="4xx"}[5m]))
             / sum by (service) (rate(yaihub_gateway_requests_total[5m])) > 0.05
           and sum by (service) (rate(yaihub_gateway_requests_total[5m])) > 0.05
         for: 5m
@@ -91,3 +91,15 @@ groups:
         annotations:
           summary: '服务 {{ $labels.service }} 有 {{ $value | humanizePercentage }} 的请求失败'
           description: 控制台的“请求记录”里能看到每一个失败的请求由谁处理、卡在哪一步。
+
+      # 打开了过载保护的服务才会有。
+      - alert: YaihubOverloaded
+        expr: |
+          sum by (service) (rate(yaihub_gateway_requests_total{result="overloaded"}[5m]))
+            / sum by (service) (rate(yaihub_gateway_requests_total[5m])) > 0.05
+          and sum by (service) (rate(yaihub_gateway_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: '服务 {{ $labels.service }} 忙不过来，拒绝了 {{ $value | humanizePercentage }} 的请求'
+          description: 副本都在处理上限那么多的请求，排队的也满了，或等得太久。增加副本，或给它设备用目标；也可能是上限设得太低，看部署的“容量”页。

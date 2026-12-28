@@ -101,7 +101,8 @@ var (
 	descReplicas  = prometheus.NewDesc("yaihub_gateway_replicas", "快照里的副本数", []string{labelDeployment}, nil)
 	descEjected   = prometheus.NewDesc("yaihub_gateway_ejected_replicas", "因为出错暂时不用的副本数", []string{labelDeployment}, nil)
 	descSessions  = prometheus.NewDesc("yaihub_gateway_sessions", "实时会话数", []string{labelService}, nil)
-	descWaiting   = prometheus.NewDesc("yaihub_gateway_waiting_requests", "在网关里排队、还没发给副本的请求数", nil, nil)
+	descWaiting   = prometheus.NewDesc("yaihub_gateway_waiting_requests", "在等限流确认名额的请求数", nil, nil)
+	descQueued    = prometheus.NewDesc("yaihub_gateway_queued_requests", "副本都满了、在网关里排队的请求数", []string{labelService}, nil)
 	descConnected = prometheus.NewDesc("yaihub_gateway_connected", "是否连着控制面", nil, nil)
 	descCert      = prometheus.NewDesc("yaihub_gateway_certificate_expiry_timestamp_seconds", "对外证书什么时候到期，没有用证书时没有这一项", nil, nil)
 	descBuilt     = prometheus.NewDesc("yaihub_gateway_snapshot_timestamp_seconds", "现在的配置对应控制面什么时候的状态。配置没变时它也会前移，停住不动就是收不到新配置了", nil, nil)
@@ -109,7 +110,7 @@ var (
 
 // Describe 实现 prometheus.Collector。
 func (l *link) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descInflight, descReplicas, descEjected, descSessions, descWaiting, descConnected, descCert, descBuilt} {
+	for _, d := range []*prometheus.Desc{descInflight, descReplicas, descEjected, descSessions, descWaiting, descQueued, descConnected, descCert, descBuilt} {
 		ch <- d
 	}
 }
@@ -129,6 +130,9 @@ func (l *link) Collect(ch chan<- prometheus.Metric) {
 		gauge(descSessions, float64(n), name)
 	}
 	gauge(descWaiting, float64(l.proxy.limits.waiting.Load()))
+	for name, n := range l.proxy.bal.waiting(l.proxy.cfg.Load().ordered) {
+		gauge(descQueued, float64(n), name)
+	}
 	up := 0.0
 	if l.connected() {
 		up = 1

@@ -3085,6 +3085,7 @@ type RequestRecord struct {
 	EndUser         string                 `protobuf:"bytes,19,opt,name=end_user,json=endUser,proto3" json:"end_user,omitempty"`                          // 最终用户，密钥打开了统计才有；空表示请求里没有写
 	ByEndUser       bool                   `protobuf:"varint,20,opt,name=by_end_user,json=byEndUser,proto3" json:"by_end_user,omitempty"`                 // 密钥打开了最终用户统计
 	Cost            int64                  `protobuf:"varint,21,opt,name=cost,proto3" json:"cost,omitempty"`                                              // 按当时的单价算出的成本，货币的十亿分之一；服务没填单价时是 0
+	Rejected        bool                   `protobuf:"varint,22,opt,name=rejected,proto3" json:"rejected,omitempty"`                                      // 平台忙不过来，没有交给副本；和出错分开算
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -3266,6 +3267,13 @@ func (x *RequestRecord) GetCost() int64 {
 	return 0
 }
 
+func (x *RequestRecord) GetRejected() bool {
+	if x != nil {
+		return x.Rejected
+	}
+	return false
+}
+
 type GatewayStats struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	SnapshotVersion int64                  `protobuf:"varint,1,opt,name=snapshot_version,json=snapshotVersion,proto3" json:"snapshot_version,omitempty"`
@@ -3278,6 +3286,7 @@ type GatewayStats struct {
 	LimitsFull      bool                   `protobuf:"varint,8,opt,name=limits_full,json=limitsFull,proto3" json:"limits_full,omitempty"`                                                                                          // limits 是全部计数，替换之前上报的
 	Backlog         bool                   `protobuf:"varint,9,opt,name=backlog,proto3" json:"backlog,omitempty"`                                                                                                                  // 上次断开期间攒下的用量还没有交完
 	Fallbacks       []*FallbackUse         `protobuf:"bytes,10,rep,name=fallbacks,proto3" json:"fallbacks,omitempty"`                                                                                                              // 正在用备用目标的服务
+	Overloaded      []string               `protobuf:"bytes,11,rep,name=overloaded,proto3" json:"overloaded,omitempty"`                                                                                                            // 最近因为忙不过来拒绝过请求的服务
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -3382,6 +3391,13 @@ func (x *GatewayStats) GetFallbacks() []*FallbackUse {
 	return nil
 }
 
+func (x *GatewayStats) GetOverloaded() []string {
+	if x != nil {
+		return x.Overloaded
+	}
+	return nil
+}
+
 // 一个服务的请求正转给备用目标。
 type FallbackUse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3445,14 +3461,16 @@ func (x *FallbackUse) GetBusy() bool {
 
 // 一个限流对象的计数。请求数和 token 数只在 minute 这一分钟内有效。
 type LimitCount struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Subject       string                 `protobuf:"bytes,1,opt,name=subject,proto3" json:"subject,omitempty"` // key/<标识>、project/<名字>、replica/<标识>
-	Minute        int64                  `protobuf:"varint,2,opt,name=minute,proto3" json:"minute,omitempty"`  // Unix 分钟
-	Requests      int64                  `protobuf:"varint,3,opt,name=requests,proto3" json:"requests,omitempty"`
-	Tokens        int64                  `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	Sessions      int64                  `protobuf:"varint,5,opt,name=sessions,proto3" json:"sessions,omitempty"`
-	Inflight      int64                  `protobuf:"varint,6,opt,name=inflight,proto3" json:"inflight,omitempty"`
-	Images        int64                  `protobuf:"varint,7,opt,name=images,proto3" json:"images,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// key/<标识>、project/<名字>、replica/<标识>；过载保护用的都只有 inflight：busy/<副本> 是正在处理的，
+	// queue/<服务> 是正在排队的，waiting/<部署> 有人在排队时是 1
+	Subject       string `protobuf:"bytes,1,opt,name=subject,proto3" json:"subject,omitempty"`
+	Minute        int64  `protobuf:"varint,2,opt,name=minute,proto3" json:"minute,omitempty"` // Unix 分钟
+	Requests      int64  `protobuf:"varint,3,opt,name=requests,proto3" json:"requests,omitempty"`
+	Tokens        int64  `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	Sessions      int64  `protobuf:"varint,5,opt,name=sessions,proto3" json:"sessions,omitempty"`
+	Inflight      int64  `protobuf:"varint,6,opt,name=inflight,proto3" json:"inflight,omitempty"`
+	Images        int64  `protobuf:"varint,7,opt,name=images,proto3" json:"images,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4634,8 +4652,10 @@ type GwService struct {
 	CreatedUnix      int64                  `protobuf:"varint,5,opt,name=created_unix,json=createdUnix,proto3" json:"created_unix,omitempty"`
 	Routing          string                 `protobuf:"bytes,6,opt,name=routing,proto3" json:"routing,omitempty"` // 空或 least_inflight、least_load
 	Project          string                 `protobuf:"bytes,7,opt,name=project,proto3" json:"project,omitempty"`
-	Price            *GwPrice               `protobuf:"bytes,8,opt,name=price,proto3" json:"price,omitempty"`       // 没填单价时为空
-	Fallback         []*GwTarget            `protobuf:"bytes,9,rep,name=fallback,proto3" json:"fallback,omitempty"` // 备用目标：targets 都用不了时依次试，weight 不用
+	Price            *GwPrice               `protobuf:"bytes,8,opt,name=price,proto3" json:"price,omitempty"`                                             // 没填单价时为空
+	Fallback         []*GwTarget            `protobuf:"bytes,9,rep,name=fallback,proto3" json:"fallback,omitempty"`                                       // 备用目标：targets 都用不了时依次试，weight 不用
+	MaxQueue         *int32                 `protobuf:"varint,10,opt,name=max_queue,json=maxQueue,proto3,oneof" json:"max_queue,omitempty"`               // 最多几个在排队，没有时和部署能同时处理的总数一样
+	QueueTimeoutMs   int64                  `protobuf:"varint,11,opt,name=queue_timeout_ms,json=queueTimeoutMs,proto3" json:"queue_timeout_ms,omitempty"` // 最多排多久，0 表示 10 秒
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -4731,6 +4751,20 @@ func (x *GwService) GetFallback() []*GwTarget {
 		return x.Fallback
 	}
 	return nil
+}
+
+func (x *GwService) GetMaxQueue() int32 {
+	if x != nil && x.MaxQueue != nil {
+		return *x.MaxQueue
+	}
+	return 0
+}
+
+func (x *GwService) GetQueueTimeoutMs() int64 {
+	if x != nil {
+		return x.QueueTimeoutMs
+	}
+	return 0
 }
 
 // 单价：前三项按每百万 token，图片按张。
@@ -4865,6 +4899,7 @@ func (x *GwTarget) GetAdapter() string {
 type GwDeployment struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	MaxInflight   int32                  `protobuf:"varint,2,opt,name=max_inflight,json=maxInflight,proto3" json:"max_inflight,omitempty"` // 每个副本同时处理几个请求，0 表示不限
 	Replicas      []*GwReplica           `protobuf:"bytes,3,rep,name=replicas,proto3" json:"replicas,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4905,6 +4940,13 @@ func (x *GwDeployment) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *GwDeployment) GetMaxInflight() int32 {
+	if x != nil {
+		return x.MaxInflight
+	}
+	return 0
 }
 
 func (x *GwDeployment) GetReplicas() []*GwReplica {
@@ -5216,6 +5258,7 @@ type GwKey struct {
 	Quota            *GwQuota               `protobuf:"bytes,12,opt,name=quota,proto3" json:"quota,omitempty"`
 	Person           string                 `protobuf:"bytes,13,opt,name=person,proto3" json:"person,omitempty"` // 个人密钥的主人
 	EndUsers         EndUsers               `protobuf:"varint,14,opt,name=end_users,json=endUsers,proto3,enum=yaihub.v1.EndUsers" json:"end_users,omitempty"`
+	Priority         int32                  `protobuf:"varint,15,opt,name=priority,proto3" json:"priority,omitempty"`                                        // 排队时先处理谁：1 高，0 普通，-1 低
 	Benchmark        bool                   `protobuf:"varint,20,opt,name=benchmark,proto3" json:"benchmark,omitempty"`                                      // 压测用的临时密钥：不计入用量、流量形状和限流，请求记录的 key_id 是 benchmark
 	BenchmarkReplica string                 `protobuf:"bytes,21,opt,name=benchmark_replica,json=benchmarkReplica,proto3" json:"benchmark_replica,omitempty"` // 只发给这个副本（它在快照里的状态是 benchmark）；空表示压整个服务
 	unknownFields    protoimpl.UnknownFields
@@ -5348,6 +5391,13 @@ func (x *GwKey) GetEndUsers() EndUsers {
 		return x.EndUsers
 	}
 	return EndUsers_END_USERS_UNSPECIFIED
+}
+
+func (x *GwKey) GetPriority() int32 {
+	if x != nil {
+		return x.Priority
+	}
+	return 0
 }
 
 func (x *GwKey) GetBenchmark() bool {
@@ -5649,7 +5699,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x06minute\x18\x01 \x01(\x03R\x06minute\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x16\n" +
 	"\x06failed\x18\x03 \x01(\x03R\x06failed\x12\x12\n" +
-	"\x04slow\x18\x04 \x01(\x03R\x04slow\"\xe3\x04\n" +
+	"\x04slow\x18\x04 \x01(\x03R\x04slow\"\xff\x04\n" +
 	"\rRequestRecord\x12\x17\n" +
 	"\aunix_ms\x18\x01 \x01(\x03R\x06unixMs\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x18\n" +
@@ -5676,7 +5726,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x10reasoning_tokens\x18\x12 \x01(\x03R\x0freasoningTokens\x12\x19\n" +
 	"\bend_user\x18\x13 \x01(\tR\aendUser\x12\x1e\n" +
 	"\vby_end_user\x18\x14 \x01(\bR\tbyEndUser\x12\x12\n" +
-	"\x04cost\x18\x15 \x01(\x03R\x04cost\"\xaf\x05\n" +
+	"\x04cost\x18\x15 \x01(\x03R\x04cost\x12\x1a\n" +
+	"\brejected\x18\x16 \x01(\bR\brejected\"\xcf\x05\n" +
 	"\fGatewayStats\x12)\n" +
 	"\x10snapshot_version\x18\x01 \x01(\x03R\x0fsnapshotVersion\x12A\n" +
 	"\binflight\x18\x02 \x03(\v2%.yaihub.v1.GatewayStats.InflightEntryR\binflight\x12\x18\n" +
@@ -5690,7 +5741,10 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"limitsFull\x12\x18\n" +
 	"\abacklog\x18\t \x01(\bR\abacklog\x124\n" +
 	"\tfallbacks\x18\n" +
-	" \x03(\v2\x16.yaihub.v1.FallbackUseR\tfallbacks\x1a;\n" +
+	" \x03(\v2\x16.yaihub.v1.FallbackUseR\tfallbacks\x12\x1e\n" +
+	"\n" +
+	"overloaded\x18\v \x03(\tR\n" +
+	"overloaded\x1a;\n" +
 	"\rInflightEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\x1a;\n" +
@@ -5803,7 +5857,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\aGwVoice\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
-	"\bservices\x18\x03 \x03(\tR\bservices\"\xd4\x02\n" +
+	"\bservices\x18\x03 \x03(\tR\bservices\"\xae\x03\n" +
 	"\tGwService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12-\n" +
 	"\atargets\x18\x02 \x03(\v2\x13.yaihub.v1.GwTargetR\atargets\x12$\n" +
@@ -5813,7 +5867,12 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\arouting\x18\x06 \x01(\tR\arouting\x12\x18\n" +
 	"\aproject\x18\a \x01(\tR\aproject\x12(\n" +
 	"\x05price\x18\b \x01(\v2\x12.yaihub.v1.GwPriceR\x05price\x12/\n" +
-	"\bfallback\x18\t \x03(\v2\x13.yaihub.v1.GwTargetR\bfallback\"p\n" +
+	"\bfallback\x18\t \x03(\v2\x13.yaihub.v1.GwTargetR\bfallback\x12 \n" +
+	"\tmax_queue\x18\n" +
+	" \x01(\x05H\x00R\bmaxQueue\x88\x01\x01\x12(\n" +
+	"\x10queue_timeout_ms\x18\v \x01(\x03R\x0equeueTimeoutMsB\f\n" +
+	"\n" +
+	"_max_queue\"p\n" +
 	"\aGwPrice\x12\x14\n" +
 	"\x05input\x18\x01 \x01(\x01R\x05input\x12!\n" +
 	"\fcached_input\x18\x02 \x01(\x01R\vcachedInput\x12\x16\n" +
@@ -5824,9 +5883,10 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"deployment\x18\x01 \x01(\tR\n" +
 	"deployment\x12\x16\n" +
 	"\x06weight\x18\x02 \x01(\x05R\x06weight\x12\x18\n" +
-	"\aadapter\x18\x03 \x01(\tR\aadapter\"T\n" +
+	"\aadapter\x18\x03 \x01(\tR\aadapter\"w\n" +
 	"\fGwDeployment\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
+	"\fmax_inflight\x18\x02 \x01(\x05R\vmaxInflight\x120\n" +
 	"\breplicas\x18\x03 \x03(\v2\x14.yaihub.v1.GwReplicaR\breplicas\"\xa9\x04\n" +
 	"\tGwReplica\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
@@ -5864,7 +5924,7 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"audioField\x12#\n" +
 	"\rconsent_field\x18\x05 \x01(\tR\fconsentField\x12\x1d\n" +
 	"\n" +
-	"text_field\x18\x06 \x01(\tR\ttextField\"\xd7\x03\n" +
+	"text_field\x18\x06 \x01(\tR\ttextField\"\xf3\x03\n" +
 	"\x05GwKey\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12\x1a\n" +
@@ -5880,7 +5940,8 @@ const file_yaihub_v1_yaihub_proto_rawDesc = "" +
 	"\x06paused\x18\v \x01(\tR\x06paused\x12(\n" +
 	"\x05quota\x18\f \x01(\v2\x12.yaihub.v1.GwQuotaR\x05quota\x12\x16\n" +
 	"\x06person\x18\r \x01(\tR\x06person\x120\n" +
-	"\tend_users\x18\x0e \x01(\x0e2\x13.yaihub.v1.EndUsersR\bendUsers\x12\x1c\n" +
+	"\tend_users\x18\x0e \x01(\x0e2\x13.yaihub.v1.EndUsersR\bendUsers\x12\x1a\n" +
+	"\bpriority\x18\x0f \x01(\x05R\bpriority\x12\x1c\n" +
 	"\tbenchmark\x18\x14 \x01(\bR\tbenchmark\x12+\n" +
 	"\x11benchmark_replica\x18\x15 \x01(\tR\x10benchmarkReplica*N\n" +
 	"\bEndUsers\x12\x19\n" +
@@ -6101,6 +6162,7 @@ func file_yaihub_v1_yaihub_proto_init() {
 		(*GatewayUpdate_Status)(nil),
 		(*GatewayUpdate_Quotas)(nil),
 	}
+	file_yaihub_v1_yaihub_proto_msgTypes[51].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

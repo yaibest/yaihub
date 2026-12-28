@@ -148,7 +148,7 @@ export function createState(now = Date.now()): MockState {
     name, project: ['asr', 'tts'].includes(kind ?? '') ? 'speech' : 'default', version: 5, replicas, ready, revision: 1, state, color, kind, spec: s, services: [name], coldStartSeconds: 184, createdAt: at(86400 * (30 - color * 3)), updatedAt: at(3600 * color), ...extra,
   })
   const deployments: Deployment[] = [
-    dep(1, 'qwen4-35b-a3b', 'chat', 'running', 2, 2, spec('Qwen/Qwen4-35B-A3B', 'sglang', 'v1.0.1', 2, ['--context-length=65536']), { services: ['qwen4', 'chat-default'], revision: 3, headroom: 12, priority: 10, nearLimit: true, nearLimitReason: '排队请求持续大于 0 已超过 1 分钟；KV 缓存使用率 93%。' }),
+    dep(1, 'qwen4-35b-a3b', 'chat', 'running', 2, 2, spec('Qwen/Qwen4-35B-A3B', 'sglang', 'v1.0.1', 2, ['--context-length=65536']), { services: ['qwen4', 'chat-default'], revision: 3, headroom: 12, priority: 10, maxInflight: 48, nearLimit: true, nearLimitReason: '排队请求持续大于 0 已超过 1 分钟；KV 缓存使用率 93%。' }),
     dep(2, 'glm-5.3-flash', 'chat', 'partial', 2, 1, spec('zai-org/GLM-5.3-Flash', 'vllm', 'v0.35.0', 4, ['--max-model-len=131072', '--enable-prefix-caching']), { revision: 2, fallbackFor: ['chat-default'] }),
     dep(3, 'qwen3.8-27b', 'chat', 'updating', 2, 2, { ...spec('Qwen/Qwen3.8-27B', 'vllm', 'v0.35.0', 1, ['--max-model-len=32768']), adapters: [{ name: 'finance', model: { source: 'huggingface', id: 'corp/qwen3.8-finance-lora' } }] }, { revision: 4, services: ['chat-default'], rollout: { from: 3, to: 4, updated: 1, total: 2 } }),
     dep(4, 'qwen3-asr-1.7b', 'asr', 'running', 2, 2, spec('Qwen/Qwen3-ASR-1.7B', 'vllm', 'v0.35.0', 1), { services: ['asr'], headroom: 64, warmStandby: 1, warmReady: 1 }),
@@ -285,7 +285,7 @@ export function createState(now = Date.now()): MockState {
     nodes, deployments, replicas, revisions, models, engines, versions,
     services: [
       service('qwen4', 'chat', [{ deployment: 'qwen4-35b-a3b', weight: 100 }], 412, 'available', 2, true, { input: 2, cachedInput: 0.5, output: 8 }),
-      service('chat-default', 'chat', [{ deployment: 'qwen4-35b-a3b', weight: 90 }, { deployment: 'qwen3.8-27b', weight: 10 }], 1260, 'available', 4, undefined, undefined, [{ deployment: 'glm-5.3-flash' }]),
+      { ...service('chat-default', 'chat', [{ deployment: 'qwen4-35b-a3b', weight: 90 }, { deployment: 'qwen3.8-27b', weight: 10 }], 1260, 'available', 4, undefined, undefined, [{ deployment: 'glm-5.3-flash' }]), overloadedSince: at(330) },
       service('glm-5.3-flash', 'chat', [{ deployment: 'glm-5.3-flash', weight: 100 }], 88, 'partial', 1),
       service('asr', 'asr', [{ deployment: 'qwen3-asr-1.7b', weight: 100 }], 96),
       service('tts', 'tts', [{ deployment: 'qwen3-tts-1.7b', weight: 100 }], 41, 'available', 1),
@@ -295,7 +295,7 @@ export function createState(now = Date.now()): MockState {
     ],
     keys: [
       { id: 'k1', name: '客服系统', project: 'default', prefix: 'yk_7e2b', version: 1, rpm: 6000, tpm: 2_000_000, maxSessions: 100, services: ['qwen4', 'asr', 'tts'], owner: 'zhang', maxInflight: 64, endUsers: 'plain', quota: { period: 'day', tokens: 50_000_000 }, quotaUsed: { tokens: 21_800_000, requests: 18432, images: 0, resetsAt: tomorrow }, createdAt: at(86400 * 30), lastUsedAt: at(3), requestsToday: 18432 },
-      { id: 'k2', name: '知识库', project: 'default', prefix: 'yk_c41d', version: 1, services: [], owner: 'admin', maxInflight: 0, createdAt: at(86400 * 25), lastUsedAt: at(40), requestsToday: 9210, expiresAt: new Date(now + 86400_000 * 90).toISOString() },
+      { id: 'k2', name: '知识库', project: 'default', prefix: 'yk_c41d', version: 1, services: [], owner: 'admin', maxInflight: 0, priority: 'low', createdAt: at(86400 * 25), lastUsedAt: at(40), requestsToday: 9210, expiresAt: new Date(now + 86400_000 * 90).toISOString() },
       { id: 'k3', name: '旧版脚本', project: 'default', prefix: 'yk_09af', version: 1, services: ['embed'], owner: 'wang', maxInflight: 4, createdAt: at(86400 * 60), lastUsedAt: at(86400 * 9), requestsToday: 0, expiresAt: at(86400 * 2) },
       { id: 'k5', name: '林的笔记本', project: 'default', person: 'lin', owner: 'lin', prefix: 'yk_31fa', version: 1, services: [], createdAt: at(86400 * 85), lastUsedAt: at(600), requestsToday: 42, quota: { period: 'day', requests: 200 }, quotaUsed: { tokens: 81_000, requests: 42, images: 0, resetsAt: tomorrow }, expiresAt: at(-86400 * 4.5) },
       { id: 'k6', name: '会议转写', project: 'speech', person: 'wang', owner: 'wang', prefix: 'yk_88d2', version: 1, services: ['asr'], createdAt: at(86400 * 40), lastUsedAt: at(86400 * 15), requestsToday: 0, expiresAt: at(-86400 * 50), paused: 'wang 的账号已停用。请找管理员' },
@@ -366,6 +366,7 @@ export function createState(now = Date.now()): MockState {
         { key: 'k2', keyName: '知识库', project: 'default', service: 'chat-default', endpoint: '/v1/chat/completions', gateway: 'gw-2', deployment: 'glm-5.3-flash', replica: 1, replicaId: 'r9', attempts: 2, status: 502, code: 'replica_unreachable', stage: 'connect', stages: { auth: 0.02, limit: 0.1, read: 2, route: 0.1, pick: 0.02, connect: 6012 }, stream: true, latencyMs: 6014 },
         { key: 'k2', keyName: '知识库', project: 'default', model: 'gpt-4o', endpoint: '/v1/chat/completions', gateway: 'gw-1', status: 404, code: 'model_not_found', stage: 'route', stages: { auth: 0.02, limit: 0.1, read: 1.2, route: 0.1 }, latencyMs: 1.5 },
         { key: 'playground/lin', keyName: '控制台体验', user: 'lin', project: 'default', service: 'qwen4', endpoint: '/v1/chat/completions', gateway: 'gw-1', status: 429, code: 'rate_limit_exceeded', stage: 'limit', stages: { auth: 0.02, read: 0.4, route: 0.1, limit: 0.1 }, latencyMs: 0.7 },
+        { key: 'k2', keyName: '知识库', project: 'default', service: 'chat-default', endpoint: '/v1/chat/completions', gateway: 'gw-2', status: 503, code: 'overloaded', stage: 'queue', stages: { auth: 0.02, limit: 0.1, read: 2, route: 0.1, pick: 0.05, queue: 10_000 }, stream: true, latencyMs: 10_002 },
         { endpoint: '/v1/models', gateway: 'gw-1', status: 401, code: 'invalid_api_key', stage: 'auth', stages: { auth: 0.05 }, latencyMs: 0.1 },
       ]
       return { ...(rows[i % rows.length] as (typeof rows)[number]), time: at(20 + i * 900), id: i === 0 ? 'order-7' : `req-${(i * 7919 + 100_000).toString(36)}k2x9q4m7w3v8` }

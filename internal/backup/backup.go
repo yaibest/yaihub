@@ -35,7 +35,7 @@ var Tables = []string{"cluster", "users", "projects", "project_members", "member
 	"voices", "voice_trash", "voice_usage", "node_upgrades", "benchmarks", "capacity_profiles", "presets", "tunings"}
 
 // Skipped 是不备份的表：都是临时数据，或能重新取到的，丢了不影响使用。
-var Skipped = []string{"sessions", "deliveries", "login_flows", "usage_batches", "traffic_shapes", "request_logs", "request_omitted", "end_user_days", "end_user_counts", "service_fallbacks", "metric_minutes", "controllers", "upstream_recipes", "upstream_state", "goose_db_version"}
+var Skipped = []string{"sessions", "deliveries", "login_flows", "usage_batches", "traffic_shapes", "request_logs", "request_omitted", "end_user_days", "end_user_counts", "service_fallbacks", "service_overloads", "metric_minutes", "controllers", "upstream_recipes", "upstream_state", "goose_db_version"}
 
 // Meta 描述备份文件。
 type Meta struct {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { UsageGroup, UsageRow } from '../api/types.ts'
 
-const COLUMNS = ['requests', 'inputTokens', 'cachedTokens', 'outputTokens', 'reasoningTokens', 'images', 'cost', 'errors'] as const
+const COLUMNS = ['requests', 'inputTokens', 'cachedTokens', 'outputTokens', 'reasoningTokens', 'images', 'cost', 'errors', 'rejected'] as const
 export type UsageSum = Record<(typeof COLUMNS)[number], number>
 
 /** 用的是哪个密钥；体验页的请求没有密钥，写上是谁。 */

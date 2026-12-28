@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { api } from '../api/client.ts'
 import { useServices } from '../api/hooks.ts'
 import { useQuery } from '../api/query.ts'
-import type { ApiKey, EndUsers } from '../api/types.ts'
+import type { ApiKey, EndUsers, KeyPriority } from '../api/types.ts'
 import { useNow } from '../lib/clock.ts'
 import { dateTime, num } from '../lib/format.ts'
 import { useUser } from '../lib/permissions.ts'
@@ -24,8 +24,10 @@ export const keyLimits = (k: Pick<ApiKey, 'rpm' | 'tpm' | 'ipm' | 'maxInflight' 
 /** 限额一列：每分钟的上限，和一天或一个月的额度用了多少。 */
 export function KeyLimits({ of: k }: { of: ApiKey }) {
   const text = keyLimits(k)
-  return <>{(text !== '不限' || !k.quotaUsed) && <div>{text}</div>}<QuotaUse quota={k.quota} used={k.quotaUsed} label={`密钥 ${k.name} `} /></>
+  return <>{(text !== '不限' || !k.quotaUsed) && <div>{text}</div>}{k.priority && k.priority !== 'normal' && <div>请求优先级{PRIORITY[k.priority]}</div>}<QuotaUse quota={k.quota} used={k.quotaUsed} label={`密钥 ${k.name} `} /></>
 }
+
+export const PRIORITY: Record<KeyPriority, string> = { high: '高', normal: '普通', low: '低' }
 
 export function KeyStatus({ of: k, now }: { of: ApiKey; now: number }) {
   if (k.revoked) return <Status info={{ ...DISABLED, text: '已吊销' }} />
@@ -103,6 +105,8 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
   const [day, setDay] = useState(toDay(current?.expiresAt))
   const [limits, setLimits] = useState({ rpm: String(current?.rpm ?? 0), tpm: String(current?.tpm ?? 0), ipm: String(current?.ipm ?? 0), maxInflight: String(current?.maxInflight ?? 0), maxSessions: String(current?.maxSessions ?? 0) })
   const [quota, setQuota] = useState(() => toQuotaForm(current?.quota))
+  const levels = (Object.keys(PRIORITY) as KeyPriority[]).filter((v) => v !== 'high' || user.role === 'admin' || current?.priority === 'high')
+  const [priority, setPriority] = useState<KeyPriority>(current?.priority ?? 'normal')
   const [endUsers, setEndUsers] = useState<EndUsers>(current?.endUsers ?? 'off')
   const fallback = useDefaultProject('key.write')
   const [picked, setProject] = useState(current?.project)
@@ -131,6 +135,7 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
       maxSessions: count(limits.maxSessions),
       quota: fromQuotaForm(quota),
       endUsers,
+      priority,
     }
     if (current) {
       await api('put', '/api-keys/{id}', { path: { id: current.id }, body })
@@ -163,6 +168,9 @@ export function KeyDialog({ current, onClose }: { current?: ApiKey; onClose: () 
         {limit('在途请求数', 'maxInflight')}
         {limit('实时会话数', 'maxSessions')}
       </div>
+      <Field label="请求优先级" className="mt" hint={`副本都满了、请求要排队时，按 8 : 4 : 1 处理。批量任务用低，在线业务用普通。${levels.includes('high') ? '' : '“高”要管理员来设。'}`}>
+        <Select value={priority} onChange={(e) => setPriority(e.target.value as KeyPriority)}>{levels.map((v) => <option key={v} value={v}>{PRIORITY[v]}</option>)}</Select>
+      </Field>
       <h3 className="subhead">额度（一天或一个月一共能用多少，0 为不限）</h3>
       <QuotaFields form={quota} onChange={setQuota} />
       <Check checked={some} onChange={setSome}>只允许访问指定的服务</Check>

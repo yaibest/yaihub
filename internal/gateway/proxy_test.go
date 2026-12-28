@@ -375,7 +375,7 @@ func TestWeights(t *testing.T) {
 	mk := func(name, state string) *pb.GwDeployment {
 		return &pb.GwDeployment{Name: name, Replicas: []*pb.GwReplica{{Id: name, Endpoints: []string{"x:1"}, State: state, Paths: []string{"/p"}}}}
 	}
-	b.update([]*pb.GwDeployment{mk("a", "ready"), mk("b", "ready"), mk("c", "ready"), mk("d", "draining")})
+	b.update([]*pb.GwDeployment{mk("a", "ready"), mk("b", "ready"), mk("c", "ready"), mk("d", "draining")}, fleet{all: 1})
 	got := map[string]int{}
 	for range 10000 {
 		l, err := b.pick(choice{targets: []target{{"a", 90, ""}, {"b", 10, ""}, {"c", 0, ""}, {"d", 500, ""}, {"没有", 9, ""}}, path: "/p"})

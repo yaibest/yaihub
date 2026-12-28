@@ -2957,6 +2957,8 @@ export interface components {
             priority?: number | null;
             /** @description 温备副本数，默认 0；已加载好但不接请求，有副本不可用时立即顶上 */
             warmStandby?: number | null;
+            /** @description 每个副本同时处理几个请求，超过的在网关排队；默认 0，不限。改它不产生新修订，不重启副本 */
+            maxInflight?: number | null;
             /** @description 确认引擎无法限制显存时仍然共享一张卡 */
             confirmShared?: boolean;
         };
@@ -2999,6 +3001,8 @@ export interface components {
             allowDowntime?: boolean;
             priority?: number;
             warmStandby?: number;
+            /** @description 每个副本同时处理几个请求，0 表示不限 */
+            maxInflight?: number;
             /** @description 已就绪的温备副本数 */
             warmReady?: number;
             /** Format: date-time */
@@ -3212,6 +3216,10 @@ export interface components {
             price?: components["schemas"]["ServicePrice"];
             /** @description 备用目标，targets 都用不了时按顺序试 */
             fallback?: components["schemas"]["ServiceFallback"][];
+            /** @description 最多几个请求在排队，0 表示不排队；不写时和它的部署能同时处理的总数一样多。部署设了 maxInflight 才会排队 */
+            maxQueue?: number | null;
+            /** @description 最多排多久，默认 10s */
+            queueTimeout?: string;
         };
         ServiceInput: {
             /** @description 所属项目 */
@@ -3247,12 +3255,22 @@ export interface components {
             sessions?: number;
             /** @description 正在用备用目标时才有 */
             usingFallback?: components["schemas"]["UsingFallback"];
+            /**
+             * Format: date-time
+             * @description 从什么时候开始因为忙不过来拒绝请求；现在没有拒绝时不返回
+             */
+            overloadedSince?: string | null;
         };
         /**
          * @description 要不要按最终用户统计：不统计（默认）、原样记下、只记哈希
          * @enum {string}
          */
         EndUsers: "off" | "plain" | "hash";
+        /**
+         * @description 请求优先级：排队时按 8 比 4 比 1 出队。高只有管理员能设，默认普通
+         * @enum {string}
+         */
+        KeyPriority: "high" | "normal" | "low";
         /**
          * @description 密钥、服务、项目、使用人、处理请求的部署、最终用户
          * @enum {string}
@@ -3290,6 +3308,7 @@ export interface components {
             maxSessions?: number;
             quota?: components["schemas"]["Quota"];
             endUsers?: components["schemas"]["EndUsers"];
+            priority?: components["schemas"]["KeyPriority"];
         };
         ApiKey: {
             /** @description 所属项目 */
@@ -3317,6 +3336,7 @@ export interface components {
             maxSessions?: number;
             quota?: components["schemas"]["Quota"];
             endUsers?: components["schemas"]["EndUsers"];
+            priority?: components["schemas"]["KeyPriority"];
             /** @description 设了额度才有 */
             quotaUsed?: components["schemas"]["QuotaUsed"];
             revoked?: boolean;
@@ -3708,8 +3728,16 @@ export interface components {
              * @description 按请求当时的单价算出的成本；服务没填单价时没有
              */
             cost?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 出错的请求数，不含被拒绝的
+             */
             errors: number;
+            /**
+             * Format: int64
+             * @description 因为忙不过来被拒绝的请求数
+             */
+            rejected?: number;
             /** Format: double */
             ttftP50?: number;
             /** Format: double */
@@ -3720,10 +3748,10 @@ export interface components {
             latencyP95?: number;
         };
         /**
-         * @description 核对密钥、等限流的名额、收请求、找服务、选副本、连副本、等引擎返回第一段内容、引擎陆续返回
+         * @description 核对密钥、等限流的名额、收请求、找服务、选副本、排队等副本空出来、连副本、等引擎返回第一段内容、引擎陆续返回
          * @enum {string}
          */
-        RequestStage: "auth" | "limit" | "read" | "route" | "pick" | "connect" | "wait" | "generate";
+        RequestStage: "auth" | "limit" | "read" | "route" | "pick" | "queue" | "connect" | "wait" | "generate";
         /** @description 一个失败的或慢的请求 */
         RequestLog: {
             /**
@@ -4186,6 +4214,17 @@ export interface components {
             advice?: components["schemas"]["ScaleAdvice"];
             /** @description load 和 capacity 两条线 */
             series: components["schemas"]["MetricSeries"][];
+            /** @description 每个副本同时处理几个请求的建议值；没有容量档案时不返回 */
+            maxInflight?: components["schemas"]["InflightAdvice"];
+        };
+        /** @description 由容量档案给出的 maxInflight */
+        InflightAdvice: {
+            /** @description 建议值，就是档案里的安全并发；0 表示给不出，原因见 message */
+            value: number;
+            benchmarkId: string;
+            /** Format: date-time */
+            measuredAt: string;
+            message?: string;
         };
         RecipeArgs: {
             engine: string;

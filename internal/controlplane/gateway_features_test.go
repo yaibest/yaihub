@@ -122,12 +122,15 @@ func (c *cluster) key(in api.ApiKeyInput) string {
 	return k.Key
 }
 
+// callers 供很多调用方同时发请求：连接留着重复用，免得把本机的端口用光。
+var callers = &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1000}}
+
 // ask 发一个对话请求，返回状态码和用掉的 token 数。
 func ask(gw, key, model string) (int, int64) {
 	req, _ := http.NewRequest("POST", "http://"+gw+"/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
-	r, err := http.DefaultClient.Do(req)
+	r, err := callers.Do(req)
 	if err != nil {
 		return 0, 0
 	}

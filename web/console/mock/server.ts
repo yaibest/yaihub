@@ -160,6 +160,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
     ...state.deployments.filter((d) => d.state === 'waiting').map((d): Attention => ({ level: 'warn', object: `deployment/${d.name}`, title: '等待资源', message: d.message ?? '' , since: d.updatedAt })),
     ...state.deployments.filter((d) => d.nearLimit).map((d): Attention => ({ level: 'warn', object: `deployment/${d.name}`, title: '接近上限', message: d.nearLimitReason ?? '' })),
     ...state.services.flatMap((s): Attention[] => (s.usingFallback ? [{ level: s.usingFallback.busy ? 'warn' : 'serious', object: `service/${s.name}`, title: '正在用备用目标', message: `分流的部署都用不了，请求转给了 ${s.usingFallback.target}`, since: s.usingFallback.since }] : [])),
+    ...state.services.flatMap((s): Attention[] => (s.overloadedSince ? [{ level: 'warn', object: `service/${s.name}`, title: '忙不过来，在拒绝请求', message: '副本都在处理上限那么多的请求，排队的也满了，或等得太久。可以增加副本；常常这样时，也可以给它设备用目标', since: s.overloadedSince }] : [])),
   ]
 
   const metrics = (minutes: number, kind: 'deployment' | 'node', names: string[]): MetricSeries[] => {
@@ -197,7 +198,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
           const cachedTokens = outputTokens && Math.round(inputTokens * 0.62)
           const images = service === 'image' ? requests * 2 : 0
           const cost = price ? ((inputTokens - cachedTokens) * (price.input ?? 0) + cachedTokens * (price.cachedInput ?? price.input ?? 0) + outputTokens * (price.output ?? 0)) / 1e6 + images * (price.image ?? 0) : 0
-          rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, target, requests, inputTokens, outputTokens, cachedTokens, reasoningTokens: service === 'qwen4' ? Math.round(outputTokens * 0.4) : 0, images, cost, errors: Math.round(requests * 0.002), ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400, ...more })
+          rows.push({ project, time: new Date(t).toISOString(), key, keyName, user, service, target, requests, inputTokens, outputTokens, cachedTokens, reasoningTokens: service === 'qwen4' ? Math.round(outputTokens * 0.4) : 0, images, cost, errors: Math.round(requests * 0.002), rejected: service === 'chat-default' ? Math.round(requests * 0.004) : 0, ttftP50: 170, ttftP95: 312, latencyP50: 2100, latencyP95: 6400, ...more })
         }
         if (!people) add(all)
         else if (own?.endUsers && own.endUsers !== 'off') {
@@ -221,7 +222,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
       const id = JSON.stringify([total || time, names])
       const old = out.get(id)
       if (!old) out.set(id, { time: total ? (raw[0]?.time ?? time) : time, ...names, ...(by.includes('key') && { keyName, user }), ...numbers })
-      else for (const c of ['requests', 'inputTokens', 'outputTokens', 'cachedTokens', 'reasoningTokens', 'images', 'cost', 'errors'] as const) old[c] = (old[c] ?? 0) + (row[c] ?? 0)
+      else for (const c of ['requests', 'inputTokens', 'outputTokens', 'cachedTokens', 'reasoningTokens', 'images', 'cost', 'errors', 'rejected'] as const) old[c] = (old[c] ?? 0) + (row[c] ?? 0)
     }
     const rows = [...out.values()]
     return total ? rows.sort((a, b) => b.inputTokens + b.outputTokens - a.inputTokens - a.outputTokens || b.requests - a.requests) : rows
@@ -239,6 +240,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
     const replicas = Math.ceil(goal / (perReplica * 0.8))
     return {
       unit, load, peakLoad: 55_000, perReplica, capacity: perReplica * d.ready, readyReplicas: d.ready, headroom: d.headroom, daysToLimit: 11, profile,
+      maxInflight: b.capacity.lowerBound ? { value: 0, benchmarkId: b.id, measuredAt: b.createdAt, message: `那次压测没有压到上限，只知道不低于 ${b.capacity.concurrency}。请把最大并发调大，再压一次` } : { value: Math.floor(b.capacity.concurrency ?? 0), benchmarkId: b.id, measuredAt: b.createdAt },
       profiles: [profile, { ...profile, id: 'p-old', benchmarkId: 'b1', expired: true, expiredReason: '启动参数变了' }],
       series: [...series, { name: 'capacity', points: wave(perReplica * d.ready, 0, 1440) }],
       advice: { target: goal, replicas, current: d.replicas, message: `达到 ${goal} token/秒需要 ${replicas} 个副本，现在有 ${d.replicas} 个。`, placements: replicas > d.replicas ? [{ node: 'gpu-03', devices: [1, 2] }] : [] },
@@ -593,7 +595,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
           if (state.deployments.some((d) => d.name === input.name)) throw new Fail(409, 'conflict', `部署 ${input.name} 已存在，请换一个名字。`)
           if (input.spec.resources?.memoryBudget && input.spec.engine !== 'vllm' && !input.confirmShared) throw new Fail(409, 'confirm_required', `引擎版本 ${input.spec.engine} ${input.spec.engineVersion} 无法限制显存，和其他副本共享一张卡有风险。`)
           const plan = preview(input)
-          const d: Deployment = { project: input.project ?? 'default', priority: input.priority ?? 0, warmStandby: input.warmStandby ?? 0, name: input.name, version: 1, replicas: input.replicas ?? 1, ready: 0, revision: 1, state: plan.waiting ? 'waiting' : 'starting', message: plan.waiting, color: state.deployments.length + 1, kind: 'chat', spec: input.spec, services: [], createdAt: new Date().toISOString() }
+          const d: Deployment = { project: input.project ?? 'default', priority: input.priority ?? 0, warmStandby: input.warmStandby ?? 0, maxInflight: input.maxInflight ?? 0, name: input.name, version: 1, replicas: input.replicas ?? 1, ready: 0, revision: 1, state: plan.waiting ? 'waiting' : 'starting', message: plan.waiting, color: state.deployments.length + 1, kind: 'chat', spec: input.spec, services: [], createdAt: new Date().toISOString() }
           state.deployments.push(d)
           state.revisions[d.name] = [{ number: 1, spec: d.spec, image: d.spec.image ?? 'vllm@sha256:0000', createdAt: d.createdAt ?? '', createdBy: user.name }]
           plan.placements.forEach((p, i) => state.replicas.push({ id: `${d.name}-r${i + 1}`, deployment: d.name, index: i + 1, revision: 1, state: 'starting', members: [{ rank: 0, node: p.node, devices: [], deviceIndexes: p.devices, phase: 'prepare_model', progress: 0.18 }] }))
@@ -636,6 +638,7 @@ export function createMock(options: { delay?: number } = {}): Mock {
           const input = await body<DeploymentInput>()
           sameVersion(d.version, input.version)
           d.replicas = input.replicas ?? d.replicas
+          d.maxInflight = input.maxInflight ?? d.maxInflight
           if (JSON.stringify(d.spec) !== JSON.stringify(input.spec)) revise(d, input.spec, user.name, input.allowDowntime)
           d.version++
         }

@@ -120,6 +120,18 @@ printf '%s' "$HF_TOKEN" | ./yaihub secret set hf-token --type token
 ./yaihub service split qwen4 qwen4-35b=90 qwen4-35b-next=10
 ```
 
+## 忙的时候不拖慢所有人
+
+默认来多少请求都转给引擎，太多时每个人都变慢。给每个副本定一个上限，超过的在网关排队，排不下的马上返回 503，调用方过几秒再试：
+
+```bash
+./yaihub deploy limit qwen4-35b        # 看建议值。压测过才有
+./yaihub deploy limit qwen4-35b 48     # 每个副本同时处理 48 个，不重启副本
+```
+
+- 批量任务单独建一把密钥，请求优先级选“低”，忙的时候让在线业务先走。
+- 排多少、排多久，在服务的“调整分流 → 排队和超时”里改。规则见 [过载保护](../design/18-traffic.md#1-过载保护)。
+
 ## 本地模型
 
 模型文件已经在节点上时，不复制，直接用。目录不是每台节点都有的话，用标签限定：

@@ -86,6 +86,9 @@ type limiter struct {
 
 	waiting atomic.Int32 // 正在等名额的请求数
 
+	// relaxed 在别的网关的计数变了以后调用，不持锁。可能有副本空出了位置。
+	relaxed func()
+
 	mu       sync.Mutex
 	counters map[string]*counter
 	online   bool  // 本次连接收到过其他网关的计数
@@ -94,11 +97,12 @@ type limiter struct {
 	seq      int64 // 最近一次上报
 	acked    int64 // 最近一次得到确认的上报
 	sent     []*pb.LimitCount
+	sentAt   time.Time
 	changed  chan struct{} // 收到新的计数时关闭
 }
 
 func newLimiter() *limiter {
-	return &limiter{now: time.Now, kick: make(chan struct{}, 1), counters: map[string]*counter{}, full: true, changed: make(chan struct{})}
+	return &limiter{now: time.Now, relaxed: func() {}, kick: make(chan struct{}, 1), counters: map[string]*counter{}, full: true, changed: make(chan struct{})}
 }
 
 func (l *limiter) get(subject string, minute int64) *counter {
@@ -178,22 +182,25 @@ type ticket struct {
 	once   sync.Once
 }
 
+// part 是一个上限现在能用的部分。
+func (f fleet) part(limit int64, shared bool) int64 {
+	parts := int64(1)
+	if shared {
+		parts = f.all - f.away
+	}
+	if limit <= 0 || parts == f.all {
+		return limit
+	}
+	return max(1, limit*parts/f.all)
+}
+
 // share 换算成这次判断能用的上限。连不上控制面时只用“上限 ÷ 网关数”；
 // 连着的时候，替断开的网关留着它们那一份。
 func (f fleet) share(qs []quota, shared bool) []quota {
-	parts := int64(1)
-	switch {
-	case shared && f.away == 0:
+	if shared && f.away == 0 {
 		return qs
-	case shared:
-		parts = f.all - f.away
 	}
-	of := func(limit int64) int64 {
-		if limit <= 0 {
-			return limit
-		}
-		return max(1, limit*parts/f.all)
-	}
+	of := func(limit int64) int64 { return f.part(limit, shared) }
 	out := slices.Clone(qs)
 	for i := range out {
 		q := &out[i]
@@ -276,8 +283,11 @@ func tight(qs []quota, take counts, n int64) bool {
 // confirm 等控制面收到这次占用，再看总数有没有超。每个网关都先占用再看，所以不会一起超限。
 // 等不到时返回假，退回后按本地份额重新判断。
 func (l *limiter) confirm(ctx context.Context, qs []quota, take counts) bool {
-	need, end := l.seq+1, time.Now().Add(shareWait)
-	l.hurry()
+	need, end := l.seq, time.Now().Add(shareWait)
+	if l.full || slices.ContainsFunc(qs, func(q quota) bool { return l.get(q.subject, l.now().Unix()/60).dirty }) {
+		need++ // 还没报上去
+		l.hurry()
+	}
 	for l.acked < need {
 		if !l.online || ctx.Err() != nil || !time.Now().Before(end) {
 			return false
@@ -436,7 +446,7 @@ func (l *limiter) report(s *pb.GatewayStats) bool {
 	}
 	l.seq++
 	s.LimitsSeq, s.LimitsFull, l.full = l.seq, l.full, false
-	l.sent = s.Limits
+	l.sent, l.sentAt = s.Limits, time.Now()
 	if l.sent == nil {
 		l.sent = []*pb.LimitCount{}
 	}
@@ -445,6 +455,7 @@ func (l *limiter) report(s *pb.GatewayStats) bool {
 
 // receive 收下其他网关的计数。
 func (l *limiter) receive(m *pb.LimitShare) {
+	defer l.relaxed()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	minute := l.now().Unix() / 60
@@ -471,6 +482,7 @@ func (l *limiter) receive(m *pb.LimitShare) {
 
 // disconnected 退回本地份额，重连后重新上报全部计数。
 func (l *limiter) disconnected() {
+	defer l.relaxed()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.online, l.full, l.sent = false, true, nil
