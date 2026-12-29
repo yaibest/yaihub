@@ -24,7 +24,17 @@ jobs:
         with: { package_json_file: web/console/package.json }
       - uses: astral-sh/setup-uv@v7
       - run: uvx --from huggingface_hub hf download Qwen/Qwen3-0.6B --local-dir "$RUNNER_TEMP/model"
-      - run: make images real MODEL_DIR="$RUNNER_TEMP/model"
+      - run: lscpu | grep "Model name" && make images real MODEL_DIR="$RUNNER_TEMP/model"
+      - if: failure()
+        run: free -m; sudo dmesg | tail -40 # 引擎自己退出时，看是不是内存不够或指令不支持
+  services: # 真的 OpenLDAP、AD 域控、Keycloak、Loki 等
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - run: mkdir -p web/console/dist && touch web/console/dist/.gitkeep
+      - run: make services
   vulnerabilities:
     runs-on: ubuntu-latest
     steps:

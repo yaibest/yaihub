@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 version: "2"
 run:
-  build-tags: [e2e, integration, online] # 平时不编译的测试也检查
+  build-tags: [e2e, integration, online, services] # 平时不编译的测试也检查
 linters:
   default: standard
   enable: [bodyclose, gosec, noctx, nolintlint, revive, rowserrcheck, sqlclosecheck, unconvert]

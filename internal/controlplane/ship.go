@@ -328,6 +328,7 @@ func shipSyslog(ctx context.Context, address string, tc *tls.Config, rows []ship
 			if _, err := conn.Write([]byte(cut(l, 60000))); err != nil {
 				return err
 			}
+			time.Sleep(2 * time.Millisecond) // UDP 没有应答，一口气发完会撑满对方的缓冲区，丢了也不知道
 			continue
 		}
 		b.WriteString(strconv.Itoa(len(l)) + " " + l)

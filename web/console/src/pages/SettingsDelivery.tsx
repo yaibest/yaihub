@@ -207,7 +207,7 @@ function SinkEditor({ current, taken, onSave, onClose }: EditorProps<LogSink>) {
       <Field label="名字"><Input disabled={!allowed} value={s.name} placeholder="公司日志平台" onChange={(e) => set({ name: e.target.value })} /></Field>
       <Field label="类型"><Select disabled={!allowed} value={s.type} onChange={(e) => set({ type: e.target.value as LogSinkType, tenant: undefined, headerSecret: undefined })}>{(Object.keys(SINKS) as LogSinkType[]).map((t) => <option key={t} value={t}>{SINKS[t][0]}</option>)}</Select></Field>
       <Field label="地址"><Input disabled={!allowed} value={s.address} placeholder={SINKS[s.type][1]} onChange={(e) => set({ address: e.target.value.trim() })} /></Field>
-      {/^(http|tcp|udp):/.test(s.address) && <Note status={WARN}>这个地址没有加密，同一网络里的人能看到日志内容。</Note>}
+      {/^(http|tcp|udp):/.test(s.address) && <Note status={WARN}>这个地址没有加密，同一网络里的人能看到日志内容。{s.address.startsWith('udp:') && 'UDP 也没有应答，对方忙的时候会丢，平台不知道。'}</Note>}
       {s.type !== 'syslog' && <SecretSelect label="Authorization 头的凭据" disabled={!allowed} value={s.headerSecret ?? ''} type={['token', 'opaque']} secrets={secrets} onChange={(headerSecret) => set({ headerSecret })} />}
       {s.type === 'loki' && <Field label="租户（可选）"><Input disabled={!allowed} value={s.tenant ?? ''} onChange={(e) => set({ tenant: e.target.value })} /></Field>}
       <FieldGroup label="外送的内容">

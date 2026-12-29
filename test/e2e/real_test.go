@@ -150,11 +150,16 @@ targets: [{ deployment: %[1]s, weight: 100, adapter: loud }]
 		}
 		return int64(sum) >= generated && int64(sum) <= generated+100 // 等待就绪时还试过几个请求
 	})
+	ttft := 0.0 // 只看最近一分钟，机器慢时另一个副本可能那么久没有接到请求
 	for _, x := range stats {
-		if x.TtftP95 <= 0 || x.KvUsage == nil || x.Running == nil || x.Waiting == nil || x.MemoryBytes < 500<<20 {
+		ttft = max(ttft, x.TtftP95)
+		if x.KvUsage == nil || x.Running == nil || x.Waiting == nil || x.MemoryBytes < 500<<20 {
 			b, _ := json.Marshal(x)
 			t.Errorf("缺少引擎指标：%s", b)
 		}
+	}
+	if ttft <= 0 {
+		t.Error("引擎指标里没有首 token 延迟")
 	}
 	b, _ = json.Marshal(stats)
 	t.Logf("引擎指标：%s", b)

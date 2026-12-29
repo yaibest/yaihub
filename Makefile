@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION
 TEST_DB_PORT ?= 25439
 export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres
 
-.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit monitoring check-launch test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha offline real soak-images soak
+.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit monitoring services check-launch test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha offline real soak-images soak
 
 all: build
 
@@ -76,6 +76,10 @@ images: release-images
 ## 检查 Prometheus 告警规则的语法，再用假数据跑一遍规则的测试
 monitoring:
 	docker run --rm -v "$(CURDIR)/deploy/monitoring:/rules:ro" --workdir /rules --entrypoint sh prom/prometheus:v3.17.0 -c 'promtool check rules alerts.yaml && promtool test rules alerts_test.yaml'
+
+## 和真的 OpenLDAP、Samba 的 AD 域控、Keycloak、Loki、OpenTelemetry Collector、syslog-ng、Mailpit 对一遍，一分钟左右；首次要拉约 1 GB 镜像
+services: test-db
+	go test -tags services -count=1 -timeout 10m -run '^TestLive' -v ./internal/controlplane
 
 ## 联网核对新模型有没有启动方式，发版前运行。用真的 Hugging Face 和官方配方网站，一分半钟左右
 check-launch: test-db
