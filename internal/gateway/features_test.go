@@ -738,8 +738,11 @@ func TestMessages(t *testing.T) {
 			t.Fatal(c, b, r)
 		}
 	}
-	if c, b, _ := g.do("POST", "/v1/messages/count_tokens", `{"model":"svc","messages":[]}`); c != 200 || !strings.Contains(b, "input_tokens") {
+	if c, b, _ := g.do("POST", "/v1/messages/count_tokens", `{"model":"svc","messages":[{"role":"user","content":"数一数这句话有几个 token"}]}`); c != 200 || !strings.Contains(b, "input_tokens") {
 		t.Fatal(c, b)
+	}
+	if r := g.last(); r.InputTokens != 0 || r.OutputTokens != 0 {
+		t.Fatal("只数 token 的请求不占 token 额度", r)
 	}
 	var e struct {
 		Type  string

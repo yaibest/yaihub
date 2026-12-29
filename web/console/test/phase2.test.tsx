@@ -122,6 +122,17 @@ describe('设置', () => {
     await click('保存')
     await waitFor(() => expect(writes()[0]?.body).toMatchObject({ logSinks: [{ name: '公司日志', tenant: 'team-a' }], channels: [{ name: '值班群' }, { name: '工单' }], identity: { defaultRole: '' } }))
   })
+  it('日志外送：UDP 说明会丢', async () => {
+    openApp('admin', '#/settings/delivery')
+    const add = (await screen.findAllByRole('button', { name: '添加' })).pop()
+    if (!add) throw new Error('没有“添加”')
+    await userEvent.click(add)
+    await choose(userEvent.setup(), await screen.findByRole('combobox', { name: '类型' }), 'syslog')
+    await fill('地址', 'tcp://syslog.corp:601')
+    expect(screen.getByText(/没有加密/).textContent).not.toMatch(/UDP/)
+    await fill('地址', 'udp://syslog.corp:514')
+    expect(screen.getByText(/没有加密/).textContent).toMatch(/UDP 也没有应答，对方忙的时候会丢/)
+  })
   it('登录方式：保存用户组映射', async () => {
     openApp('admin', '#/users/identity')
     await fill('用户组', 'voice-team')

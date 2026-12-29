@@ -303,7 +303,8 @@ func (a *app) scene() {
 	b, _ := json.MarshalIndent(a.replicas(), "", " ")
 	a.t.Logf("副本：\n%s", b)
 	for _, n := range []string{"node1", "node2"} {
-		out, _ := trySh(n, "docker ps -a --format '{{.Names}} {{.Status}}'; docker logs --tail 60 yaihub-node")
+		out, _ := trySh(n, "docker ps -a --format '{{.Names}} {{.Status}}'; docker logs --tail 60 yaihub-node; free -m; "+
+			"for c in $(docker ps -aq --filter label=yaihub.deployment="+a.name+"); do docker inspect -f '{{.Name}} 退出码 {{.State.ExitCode}}，内存不够被杀 {{.State.OOMKilled}}' $c; docker logs --tail 80 $c; done 2>&1")
 		a.t.Logf("%s 现场：\n%s", n, out)
 	}
 	for _, c := range []string{"server", "server2"} {

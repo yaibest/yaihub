@@ -460,7 +460,7 @@ func (a *Agent) checkRegistry(ctx context.Context, host string, s *api.EnvSettin
 	}
 	c.Value, c.Unit = float64(time.Since(start).Milliseconds()), "ms"
 	if v := launch.RegistryAuth(host+"/x/y", s.RegistrySecrets, a.secrets()); v != nil {
-		if _, err := a.dk.c.RegistryLogin(ctx, client.RegistryLoginOptions{Username: v.Username, Password: v.Value, ServerAddress: host}); err != nil {
+		if err := a.dk.login(ctx, host, v); err != nil {
 			c.Message, c.Fix = a.redact("可以访问，但凭据无效："+err.Error()), "更新这个镜像仓库的凭据"
 			return c
 		}

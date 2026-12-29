@@ -25,9 +25,12 @@ import (
 	"github.com/yaibest/yaihub/internal/plugin"
 )
 
+var (
+	healthEvery = 10 * time.Second
+	hostEvery   = time.Minute
+)
+
 const (
-	healthEvery  = 10 * time.Second
-	hostEvery    = time.Minute
 	pluginStrike = 3 // 连续超时这么多次，视为加速卡故障
 	skewWarn     = 2 * time.Second
 )
@@ -101,8 +104,8 @@ func (a *Agent) deviceLoop(ctx context.Context) {
 	t := time.NewTicker(healthEvery)
 	defer t.Stop()
 	for {
-		if time.Since(hostAt) >= hostEvery {
-			hostAt = time.Now()
+		if now := time.Now(); due(hostAt, now, hostEvery, healthEvery) {
+			hostAt = now
 			a.scanHost(ctx)
 		}
 		a.scanDevices(ctx)

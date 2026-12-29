@@ -141,7 +141,7 @@ func claude(ctx context.Context, s *stack) error {
 }
 
 func main() {
-	usage := "用法：go run ./test/compat agents|quota|claude|dify|litellm|newapi|serve [监听地址]"
+	usage := "用法：go run ./test/compat agents|quota|claude|dify|dify-app|litellm|newapi|serve [监听地址]"
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -156,7 +156,7 @@ func do(args []string, usage string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	listen := "127.0.0.1:0"
-	if _, ok := fronts[args[0]]; ok && runtime.GOOS == "linux" {
+	if _, ok := fronts[args[0]]; (ok || args[0] == "dify-app") && runtime.GOOS == "linux" {
 		listen = "0.0.0.0:0" // 容器要能连过来；密钥是随机的，测完就停
 	}
 	if args[0] == "serve" && len(args) > 1 {
@@ -174,7 +174,11 @@ func do(args []string, usage string) error {
 		<-ctx.Done()
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	limit := 5 * time.Minute
+	if args[0] == "dify-app" { // 装插件要下载一批 Python 包
+		limit = 20 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	switch args[0] {
 	case "agents":
@@ -183,6 +187,11 @@ func do(args []string, usage string) error {
 		return python(ctx, s, "openai_quota.py")
 	case "dify":
 		return python(ctx, s, "dify_plugin_check.py")
+	case "dify-app":
+		if os.Getenv("DIFY_URL") == "" {
+			return errors.New("用 DIFY_URL 指出一套刚启动、还没有建管理员的 Dify，见 test/compat/README.md")
+		}
+		return python(ctx, s, "dify_app.py", "DIFY_URL="+os.Getenv("DIFY_URL"), "YAIHUB_URL="+s.fromContainer())
 	case "claude":
 		return claude(ctx, s)
 	}

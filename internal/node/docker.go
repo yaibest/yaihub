@@ -33,14 +33,19 @@ import (
 	"github.com/yaibest/yaihub/internal/wire"
 )
 
-const (
+// 变量形式便于测试改短。
+var (
 	dockerQuick = 20 * time.Second
 	dockerSlow  = time.Minute
-	// pullStall：拉取镜像时这么久没有任何进展就放弃。
+	dockerMax   = time.Hour // 构建镜像、运行辅助容器：调用方没有给时限时用这个
+	// pullStall：拉取镜像时这么久没有任何进展就放弃，每隔 pullCheck 看一次。
 	pullStall = 10 * time.Minute
+	pullCheck = 10 * time.Second
+	// digestWait 是本地已有镜像时，等仓库回答的时间。标签很少变，仓库连不上时不值得让部署干等。
+	digestWait = 3 * time.Second
 )
 
-// docker 给每个调用加上超时。
+// docker 给每个调用加上超时。其他地方不直接用 c。
 type docker struct{ c *client.Client }
 
 func newDocker() (*docker, error) {
@@ -53,6 +58,14 @@ func newDocker() (*docker, error) {
 
 func quick(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, dockerQuick)
+}
+
+// bounded 沿用调用方的时限；没有时用 dockerMax。
+func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, dockerMax)
 }
 
 func (d *docker) info(ctx context.Context) (system.Info, error) {
@@ -100,22 +113,55 @@ func (d *docker) start(ctx context.Context, id string) error {
 	return err
 }
 
+// stop 让进程正常退出，过了 grace 秒还没退出就杀掉。容器不存在、已经停止都不算错误。
+func (d *docker) stop(ctx context.Context, id string, grace int) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(grace)*time.Second+dockerSlow)
+	defer cancel()
+	if _, err := d.c.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: &grace}); err != nil && !errdefs.IsNotFound(err) && !errdefs.IsNotModified(err) {
+		return fmt.Errorf("停止容器失败：%w", err)
+	}
+	return nil
+}
+
 // remove 先让进程正常退出，再删除容器。容器不存在不算错误。
 func (d *docker) remove(ctx context.Context, id string, grace int) error {
-	sctx, cancel := context.WithTimeout(ctx, time.Duration(grace)*time.Second+dockerSlow)
-	defer cancel()
 	if grace > 0 {
-		if _, err := d.c.ContainerStop(sctx, id, client.ContainerStopOptions{Timeout: &grace}); err != nil && !errdefs.IsNotFound(err) && !errdefs.IsNotModified(err) {
-			return fmt.Errorf("停止容器失败：%w", err)
+		if err := d.stop(ctx, id, grace); err != nil {
+			return err
 		}
 	}
-	if _, err := d.c.ContainerRemove(sctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
+	ctx, cancel := context.WithTimeout(ctx, dockerSlow)
+	defer cancel()
+	if _, err := d.c.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
 		if errdefs.IsConflict(err) && strings.Contains(err.Error(), "already in progress") {
 			return errors.New("容器正在删除")
 		}
 		return fmt.Errorf("删除容器失败：%w", err)
 	}
 	return nil
+}
+
+// restartPolicy 修改容器的重启策略。
+func (d *docker) restartPolicy(ctx context.Context, id string, p container.RestartPolicy) error {
+	ctx, cancel := quick(ctx)
+	defer cancel()
+	_, err := d.c.ContainerUpdate(ctx, id, client.ContainerUpdateOptions{RestartPolicy: &p})
+	return err
+}
+
+func (d *docker) rename(ctx context.Context, id, name string) error {
+	ctx, cancel := quick(ctx)
+	defer cancel()
+	_, err := d.c.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: name})
+	return err
+}
+
+// login 确认镜像仓库的凭据有效。
+func (d *docker) login(ctx context.Context, host string, v *pb.SecretValue) error {
+	ctx, cancel := context.WithTimeout(ctx, dockerSlow)
+	defer cancel()
+	_, err := d.c.RegistryLogin(ctx, client.RegistryLoginOptions{Username: v.Username, Password: v.Value, ServerAddress: host})
+	return err
 }
 
 // logLine 是一行容器日志。
@@ -125,13 +171,20 @@ type logLine struct {
 	stderr bool
 }
 
-// logs 逐行读取日志，直到结束或 fn 返回假。
+// logs 逐行读取日志，直到结束或 fn 返回假。Docker 多久没有开始回答就放弃；开始之后一直读，由调用方结束。
 func (d *docker) logs(ctx context.Context, id, tail string, follow bool, fn func(logLine) bool) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	silent := time.AfterFunc(dockerQuick, func() { cancel(fmt.Errorf("docker 在 %s 内没有回答", dockerQuick)) })
+	defer silent.Stop()
 	r, err := d.c.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Follow: follow, Tail: tail, Timestamps: true})
 	if err != nil {
-		return err
+		return errors.Join(context.Cause(ctx), err)
 	}
 	defer func() { _ = r.Close() }()
+	if !silent.Stop() {
+		return context.Cause(ctx)
+	}
 	stopped := false
 	emit := func(stderr bool) *lineWriter {
 		return &lineWriter{fn: func(s string) error {
@@ -241,7 +294,7 @@ func (d *docker) pull(ctx context.Context, ref string, auth *pb.SecretValue, pro
 	defer cancel(nil)
 	p := newPullTrack()
 	go func() {
-		t := time.NewTicker(10 * time.Second)
+		t := time.NewTicker(pullCheck)
 		defer t.Stop()
 		for {
 			select {
@@ -354,9 +407,6 @@ func (p *pullTrack) stalled(now time.Time) bool {
 	return now.Sub(p.moved) >= pullStall
 }
 
-// digestWait 是本地已有镜像时，等仓库回答的时间。标签很少变，仓库连不上时不值得让部署干等。
-const digestWait = 3 * time.Second
-
 // digest 查询镜像在仓库里的摘要；查不到时退回本地镜像记录的摘要。
 func (d *docker) digest(ctx context.Context, ref string, auth *pb.SecretValue) (string, error) {
 	local, err := d.localDigest(ctx, ref)
@@ -408,6 +458,8 @@ func (d *docker) build(ctx context.Context, x *launch.Derived, line func(string)
 	_ = t.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o600, Size: int64(len(x.Dockerfile))})
 	_, _ = t.Write([]byte(x.Dockerfile))
 	_ = t.Close()
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	r, err := d.c.ImageBuild(ctx, &buf, client.ImageBuildOptions{Tags: []string{x.Ref}, Remove: true, ForceRemove: true, Labels: map[string]string{wire.LabelOwned: "true", wire.LabelKind: "derived"}})
 	if err != nil {
 		return nil, err
@@ -482,6 +534,8 @@ func (d *docker) runOnce(ctx context.Context, o client.ContainerCreateOptions, l
 		o.Config.Labels = map[string]string{}
 	}
 	o.Config.Labels[wire.LabelOwned], o.Config.Labels[wire.LabelKind] = "true", "check"
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	id, err := d.create(ctx, o)
 	if err != nil {
 		return nil, -1, err

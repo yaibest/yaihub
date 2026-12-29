@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X github.com/yaibest/yaihub/internal/version.Version=$(VERSION
 TEST_DB_PORT ?= 25439
 export YAIHUB_TEST_DB ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/postgres
 
-.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit monitoring check-launch test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha offline soak-images soak
+.PHONY: all build tools generate check-generate recipes-snapshot console lint license test unit monitoring services check-launch test-db test-db-stop bin-linux images release-images dev dev-down e2e faults ha offline real soak-images soak
 
 all: build
 
@@ -77,6 +77,10 @@ images: release-images
 monitoring:
 	docker run --rm -v "$(CURDIR)/deploy/monitoring:/rules:ro" --workdir /rules --entrypoint sh prom/prometheus:v3.17.0 -c 'promtool check rules alerts.yaml && promtool test rules alerts_test.yaml'
 
+## 和真的 OpenLDAP、Samba 的 AD 域控、Keycloak、Loki、OpenTelemetry Collector、syslog-ng、Mailpit 对一遍，一分钟左右；首次要拉约 1 GB 镜像
+services: test-db
+	go test -tags services -count=1 -timeout 10m -run '^TestLive' -v ./internal/controlplane
+
 ## 联网核对新模型有没有启动方式，发版前运行。用真的 Hugging Face 和官方配方网站，一分半钟左右
 check-launch: test-db
 	go test -tags online -count=1 -run TestLaunchCoverage -v ./internal/controlplane
@@ -92,6 +96,10 @@ e2e:
 	go test -tags e2e -count=1 -timeout 20m -run 'TestE2E|TestGroup|TestShared|TestStaged' -v ./test/e2e
 faults:
 	go test -tags e2e -count=1 -timeout 40m -run 'TestFault' -v ./test/e2e
+## 真的 vLLM（CPU 版），不用显卡：对话、Responses、Messages、工具调用、LoRA 和用量（先 make images）。
+## MODEL_DIR 是下载好的 Qwen/Qwen3-0.6B；要装好 uv，Docker 至少留 12 GB 内存
+real:
+	YAIHUB_E2E_MODEL="$(MODEL_DIR)" go test -tags e2e -count=1 -timeout 30m -run 'TestReal$$' -v ./test/e2e
 ## 控制面高可用：两个控制面加数据库主备，演练切换
 ha:
 	YAIHUB_E2E_HA=1 go test -tags e2e -count=1 -timeout 20m -run 'TestHA' -v ./test/e2e

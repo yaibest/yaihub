@@ -29,11 +29,11 @@
 
 | 编号 | 任务 | 依赖 | 完成标准 | 设计 | 状态 |
 |---|---|---|---|---|---|
-| 2-B1 | OIDC 和 LDAP 登录 | G1b | 用标准的 OIDC 授权码加 PKCE 登录；LDAP 用绑定校验；用户组映射到角色和项目；本地管理员始终可以登录 | [07](../design/07-api.md) | 完成。OIDC（授权码、PKCE、state、nonce、一次性代码）：`TestOidcLogin`、命令行 `TestSSOLogin`；LDAP 绑定、空密码、过滤器转义、StartTLS：`TestLdapLogin`；用户组映射：`TestMapGroups` 和前两个测试；目录停掉时本地管理员仍能登录：`TestLdapLogin`；控制台：`phase2.test.tsx`。都是进程内的假身份系统，没有接过真实的 |
+| 2-B1 | OIDC 和 LDAP 登录 | G1b | 用标准的 OIDC 授权码加 PKCE 登录；LDAP 用绑定校验；用户组映射到角色和项目；本地管理员始终可以登录 | [07](../design/07-api.md) | 完成。OIDC（授权码、PKCE、state、nonce、一次性代码）：`TestOidcLogin`、命令行 `TestSSOLogin`；LDAP 绑定、空密码、过滤器转义、StartTLS：`TestLdapLogin`；用户组映射：`TestMapGroups` 和前两个测试；目录停掉时本地管理员仍能登录：`TestLdapLogin`；控制台：`phase2.test.tsx`。真的 OpenLDAP、AD 域控（Samba）和 Keycloak：`make services` |
 | 2-B2 | 项目与卡数配额 | G1b | 部署、服务、API 密钥、凭据属于项目；成员只能看到自己项目的对象；超过卡数配额的副本等待，并说明原因 | [12](../design/12-design-review.md#三第-2-阶段补的) | 完成。归属、隔离、移动：`TestProjectScope`、`TestEventStreamScope`；配额和等待原因：`TestQuotaWaits`、`TestQuotaRollingUpdate`、`TestQuotaSharedCard`、`TestQuotaLetsReplacementThrough`、`TestQuotaAndPoolsInCluster`；升级后归入 `default`：`TestMigrateFromPhase1` |
 | 2-B3 | 资源池 | G1b | 节点属于一个资源池；项目可以限定使用哪些资源池；配置多一层“资源池”；池可以有自己的网关 | [13](../design/13-node-agent.md#4-环境配置) | 完成。节点归属和项目限定：`TestPoolLimitsNodes`、`TestQuotaAndPoolsInCluster`；配置多一层并显示来源：`TestQuotaAndPoolsInCluster`；池自己的网关：`TestPoolGateway`（真实网关代码，进程内运行） |
 | 2-B4 | 限流 | B2 | 按每分钟请求数、每分钟 token 数、会话数限流，可以设在密钥和项目上；两个网关实例共享计数，误差不超过 10%；控制面停掉时按本地份额继续限流 | [05](../design/05-gateway.md#限流) | 完成。两个网关实测：每分钟 200 个请求放行 200–205，4,000 token 用掉 4,128–4,224；小上限 10 和会话上限 4 都不超；断开控制面后各放行一半（`TestSharedLimits`、`TestLimits*`）。未验证：token 上限在很高并发、很长输出时的误差 |
-| 2-B5 | 告警推送与日志外送 | G1b | 事件可以推到企业微信、钉钉、飞书、邮件；事件和审计日志可以外送到 Loki、OTLP、syslog；失败会重试 | [02](../design/02-architecture.md#可观测) | 部分完成。消息格式：`TestRobotMessages`、`TestComposeIsBounded`；邮件：`TestSendMail`；失败重试：`TestChannelsDeliverAndRetry`；Loki、OTLP、syslog 断开后续传：`TestLogSinks`、`TestSyslogTLSAndFailure`。对方都是测试里的假服务；没有往真实的企业微信、钉钉、飞书群和 Loki 发过 |
+| 2-B5 | 告警推送与日志外送 | G1b | 事件可以推到企业微信、钉钉、飞书、邮件；事件和审计日志可以外送到 Loki、OTLP、syslog；失败会重试 | [02](../design/02-architecture.md#可观测) | 部分完成。消息格式：`TestRobotMessages`、`TestComposeIsBounded`；邮件：`TestSendMail`；失败重试：`TestChannelsDeliverAndRetry`；Loki、OTLP、syslog 断开后续传：`TestLogSinks`、`TestSyslogTLSAndFailure`。真的 Loki、OpenTelemetry Collector、syslog-ng 和邮件服务器：`make services`。只差真的企业微信、钉钉、飞书群，见 [待确认](pending-decisions.md) 第 22 项 |
 
 ### C 语音
 
@@ -65,10 +65,10 @@
 
 | 编号 | 任务 | 依赖 | 完成标准 | 设计 | 状态 |
 |---|---|---|---|---|---|
-| 2-F1 | Responses 与 Messages 接口 | G1b | 两个接口经网关可用，统计用量；带 `previous_response_id` 的请求回到原来的副本 | [05](../design/05-gateway.md#识别服务名)、[07](../design/07-api.md) | 部分完成。`TestResponsesSticky`、`TestMessages`、`TestCacheUsageAndSchemaUsage`，兼容测试。用的是假引擎；真实引擎的 Responses 历史没有测过 |
+| 2-F1 | Responses 与 Messages 接口 | G1b | 两个接口经网关可用，统计用量；带 `previous_response_id` 的请求回到原来的副本 | [05](../design/05-gateway.md#识别服务名)、[07](../design/07-api.md) | 完成 |
 | 2-F2 | 模型配方 | G1b | 按模型推荐工具调用和推理解析参数，只预填、不拦截；配方是 `catalog/` 里的数据 | [12](../design/12-design-review.md#三第-2-阶段补的) | 完成 |
-| 2-F3 | LoRA | G1b | 一个部署加载多个适配器，每个适配器可以作为服务的目标 | [12](../design/12-design-review.md#三第-2-阶段补的) | 部分完成。`TestLoRA`、`TestAdapters`：每个适配器可单独作为目标。用的是假引擎；没有在真实引擎上加载过适配器 |
-| 2-F4 | 兼容测试 | F1 | OpenAI Agents SDK、Claude Code、Dify 各有一个可重复执行的测试 | [12](../design/12-design-review.md#三第-2-阶段补的) | 部分完成。`test/compat`：Agents SDK 0.29.0 和 Claude Code 2.1.355 通过；Dify 只测了官方插件 0.0.93 的模型代码，没有跑整套 Dify |
+| 2-F3 | LoRA | G1b | 一个部署加载多个适配器，每个适配器可以作为服务的目标 | [12](../design/12-design-review.md#三第-2-阶段补的) | 完成 |
+| 2-F4 | 兼容测试 | F1 | OpenAI Agents SDK、Claude Code、Dify 各有一个可重复执行的测试 | [12](../design/12-design-review.md#三第-2-阶段补的) | 完成 |
 
 ### G 其他
 

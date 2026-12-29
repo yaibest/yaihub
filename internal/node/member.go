@@ -12,9 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/containerd/errdefs"
-	"github.com/moby/moby/client"
-
 	api "github.com/yaibest/yaihub/internal/apiv1"
 	"github.com/yaibest/yaihub/internal/catalog"
 	"github.com/yaibest/yaihub/internal/pb"
@@ -304,12 +301,9 @@ func failedPhase(d *api.Diagnosis) api.Phase {
 // fail 进入最终失败。容器停掉但保留，方便查看日志；控制面收到后会把它从清单里去掉。
 func (m *member) fail(d *api.Diagnosis, container string, noRetry bool) {
 	if container != "" {
-		grace := stopGrace
-		c, cancel := context.WithTimeout(context.Background(), time.Duration(grace)*time.Second+dockerSlow)
-		if _, err := m.a.dk.c.ContainerStop(c, container, client.ContainerStopOptions{Timeout: &grace}); err != nil && !errdefs.IsNotFound(err) && !errdefs.IsNotModified(err) {
+		if err := m.a.dk.stop(context.Background(), container, stopGrace); err != nil {
 			slog.Error("停止失败的容器时出错", "err", err)
 		}
-		cancel()
 	}
 	if err := m.a.st.updateMember(m.key, func(s *memberState) {
 		s.Failed, s.NoRetry, s.Ready, s.Diagnosis, s.Message = true, noRetry, false, d, d.Title

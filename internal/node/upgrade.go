@@ -265,14 +265,14 @@ func (a *Agent) finishUpgrade(ctx context.Context, from string) {
 	if old, err := a.dk.inspect(ctx, from); err == nil {
 		name, policy = strings.TrimPrefix(old.Name, "/"), old.HostConfig.RestartPolicy
 	}
-	if _, err := a.dk.c.ContainerUpdate(ctx, a.self, client.ContainerUpdateOptions{RestartPolicy: &policy}); err != nil {
+	if err := a.dk.restartPolicy(ctx, a.self, policy); err != nil {
 		slog.Error("设置重启策略失败", "err", err)
 	}
 	a.setUpgrade(upgradeState{From: from, Step: stepDone, Image: a.image})
 	if err := a.dk.remove(ctx, from, 0); err != nil {
 		slog.Error("删除旧的节点代理容器失败", "err", err)
 	} else if name != "" {
-		if _, err := a.dk.c.ContainerRename(ctx, a.self, client.ContainerRenameOptions{NewName: name}); err != nil {
+		if err := a.dk.rename(ctx, a.self, name); err != nil {
 			slog.Error("改名失败", "err", err)
 		}
 	}

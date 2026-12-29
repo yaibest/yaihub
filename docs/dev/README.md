@@ -36,6 +36,8 @@ make images && make dev
 | `go test -tags integration -timeout 30m -parallel 4 ./internal/node` | 真实的节点代理，在 dind 里 |
 | `make e2e` | 整套系统，从 YAML 到推理请求 |
 | `make faults` | 故障注入 |
+| `make services` | 登录、告警邮件和日志外送接上真的服务：OpenLDAP、Samba 的 AD 域控、Keycloak、Loki、OpenTelemetry Collector、syslog-ng、Mailpit |
+| `make real MODEL_DIR=<Qwen3-0.6B 的目录>` | 引擎换成 CPU 版的真 vLLM：用官方 SDK 测三种接口、工具调用、LoRA，核对用量。不用显卡 |
 | `make offline` | 没有外网的机器里，用离线安装包装好、部署、调用、卸载 |
 | 每晚的真机测试 | 见 [每晚的真机测试](nightly.md) |
 | `make soak` | 72 小时长稳，见 [长稳测试](soak.md) |

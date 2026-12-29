@@ -299,6 +299,9 @@ func (x *exchange) checkQuota(want amounts) *apiError {
 // settle 补上引擎没有给的 token 数。调用方中途断开时引擎来不及给，记成 0 的话，
 // 每次都在最后一块之前断开就能一直白用。按请求长度和已经返回的块数估算。
 func (x *exchange) settle(status int, tk tokens, pl *payload) tokens {
+	if x.r.URL.Path == pathCounting { // 只数一下，引擎没有处理也没有生成
+		return tokens{}
+	}
 	closed := status == statusClientClosed
 	if !x.sent || x.r.Method != http.MethodPost || x.images > 0 || (!closed && (status < 200 || status >= 300)) {
 		return tk

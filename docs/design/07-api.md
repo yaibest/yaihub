@@ -20,7 +20,7 @@
 | `WS /v1/realtime` | 实时语音 |
 | `POST /v1/realtime/client_secrets` | 用 API 密钥换短期令牌，给浏览器用 |
 | `POST /v1/responses` | Responses 接口；接续对话的规则见 [05](05-gateway.md#识别服务名) |
-| `POST /v1/messages` | Anthropic Messages 接口，另有 `/v1/messages/count_tokens` |
+| `POST /v1/messages` | Anthropic Messages 接口，另有 `/v1/messages/count_tokens`，它只算一个请求，不算 token |
 | 其他路径 | 只有引擎版本在 `endpoints` 里声明过才透传；引擎的管理接口一律不透传 |
 
 ```bash
