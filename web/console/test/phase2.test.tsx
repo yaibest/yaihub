@@ -124,8 +124,9 @@ describe('设置', () => {
   })
   it('日志外送：UDP 说明会丢', async () => {
     openApp('admin', '#/settings/delivery')
-    const add = await screen.findAllByRole('button', { name: '添加' })
-    await userEvent.click(add[add.length - 1])
+    const add = (await screen.findAllByRole('button', { name: '添加' })).pop()
+    if (!add) throw new Error('没有“添加”')
+    await userEvent.click(add)
     await choose(userEvent.setup(), await screen.findByRole('combobox', { name: '类型' }), 'syslog')
     await fill('地址', 'tcp://syslog.corp:601')
     expect(screen.getByText(/没有加密/).textContent).not.toMatch(/UDP/)
