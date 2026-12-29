@@ -51,4 +51,4 @@ docker load -i vllm.tar      # 引擎镜像，每个十几 GB，不在安装包�
 ./yaihub catalog import vllm-recipes.json.gz
 ```
 
-项目发布的目录 `catalog.json`（引擎版本、诊断规则等）也用这条命令导入，要先在“设置 → 平台 → 远程目录”里填签名公钥。
+项目发布的目录 `catalog.json`（引擎版本、诊断规则等）也用这条命令导入，要先在“系统设置 → 平台 → 远程目录”里填签名公钥。
