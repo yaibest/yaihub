@@ -4,18 +4,42 @@ import type { ReactNode } from 'react'
 import { api } from '../api/client.ts'
 import type { Deployment, DeploymentInput, Service } from '../api/types.ts'
 import { copyHref } from '../lib/hub.ts'
-import { kindLabel, num } from '../lib/format.ts'
+import { duration, kindLabel, num } from '../lib/format.ts'
 import { layoutText } from '../lib/layout.ts'
 import { go, href } from '../lib/router.ts'
 import { autoscaleText } from './autoscale.tsx'
-import { MenuItem, Meter, RowMenu, seriesClass } from './basic.tsx'
-import { act, errorText, toast, withShared } from './dialog.tsx'
+import { MenuItem, Meter, Note, RowMenu, seriesClass } from './basic.tsx'
+import { act, confirmDialog, errorText, toast, withShared } from './dialog.tsx'
 import { useProjectScope } from './project.tsx'
-import { DEPLOYMENT_STATUS, NEAR_LIMIT, Status } from './status.tsx'
+import { deploymentStatus, NEAR_LIMIT, Status, WARN } from './status.tsx'
 import { ListTable } from './table.tsx'
 
 /** 余量来自压测得出的容量档案；没有压测过就没有余量，只看引擎信号。 */
 export const headroomText = (d: Pick<Deployment, 'headroom'>): string => (d.headroom === undefined ? '未压测' : d.headroom < 0 ? `超出 ${num(-d.headroom)}%` : `${num(d.headroom)}%`)
+
+/** 停掉了，可以启动。副本数是 0 的也算。 */
+export const isOff = (d: Deployment): boolean => Boolean(d.stopped) || d.replicas === 0
+
+const run = (d: Deployment, action: 'stop' | 'start', done: string) => act(() => api('post', '/deployments/{name}/actions', { path: { name: d.name }, body: { action } }), done)
+
+export async function stopDeployment(d: Deployment): Promise<void> {
+  const used = [...new Set([...(d.services ?? []), ...(d.fallbackFor ?? [])])]
+  const ok = await confirmDialog({
+    title: `停止部署 ${d.name}？`,
+    body: (
+      <>
+        <p>处理完手上的请求就停，腾出加速卡。设置、修订记录和模型缓存都保留，随时可以再启动。</p>
+        <p>再启动要重新加载模型，{d.coldStartSeconds ? `上一次用了 ${duration(d.coldStartSeconds)}` : '大模型可能要几分钟到几十分钟'}。</p>
+        {used.length > 0 && <Note status={WARN}>服务 {used.join('、')} 在用它。停止后，没有别的可用目标的服务会请求失败。</Note>}
+      </>
+    ),
+    confirm: '停止',
+    danger: true,
+  })
+  if (ok) await run(d, 'stop', '正在停止')
+}
+
+export const startDeployment = (d: Deployment) => run(d, 'start', '正在启动')
 
 /** 创建部署；serviceName 不为空时顺带建一个同名服务。成功后打开部署详情。 */
 export async function createDeployment(input: DeploymentInput, serviceName: string, services: readonly Service[], join: readonly string[] = []): Promise<void> {
@@ -48,7 +72,7 @@ export function DeploymentTable({ items, empty }: { items: readonly Deployment[]
               <div className="flex flex-col"><a className="entity" href={href('deployments', d.name)}>{d.name}</a><span className="small muted">{d.spec.model.id}</span></div>
             </div>
           </td>
-          <td><Status info={DEPLOYMENT_STATUS[d.state]} /></td>
+          <td><Status info={deploymentStatus(d)} /></td>
           <td className="digits">{d.ready} / {d.replicas}{d.autoscale && <div className="small muted">{autoscaleText(d.autoscale)}</div>}{d.warmStandby ? <div className="small muted">温备 {d.warmReady ?? 0} / {d.warmStandby}</div> : null}</td>
           <td className="digits">{d.headroom === undefined ? <span className="muted">{headroomText(d)}</span> : (
             <div className="flex w-28 items-center gap-3"><div className="flex-1"><Meter value={d.headroom / 100} label="余量" /></div><span className="w-10 text-right">{headroomText(d)}</span></div>
@@ -61,6 +85,9 @@ export function DeploymentTable({ items, empty }: { items: readonly Deployment[]
           <td>{d.services?.length || d.fallbackFor?.length ? <span className="flex gap-1.5">{d.services?.map((s) => <span className="tag" key={s}>{s}</span>)}{d.fallbackFor?.map((s) => <span className="tag muted" key={`~${s}`}>{s} 的备用</span>)}</span> : <span className="muted">未关联</span>}</td>
           <td className="actions">
             <RowMenu name={d.name}>
+              {isOff(d)
+                ? <MenuItem need="deployment.write" onClick={() => startDeployment(d)}>启动</MenuItem>
+                : <MenuItem need="deployment.write" onClick={() => stopDeployment(d)}>停止</MenuItem>}
               <MenuItem need="deployment.write" to={copyHref(d.name)}>复制</MenuItem>
               <MenuItem need="deployment.write" to={href('deploy-edit', d.name)}>编辑</MenuItem>
             </RowMenu>

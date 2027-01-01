@@ -98,6 +98,7 @@ type Deployment struct {
 	MaxInflight   int     `db:"max_inflight"`
 	// Autoscale 不为空时，Want 由主控制面在上下限之间调整。
 	Autoscale *api.Autoscale `db:"autoscale"`
+	Stopped   bool           `db:"stopped"`
 	CreatedAt time.Time      `db:"created_at"`
 	UpdatedAt time.Time      `db:"updated_at"`
 
@@ -109,6 +110,22 @@ type Deployment struct {
 	per     float64 // 自动扩缩按每个副本处理几个请求算，0 表示不知道
 	perFrom string
 	scaled  bool // 这一轮改了 Want
+
+	saved *scaleSettings // 停着时，启动后要恢复的设置
+}
+
+// scaleSettings 是决定跑几个副本的设置。
+type scaleSettings struct {
+	want, warm int
+	autoscale  *api.Autoscale
+}
+
+// pause 让停着的部署按 0 个副本算，原来的设置收在 saved 里，只给人看。
+func (d *Deployment) pause() {
+	if d.Stopped {
+		d.saved = &scaleSettings{d.Want, d.Warm, d.Autoscale}
+		d.Want, d.Warm, d.Autoscale = 0, 0, nil
+	}
 }
 
 // Revision 是部署配置的不可变快照。

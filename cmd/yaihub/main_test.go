@@ -232,6 +232,12 @@ targets: [{ deployment: demo, weight: 100 }]
 	wait("2 / 4", "pool", "ls")
 	must(t, "", "project", "set", "asr", "--pools", "")
 	wait("全部", "project", "ls")
+	if out := must(t, "", "deploy", "stop", "demo"); !strings.Contains(out, "yaihub deploy start demo") {
+		t.Fatalf("应说明怎么恢复：%s", out)
+	}
+	wait("0/2", "deploy", "ls")
+	must(t, "", "deploy", "start", "demo")
+	wait("2/2", "deploy", "ls")
 	if _, err := cli(t, "", "login", "https://"+addr, "--sso", "--ca-sha256", fp); err == nil || !strings.Contains(err.Error(), "没有启用单点登录") {
 		t.Fatalf("没有启用单点登录时应说明：%v", err)
 	}

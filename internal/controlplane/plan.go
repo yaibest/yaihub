@@ -519,6 +519,10 @@ func (p *Planner) rollout(d *Deployment) {
 			}
 			continue
 		}
+		if d.Stopped {
+			p.drain(r, "部署已停止")
+			continue
+		}
 		// 替代副本和被替代的副本只算一个。
 		if o := p.find(r.Replaces); o != nil && o.active() {
 			continue
@@ -534,6 +538,9 @@ func (p *Planner) rollout(d *Deployment) {
 		if left == 0 {
 			d.gone = true
 		}
+		return
+	}
+	if d.Stopped {
 		return
 	}
 	oldServing := 0

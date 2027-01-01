@@ -14,7 +14,7 @@ import { Ago, DeploymentName, Empty, LinkBtn, Load, Meter, PageHead, Panel, seri
 import { headroomText } from '../ui/deployments.tsx'
 import { Metric, Metrics, TrendMetric } from '../ui/metric.tsx'
 import { ExpiringKeys } from './MyKeys.tsx'
-import { DEPLOYMENT_STATUS, deviceStatus, LEVEL_STATUS, nodeStatus, Status, StatusIcon } from '../ui/status.tsx'
+import { deploymentStatus, deviceStatus, LEVEL_STATUS, nodeStatus, Status, StatusIcon } from '../ui/status.tsx'
 
 const objectName = (object: string) => (object === 'directory' ? 'LDAP 核对' : object.slice(object.indexOf('/') + 1))
 
@@ -129,7 +129,7 @@ function Brief({ items }: { items: readonly Deployment[] }) {
           {items.map((d) => (
             <tr key={d.name} className="click hover:bg-row-hover" onClick={(e) => !(e.target as Element).closest('a') && go(href('deployments', d.name))}>
               <td><DeploymentName name={d.name} color={d.color} /></td>
-              <td><Status info={DEPLOYMENT_STATUS[d.state]} /></td>
+              <td><Status info={deploymentStatus(d)} /></td>
               <td className="digits">{d.ready} / {d.replicas}</td>
               <td className={cn('digits', d.headroom === undefined && 'muted')}>{headroomText(d)}</td>
             </tr>

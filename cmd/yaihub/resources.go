@@ -297,6 +297,18 @@ func init() {
 		})
 		return nil
 	})})
+	for _, x := range [][3]string{
+		{"stop", "停止部署：处理完手上的请求就停，腾出加速卡。设置、修订和模型缓存都保留", "正在停止。要恢复：yaihub deploy start %s\n"},
+		{"start", "启动停掉的部署，恢复原来的副本数或自动扩缩", "正在启动，用 yaihub deploy ls 看进度\n"},
+	} {
+		register(command{"deploy " + x[0], "名称", x[1], remote(1, 1, nil, func(ctx context.Context, s *session, p []string) error {
+			if err := s.call(ctx, "POST", "/deployments/"+esc(p[0])+"/actions", api.DeploymentAction{Action: api.DeploymentActionAction(x[0])}, nil); err != nil {
+				return err
+			}
+			fmt.Print(strings.ReplaceAll(x[2], "%s", p[0]))
+			return nil
+		})})
+	}
 	register(command{"deploy scale", "名称 副本数", "调整副本数", remote(2, 2, nil, func(ctx context.Context, s *session, p []string) error {
 		n, err := strconv.Atoi(p[1])
 		if err != nil {

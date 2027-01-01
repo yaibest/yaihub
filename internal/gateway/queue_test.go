@@ -427,6 +427,12 @@ func TestQueueReplicas(t *testing.T) { // 2-M1
 		t.Error(n, line.body)
 	}
 
+	// 调用方收到回答时，网关可能还没把名额还回去。
+	wait(t, "名额都还了", func() bool {
+		g.p.bal.mu.Lock()
+		defer g.p.bal.mu.Unlock()
+		return g.p.bal.replicas[r1.Id].inflight == 0 && g.p.bal.replicas[r2.Id].inflight == 0
+	})
 	r1.State, r2.State = "ready", "ready"
 	g.p.Apply(g.snap)
 	targets := []target{{deployment: "dep", weight: 1}}
