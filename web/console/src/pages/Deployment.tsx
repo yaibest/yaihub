@@ -19,8 +19,8 @@ import { act, confirmDialog, withDowntime } from '../ui/dialog.tsx'
 import { DiagnosisCard } from '../ui/DiagnosisCard.tsx'
 import { LogView } from '../ui/LogView.tsx'
 import { PhaseSteps, phaseLabel } from '../ui/phases.tsx'
-import { headroomText } from '../ui/deployments.tsx'
-import { DEPLOYMENT_STATUS, NEAR_LIMIT, replicaStatus, Status, WARN } from '../ui/status.tsx'
+import { headroomText, isOff, startDeployment, stopDeployment } from '../ui/deployments.tsx'
+import { DEPLOYMENT_STATUS, deploymentStatus, NEAR_LIMIT, replicaStatus, Status, WARN } from '../ui/status.tsx'
 import { CapacityTab } from './Capacity.tsx'
 import { CacheProgress } from './Models.tsx'
 import { SnippetDialog } from './Services.tsx'
@@ -84,14 +84,14 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
           <>
             <PageHead
               crumb={{ to: href('deployments'), text: '部署' }}
-              title={<><i className={`swatch ${seriesClass(d.color)}`} aria-hidden />{d.name}<Status info={DEPLOYMENT_STATUS[d.state]} />{d.nearLimit && <Status info={NEAR_LIMIT} />}</>}
+              title={<><i className={`swatch ${seriesClass(d.color)}`} aria-hidden />{d.name}<Status info={deploymentStatus(d)} />{d.nearLimit && <Status info={NEAR_LIMIT} />}</>}
               facts={[
                 ['模型', `${d.spec.model.id} · ${sourceLabel(d.spec.model.source)}`],
                 ['类型', kindLabel(d.kind)],
                 ['引擎', `${d.spec.engine} ${d.spec.engineVersion}`],
                 ['每副本', layoutText(d.spec.resources)],
                 ['项目', d.project ? <a key="p" href={href('projects', d.project)}>{d.project}</a> : '—'],
-                ['副本', <Fragment key="r">{d.ready} / {d.replicas} 运行中{d.warmStandby ? `，温备 ${d.warmReady ?? 0} / ${d.warmStandby}` : ''}{d.autoscale && <>{' '}<button type="button" className="link nowrap" onClick={() => setOpen('auto')}>{autoscaleText(d.autoscale)}</button></>}</Fragment>],
+                ['副本', <Fragment key="r">{d.stopped ? `已停止，启动后 ${d.replicas} 个` : `${d.ready} / ${d.replicas} 运行中`}{d.warmStandby ? `，温备 ${d.warmReady ?? 0} / ${d.warmStandby}` : ''}{d.autoscale && <>{' '}<button type="button" className="link nowrap" onClick={() => setOpen('auto')}>{autoscaleText(d.autoscale)}</button></>}</Fragment>],
                 ['余量', <a key="h" href={href('deployments', d.name, 'capacity')}>{headroomText(d)}</a>],
                 ...(d.maxInflight ? [['同时处理', <a key="m" href={href('deployments', d.name, 'capacity')}>每个副本 {num(d.maxInflight)} 个请求</a>] as const] : []),
                 ...(d.priority ? [['优先级', d.priority] as const] : []),
@@ -102,6 +102,7 @@ export function DeploymentPage({ name, tab }: { name: string; tab: string }) {
                 ['冷启动', d.coldStartSeconds ? duration(d.coldStartSeconds) : '还没有实测'],
               ]}
             >
+              {isOff(d) ? <Btn need="deployment.write" kind="primary" onClick={() => startDeployment(d)}>启动</Btn> : <Btn need="deployment.write" onClick={() => stopDeployment(d)}>停止</Btn>}
               <Btn need="deployment.write" onClick={() => setOpen('scale')}>扩缩</Btn>
               <LinkBtn need="deployment.write" icon={Pencil} to={href('deploy-edit', d.name)}>编辑</LinkBtn>
               <LinkBtn need="deployment.write" icon={Copy} to={copyHref(d.name)}>复制</LinkBtn>
@@ -197,7 +198,7 @@ function RolloutCard({ d, replicas }: { d: Deployment; replicas: readonly Replic
 }
 
 function Replicas({ d, items }: { d: Deployment; items: readonly Replica[] }) {
-  if (items.length === 0) return <Panel><Empty>{d.replicas === 0 ? '副本数是 0，部署已停止。' : '还没有副本'}</Empty></Panel>
+  if (items.length === 0) return <Panel><Empty>{isOff(d) ? '部署已停止。点右上角的“启动”恢复。' : '还没有副本'}</Empty></Panel>
   const restart = async (r: Replica) => {
     const ok = await confirmDialog({
       title: `重启副本 #${r.index}？`,

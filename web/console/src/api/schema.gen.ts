@@ -861,7 +861,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 扩缩、回滚、重试、确认中断更新 */
+        /** 停止、启动、扩缩、回滚、重试、确认中断更新 */
         post: operations["deploymentAction"];
         delete?: never;
         options?: never;
@@ -3033,6 +3033,8 @@ export interface components {
             ready: number;
             revision: number;
             state: components["schemas"]["DeploymentState"];
+            /** @description 被停掉了，不运行副本。副本数、温备和自动扩缩是启动后要恢复的设置 */
+            stopped?: boolean;
             message?: string;
             /** @description 按创建顺序分配，从 1 开始，永不重排 */
             color: number;
@@ -3144,7 +3146,7 @@ export interface components {
         };
         DeploymentAction: {
             /** @enum {string} */
-            action: "scale" | "rollback" | "retry" | "allowDowntime";
+            action: "stop" | "start" | "scale" | "rollback" | "retry" | "allowDowntime";
             replicas?: number;
             revision?: number;
             allowDowntime?: boolean;

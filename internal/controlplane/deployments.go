@@ -468,7 +468,7 @@ func (s *Server) DeleteDeployment(w http.ResponseWriter, r *http.Request, name s
 	noContent(w, r, err)
 }
 
-// DeploymentAction 执行扩缩、回滚、重试、确认中断。
+// DeploymentAction 执行停止、启动、扩缩、回滚、重试、确认中断。
 func (s *Server) DeploymentAction(w http.ResponseWriter, r *http.Request, name string) {
 	ctx := r.Context()
 	auditOf(ctx).object = depObj(name)
@@ -484,6 +484,18 @@ func (s *Server) DeploymentAction(w http.ResponseWriter, r *http.Request, name s
 				return orNotFound(err, "部署", name)
 			}
 			switch in.Action {
+			case "stop":
+				if d.Stopped {
+					return conflict("部署 %s 已经停止了", name)
+				}
+				reason, msg = "Stopped", "停止了部署"
+				_, err = tx.Exec(ctx, `UPDATE deployments SET stopped=true, version=version+1, updated_at=now() WHERE name=$1`, name)
+			case "start":
+				if !d.Stopped && d.Want > 0 {
+					return conflict("部署 %s 没有停止", name)
+				}
+				reason, msg = "Started", fmt.Sprintf("启动了部署，%d 个副本", max(d.Want, 1))
+				_, err = tx.Exec(ctx, `UPDATE deployments SET stopped=false, replicas=greatest(replicas, 1), version=version+1, updated_at=now() WHERE name=$1`, name)
 			case "scale":
 				if in.Replicas < 0 || in.Replicas > maxReplicas {
 					return invalid("副本数应在 0–%d 之间", maxReplicas)
@@ -492,6 +504,9 @@ func (s *Server) DeploymentAction(w http.ResponseWriter, r *http.Request, name s
 					return scaledByPlatform(name)
 				}
 				reason, msg = "Scaled", fmt.Sprintf("副本数从 %d 改为 %d", d.Want, in.Replicas)
+				if d.Stopped {
+					msg += "，启动后生效"
+				}
 				_, err = tx.Exec(ctx, `UPDATE deployments SET replicas=$2, version=version+1, updated_at=now() WHERE name=$1`, name, in.Replicas)
 			case "rollback":
 				to, err := store.One[Revision](ctx, tx, `SELECT * FROM revisions WHERE deployment=$1 AND number=$2`, name, in.Revision)
@@ -579,9 +594,16 @@ func (s *Server) deploymentView(ctx context.Context, name string) (api.Deploymen
 }
 
 func (s *Server) depView(d *Deployment, reps []*Replica, by usedBy) api.Deployment {
-	out := api.Deployment{Name: d.Name, Project: d.Project, Version: d.Version, Replicas: d.Want, Revision: d.Revision, Color: d.Color, Kind: d.Kind, Vision: d.Vision,
-		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: d.Warm, MaxInflight: d.MaxInflight, Autoscale: d.Autoscale, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
+	set := scaleSettings{d.Want, d.Warm, d.Autoscale}
+	if d.saved != nil {
+		set = *d.saved
+	}
+	out := api.Deployment{Name: d.Name, Project: d.Project, Version: d.Version, Replicas: set.want, Stopped: d.Stopped, Revision: d.Revision, Color: d.Color, Kind: d.Kind, Vision: d.Vision,
+		AllowDowntime: d.AllowDowntime, Priority: d.Priority, WarmStandby: set.warm, MaxInflight: d.MaxInflight, Autoscale: set.autoscale, NearLimit: d.NearLimit != "", NearLimitReason: d.NearLimit, Headroom: s.headroomOf(d.Name), ColdStartSeconds: d.ColdStart,
 		Services: by.services, FallbackFor: by.fallback, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+	if d.Stopped { // 停之前的负载不再算数
+		out.NearLimit, out.NearLimitReason, out.Headroom = false, "", nil
+	}
 	if v := d.Revisions[d.Revision]; v != nil {
 		out.Spec = v.Input
 	}
@@ -622,6 +644,8 @@ func (s *Server) depView(d *Deployment, reps []*Replica, by usedBy) api.Deployme
 		out.State, out.Message = api.DepStopped, "正在删除"
 	case d.Want == 0 && len(reps) == 0:
 		out.State = api.DepStopped
+	case d.Stopped:
+		out.State, out.Message = api.DepStopped, fmt.Sprintf("正在停止：%d 个副本处理完手上的请求就停", len(reps))
 	case from > 0:
 		out.State = api.DepUpdating
 		if out.Rollout.Blocked != "" {

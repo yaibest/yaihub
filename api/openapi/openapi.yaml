@@ -166,7 +166,7 @@ paths:
     delete: { operationId: deleteDeployment, tags: [deployments], responses: { '204': { description: ok }, default: { $ref: '#/components/responses/Error' } } }
   /deployments/{name}/actions:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
-    post: { operationId: deploymentAction, tags: [deployments], summary: 扩缩、回滚、重试、确认中断更新, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentAction' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Deployment' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: deploymentAction, tags: [deployments], summary: 停止、启动、扩缩、回滚、重试、确认中断更新, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DeploymentAction' } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Deployment' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /deployments/{name}/revisions:
     parameters: [{ $ref: '#/components/parameters/objectName' }]
     get: { operationId: listRevisions, tags: [deployments], responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Revision' } } } } }, default: { $ref: '#/components/responses/Error' } } }
@@ -1030,6 +1030,7 @@ components:
         ready: { type: integer }
         revision: { type: integer }
         state: { $ref: '#/components/schemas/DeploymentState' }
+        stopped: { type: boolean, description: 被停掉了，不运行副本。副本数、温备和自动扩缩是启动后要恢复的设置 }
         message: { type: string }
         color: { type: integer, description: 按创建顺序分配，从 1 开始，永不重排 }
         kind: { type: string, description: 模型类型 }
@@ -1069,7 +1070,7 @@ components:
         nextAt: { type: string, format: date-time, nullable: true, x-go-type: '*time.Time', description: 时间表下一次什么时候到 }
         nextMin: { type: integer, description: 到时候最少几个 }
     Rollout: { type: object, required: [from, to, updated, total], properties: { from: { type: integer }, to: { type: integer }, updated: { type: integer }, total: { type: integer }, blocked: { type: string, description: 需要确认或等待的原因 } } }
-    DeploymentAction: { type: object, required: [action], properties: { action: { type: string, enum: [scale, rollback, retry, allowDowntime] }, replicas: { type: integer }, revision: { type: integer }, allowDowntime: { type: boolean } } }
+    DeploymentAction: { type: object, required: [action], properties: { action: { type: string, enum: [stop, start, scale, rollback, retry, allowDowntime] }, replicas: { type: integer }, revision: { type: integer }, allowDowntime: { type: boolean } } }
     DeploymentPreview:
       type: object
       required: [placements, command, hints, devicesPerReplica]

@@ -23,6 +23,8 @@ export const DEPLOYMENT_STATUS: Record<Deployment['state'], StatusInfo> = {
   failed: s('critical', CircleX, '失败'),
   stopped: s('muted', CirclePause, '已停止'),
 }
+/** 停止要等手上的请求做完，这段时间带着说明。 */
+export const deploymentStatus = (d: Deployment): StatusInfo => (d.stopped && d.message ? s('muted', CirclePause, '停止中') : DEPLOYMENT_STATUS[d.state])
 export const REPLICA_STATUS: Record<Replica['state'], StatusInfo> = {
   waiting: s('muted', Clock, '等待资源'),
   starting: s('muted', Clock, '启动中'),

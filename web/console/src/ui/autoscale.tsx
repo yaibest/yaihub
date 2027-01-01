@@ -9,7 +9,7 @@ import { AUTOSCALE_OFF, autoscaleForm, autoscaleInput, autoscaleProblem, NO_AUTO
 import { dateTime, duration, num, percent } from '../lib/format.ts'
 import { layoutText } from '../lib/layout.ts'
 import { Ago, Btn, Empty, Load, Note, Segmented } from './basic.tsx'
-import { act, confirmDialog, Modal, ModalFoot, withDowntime } from './dialog.tsx'
+import { act, Modal, ModalFoot, withDowntime } from './dialog.tsx'
 import { Field, FieldGroup, Input, Select } from './form.tsx'
 import { Metric, Metrics } from './metric.tsx'
 import { WARN } from './status.tsx'
@@ -73,17 +73,13 @@ export function ScaleDialog({ d, onClose }: { d: Deployment; onClose: () => void
   const [count, setCount] = useState(String(d.replicas))
   const value = Number(count)
   const changed = form.on ? JSON.stringify(form) !== JSON.stringify(autoscaleForm(d.autoscale)) : Boolean(d.autoscale) || value !== d.replicas
-  const problem = form.on ? autoscaleProblem(form) : count !== '' && Number.isInteger(value) && value >= 0 ? undefined : '副本数应是 0 以上的整数。'
+  const problem = form.on ? autoscaleProblem(form) : count !== '' && Number.isInteger(value) && value >= 1 ? undefined : '副本数应是 1 以上的整数。要停掉部署，请用部署页上的“停止”。'
   const put = (body: { autoscale: typeof AUTOSCALE_OFF; replicas?: number }) =>
     withDowntime((allowDowntime) => api('put', '/deployments/{name}', { path: { name: d.name }, body: { name: d.name, version: d.version, spec: d.spec, allowDowntime: allowDowntime ?? d.allowDowntime, ...body } }))
   const save = async () => {
     if (form.on) {
       if (await act(() => put({ autoscale: autoscaleInput(form) }), '已保存，几秒内生效')) onClose()
       return
-    }
-    if (value === 0) {
-      const ok = await confirmDialog({ title: '停止全部副本？', body: <p>副本数为 0 时，这个部署不再处理请求。</p>, confirm: '停止', danger: true })
-      if (!ok) return
     }
     const done = await act(
       () => d.autoscale
@@ -99,7 +95,8 @@ export function ScaleDialog({ d, onClose }: { d: Deployment; onClose: () => void
       <Segmented label="怎么定副本数" value={form.on ? 'auto' : 'fixed'} options={AUTOSCALE_MODES} onChange={(m) => setForm({ ...form, on: m === 'auto' })} />
       {form.on
         ? <AutoscaleFields value={form} onChange={setForm} maxInflight={d.maxInflight} coldStart={d.coldStartSeconds} />
-        : <Field label="副本数" hint={`${each}。扩缩不产生新修订，减少副本时先排空再停止。`}><Input type="number" min={0} value={count} onChange={(e) => setCount(e.target.value)} /></Field>}
+        : <Field label="副本数" hint={`${each}。扩缩不产生新修订，减少副本时先排空再停止。`}><Input type="number" min={1} value={count} onChange={(e) => setCount(e.target.value)} /></Field>}
+      {d.stopped && <p className="hint">部署停着，改动在启动后生效。</p>}
       {problem && changed && <p className="hint" role="status">{problem}</p>}
       <ModalFoot><Btn kind="ghost" onClick={onClose}>取消</Btn><Btn kind="primary" disabled={Boolean(problem) || !changed} onClick={save}>保存</Btn></ModalFoot>
     </Modal>

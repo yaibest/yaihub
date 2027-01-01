@@ -324,6 +324,8 @@ const (
 	Retry         DeploymentActionAction = "retry"
 	Rollback      DeploymentActionAction = "rollback"
 	Scale         DeploymentActionAction = "scale"
+	Start         DeploymentActionAction = "start"
+	Stop          DeploymentActionAction = "stop"
 )
 
 // Valid indicates whether the value is a known member of the DeploymentActionAction enum.
@@ -336,6 +338,10 @@ func (e DeploymentActionAction) Valid() bool {
 	case Rollback:
 		return true
 	case Scale:
+		return true
+	case Start:
+		return true
+	case Stop:
 		return true
 	default:
 		return false
@@ -2122,16 +2128,19 @@ type Deployment struct {
 	Priority        int    `json:"priority,omitempty,omitzero"`
 
 	// Project 所属项目
-	Project   string          `json:"project,omitempty,omitzero"`
-	Ready     int             `json:"ready"`
-	Replicas  int             `json:"replicas"`
-	Revision  int             `json:"revision"`
-	Rollout   Rollout         `json:"rollout,omitempty,omitzero"`
-	Services  []string        `json:"services,omitempty,omitzero"`
-	Spec      DeploymentSpec  `json:"spec"`
-	State     DeploymentState `json:"state"`
-	UpdatedAt time.Time       `json:"updatedAt,omitempty,omitzero"`
-	Version   int64           `json:"version"`
+	Project  string          `json:"project,omitempty,omitzero"`
+	Ready    int             `json:"ready"`
+	Replicas int             `json:"replicas"`
+	Revision int             `json:"revision"`
+	Rollout  Rollout         `json:"rollout,omitempty,omitzero"`
+	Services []string        `json:"services,omitempty,omitzero"`
+	Spec     DeploymentSpec  `json:"spec"`
+	State    DeploymentState `json:"state"`
+
+	// Stopped 被停掉了，不运行副本。副本数、温备和自动扩缩是启动后要恢复的设置
+	Stopped   bool      `json:"stopped,omitempty,omitzero"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty,omitzero"`
+	Version   int64     `json:"version"`
 
 	// Vision 模型能看图。没有这一项表示不知道
 	Vision *bool `json:"vision,omitempty,omitzero"`
@@ -5123,7 +5132,7 @@ type ServerInterface interface {
 
 	// (PUT /deployments/{name})
 	UpdateDeployment(w http.ResponseWriter, r *http.Request, name ObjectName)
-	// DeploymentAction 扩缩、回滚、重试、确认中断更新
+	// DeploymentAction 停止、启动、扩缩、回滚、重试、确认中断更新
 	// (POST /deployments/{name}/actions)
 	DeploymentAction(w http.ResponseWriter, r *http.Request, name ObjectName)
 	// GetDeploymentCapacity 容量档案、余量、趋势和扩容建议

@@ -92,6 +92,8 @@ printf '%s' "$HF_TOKEN" | ./yaihub secret set hf-token --type token
 
 ```bash
 ./yaihub deploy scale qwen4-35b 3          # 不重启已有副本
+./yaihub deploy stop qwen4-35b             # 停止，腾出加速卡，设置都保留
+./yaihub deploy start qwen4-35b            # 照原来的设置启动
 ./yaihub apply -f qwen4.yaml               # 改参数或镜像：先显示差异，确认后滚动更新
 ./yaihub deploy rollback qwen4-35b --to 1
 ```

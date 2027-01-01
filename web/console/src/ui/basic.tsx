@@ -267,12 +267,12 @@ export function Menu({ label, children }: { label: string; children: ReactNode }
   )
 }
 
-/** 表格每行右端的“⋯”菜单。 */
+/** 表格每行右端的“⋯”菜单。点菜单不算点这一行，否则能点的行会跳到详情，确认框也跟着没了。 */
 export function RowMenu({ name, children }: { name: string; children: ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`${name} 的操作`} />}><EllipsisIcon /></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-40"><DropdownMenuGroup>{children}</DropdownMenuGroup></DropdownMenuContent>
+      <DropdownMenuContent align="end" className="w-40" onClick={(e) => e.stopPropagation()}><DropdownMenuGroup>{children}</DropdownMenuGroup></DropdownMenuContent>
     </DropdownMenu>
   )
 }

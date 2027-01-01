@@ -623,7 +623,13 @@ export function createMock(options: { delay?: number } = {}): Mock {
         if (sub === 'actions') {
           const input = await body<{ action: string; replicas?: number; revision?: number; allowDowntime?: boolean }>()
           if (input.action === 'scale' && d.autoscale) throw new Fail(409, 'conflict', `部署 ${name} 打开了自动扩缩，副本数由平台调整。要改就改上下限，或先关掉它。`)
-          if (input.action === 'scale') Object.assign(d, { replicas: input.replicas, state: input.replicas === 0 ? 'stopped' : d.state })
+          if (input.action === 'scale') Object.assign(d, { replicas: input.replicas })
+          if (input.action === 'stop') {
+            Object.assign(d, { stopped: true, state: 'stopped', ready: 0, warmReady: 0, rollout: undefined, message: undefined, nearLimit: false, nearLimitReason: undefined, headroom: undefined })
+            state.replicas = state.replicas.filter((r) => r.deployment !== name)
+            for (const card of state.nodes.flatMap((n) => n.devices)) if (card.deployment === name) Object.assign(card, { deployment: undefined, replica: undefined, memoryUsedBytes: 0 })
+          }
+          if (input.action === 'start') Object.assign(d, { stopped: false, state: 'starting', replicas: Math.max(1, d.replicas) })
           if (input.action === 'rollback') revise(d, find(state.revisions[name] ?? [], (r) => r.number === input.revision, '这份修订').spec, user.name, input.allowDowntime)
           if (input.action === 'retry') revise(d, d.spec, user.name, true)
           if (input.action === 'allowDowntime' && d.rollout) d.rollout.blocked = undefined

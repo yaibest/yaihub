@@ -43,7 +43,7 @@ REST 风格，路径前缀 `/api/v1`，控制台和命令行都只用这套接�
 | 引擎 | `/engines` | 列表 |
 | 引擎版本 | `/engines/{engine}/versions` | 增删改查 |
 | 目录 | `/catalog`、`/engines/refresh` | 看是哪天的、有没有新内容；更新分两步：先返回改动和摘要，带上摘要再请求一次才生效。见 [更新目录](03-engines.md#更新目录) |
-| 部署 | `/deployments` | 增删改查、扩缩、回滚 |
+| 部署 | `/deployments` | 增删改查、停止、启动、扩缩、回滚 |
 | 修订 | `/deployments/{name}/revisions` | 列表、对比 |
 | 副本 | `/deployments/{name}/replicas` | 列表（含成员）、重启、日志（WebSocket）、诊断 |
 | 服务 | `/services` | 增删改查、调整分流权重、备用目标、单价 |

@@ -75,6 +75,7 @@ func loadDeployments(ctx context.Context, q store.Querier, w *World, name string
 	byName := map[string]*Deployment{}
 	for i := range deps {
 		deps[i].Revisions = map[int]*Revision{}
+		deps[i].pause()
 		byName[deps[i].Name] = &deps[i]
 		w.Deployments = append(w.Deployments, &deps[i])
 	}
